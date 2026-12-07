@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!--
+    Root build for TrustSCF. The version matrix below was verified in T003
+    (see docs/adr/0001-build-tool-and-version-matrix.md). Do not change these
+    versions without updating ADR-001.
+  -->
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>4.0.10</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>io.github.yitingzhiqi.trustscf</groupId>
+  <artifactId>trustscf-parent</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>TrustSCF :: Parent</name>
+  <description>Trusted supply chain finance platform: root build and version matrix</description>
+
+  <modules>
+    <module>spikes/version-matrix</module>
+  </modules>
+
+  <properties>
+    <java.version>25</java.version>
+    <maven.compiler.release>${java.version}</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+    <!-- Version matrix (ADR-001) -->
+    <spring-cloud.version>2025.1.5</spring-cloud.version>
+    <spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
+    <spring-ai.version>2.0.3</spring-ai.version>
+
+    <!-- Integration tests (*IT) are skipped by `make verify` and run by `make test-integration`. -->
+    <skipITs>false</skipITs>
+    <!-- Default empty so @{argLine} resolves even without a coverage agent. -->
+    <argLine></argLine>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <!--
+        Order matters: when two BOMs manage the same artifact, the first import wins.
+        Spring Cloud and Spring AI come before Spring Cloud Alibaba so that the
+        Alibaba BOM cannot downgrade libraries already managed by Spring.
+      -->
+      <dependency>
+        <groupId>org.springframework.cloud</groupId>
+        <artifactId>spring-cloud-dependencies</artifactId>
+        <version>${spring-cloud.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.springframework.ai</groupId>
+        <artifactId>spring-ai-bom</artifactId>
+        <version>${spring-ai.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>com.alibaba.cloud</groupId>
+        <artifactId>spring-cloud-alibaba-dependencies</artifactId>
+        <version>${spring-cloud-alibaba.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <configuration>
+            <release>${java.version}</release>
+            <parameters>true</parameters>
+            <compilerArgs>
+              <arg>-Xlint:all,-processing,-serial</arg>
+              <arg>-Werror</arg>
+            </compilerArgs>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <configuration>
+            <!-- JDK 21+ warns on, and future JDKs block, Mockito self-attaching its agent. Load it explicitly. -->
+            <argLine>@{argLine} -javaagent:${org.mockito:mockito-core:jar} -Xshare:off</argLine>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-failsafe-plugin</artifactId>
+          <executions>
+            <execution>
+              <goals>
+                <goal>integration-test</goal>
+                <goal>verify</goal>
+              </goals>
+            </execution>
+          </executions>
+          <configuration>
+            <skipITs>${skipITs}</skipITs>
+            <argLine>@{argLine} -javaagent:${org.mockito:mockito-core:jar} -Xshare:off</argLine>
+          </configuration>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+
+    <plugins>
+      <!-- Exposes ${org.mockito:mockito-core:jar} so the test JVM can load Mockito as an agent. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>resolve-agent-paths</id>
+            <goals>
+              <goal>properties</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- Static checks: fail fast when the toolchain or the dependency graph drifts. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-toolchain-and-dependencies</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <requireJavaVersion>
+                  <version>[25,26)</version>
+                  <message>TrustSCF services build on JDK 25 (ADR-001). Flink jobs use their own JDK 21 build (ADR-003).</message>
+                </requireJavaVersion>
+                <requireMavenVersion>
+                  <version>[3.9.0,)</version>
+                </requireMavenVersion>
+                <banDuplicatePomDependencyVersions/>
+                <requireUpperBoundDeps>
+                  <!--
+                    Known, reviewed exceptions (ADR-001). Spring AI 2.0.3 is built against
+                    Spring Boot 4.1 / Micrometer 1.17, while Spring Cloud 2025.1 and Spring
+                    Cloud Alibaba 2025.1 pin Boot 4.0. We deliberately run Spring AI on Boot
+                    4.0.x (officially supported by Spring AI 2.0.x) and prove it with tests.
+                    Any new violation still fails the build.
+                  -->
+                  <excludes>
+                    <exclude>org.springframework.boot:spring-boot-starter-restclient</exclude>
+                    <exclude>org.springframework.boot:spring-boot-starter-webclient</exclude>
+                    <exclude>io.micrometer:micrometer-core</exclude>
+                    <exclude>io.micrometer:micrometer-observation</exclude>
+                    <exclude>org.jetbrains.kotlin:kotlin-reflect</exclude>
+                  </excludes>
+                </requireUpperBoundDeps>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>
