@@ -17,12 +17,13 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 
 ## 3. 技术栈与版本
 
-候选版本，ADR-001 定稿前不要自行升级、降级或更换框架。定稿后以 ADR 为准，并把结论写回本节。
+版本已由 ADR-001（`docs/adr/0001-build-tool-and-version-matrix.md`）确定，统一在根 `pom.xml` 管理。不要自行升级、降级或更换框架；要改先改 ADR。
 
 | 领域 | 选择 |
 |---|---|
 | JDK | JDK 25（LTS）：除 flink-jobs 外所有服务；JDK 21：flink-jobs（见 ADR-003） |
-| 框架 | Spring Boot 4.x、Spring Cloud 2025.1.x、Spring AI 2.x，Nacos 注册与配置 |
+| 构建 | Maven 3.9.11（经 `./mvnw`） |
+| 框架 | Spring Boot 4.0.10、Spring Cloud 2025.1.5、Spring Cloud Alibaba 2025.1.0.0（Nacos 3.1.1 注册与配置）、Spring AI 2.0.3 |
 | 持久层 | MyBatis-Plus、Flyway，MySQL 8（业务库） |
 | 缓存与锁 | Redis |
 | 消息与流处理 | EMQX（MQTT）、Kafka、Flink |
@@ -47,12 +48,14 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 
 ## 5. 常用命令
 
-统一入口为 `make`。以下目标由 T001 与 T003 落地，未落地前不要自己发明命令；最终清单由 T003 写回本节。
+统一入口为 `make`（需要 PATH 上是 JDK 25；Maven 由 `./mvnw` 自动下载）。不要自己发明命令，新增目标先改 `Makefile` 再更新本节。
 
 | 命令 | 作用 | 状态 |
 |---|---|---|
-| `make verify` | 编译、单元测试、静态检查（每个任务提交前必须通过） | T003 落地 |
-| `make test-integration` | 集成测试（在远程环境运行） | T004 落地 |
+| `make help` | 列出所有目标 | 已落地（T003） |
+| `make verify` | 编译（`-Xlint:all -Werror`）、单元测试、enforcer 静态检查；不启动容器、不连远程依赖（每个任务提交前必须通过） | 已落地（T003） |
+| `make test-integration` | 单元测试 + 集成测试（`*IT`，用 Testcontainers，在远程环境或 CI 运行，不在本机跑） | 已落地（T003） |
+| `make clean` | 清理构建产物 | 已落地（T003） |
 | `make up-base` / `make up-data` / `make down` | 启停远程依赖（分组），作用于远程主机 | T005 落地 |
 
 ## 5.1 运行环境（重要）
