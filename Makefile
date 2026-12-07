@@ -5,7 +5,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration verify-flink test-integration-flink clean
+.PHONY: help verify test-integration verify-flink test-integration-flink dependency-scan clean
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -25,6 +25,10 @@ verify-flink: ## Flink job: compile, unit tests on a local MiniCluster, enforcer
 
 test-integration-flink: ## Flink job + Kafka/ClickHouse integration test (Testcontainers). Remote/CI only
 	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) verify
+
+dependency-scan: ## OWASP Dependency-Check on both builds; needs NVD_API_KEY, fails on CVSS >= 7
+	$(MVN) $(MVN_FLAGS) -Pdependency-scan verify -DskipTests
+	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) -Pdependency-scan verify -DskipTests
 
 clean: ## Remove build output
 	$(MVN) $(MVN_FLAGS) clean
