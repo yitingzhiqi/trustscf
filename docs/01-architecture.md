@@ -48,7 +48,7 @@ flowchart LR
 | MinIO | 文档原文、IoT 原始批次文件 |
 | FISCO BCOS | 哈希、状态、关键事件 |
 
-## 4. LedgerService 草案（以 ADR-002 为准）
+## 4. LedgerService（见 ADR-0002）
 
 ```java
 public interface LedgerService {
@@ -56,17 +56,17 @@ public interface LedgerService {
     AnchorReceipt anchorHash(AnchorRequest request);
 
     /** Verify that the given hash matches the one recorded on chain. */
-    VerifyResult verifyHash(String businessKey, byte[] hash);
+    VerifyResult verifyHash(BusinessKey businessKey, Digest hash);
 
-    /** Record a receivable state transition; rejects illegal transitions. */
+    /** Record a receivable state transition as a compare-and-set on the expected state; rejects illegal transitions. */
     TxReceipt recordStateChange(StateChangeRequest request);
 
     /** Return the full on-chain history for a business key. */
-    List<LedgerEvent> queryHistory(String businessKey);
+    List<LedgerEvent> queryHistory(BusinessKey businessKey);
 }
 ```
 
-业务服务只依赖该接口，不感知底层链。FISCO BCOS 为首个实现，Besu 为可选适配。
+业务服务只依赖该接口，不感知底层链。FISCO BCOS 为首个实现，Besu 为可选适配。业务键不得含个人信息；写操作全部幂等，暂时故障抛 `LedgerUnavailableException` 由本地消息表重试。合约见 `contracts/ledger/`，参考实现与契约测试见 `spikes/ledger-fisco/`。
 
 ## 5. 关键机制
 
