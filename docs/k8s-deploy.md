@@ -1,0 +1,69 @@
+# Kubernetes 最小部署（T010）
+
+用一个通用 Helm chart（`deploy/helm/trustscf-service`）把示例服务 vm-web 部署到远程 k3s，验证“构建镜像 → 推送 → Helm 部署 → 滚动更新”整条交付链路。之后每个微服务只需要一个 `values-<服务名>.yaml`。
+
+## 1. 文件
+
+| 文件 | 作用 |
+|---|---|
+| `deploy/k8s/namespace-dev.yaml` | 命名空间 `trustscf-dev`，强制 Pod Security `restricted`，配额与默认资源 |
+| `deploy/helm/trustscf-service/` | 通用 chart：Deployment、Service、ConfigMap、可选 Ingress（k3s 自带 Traefik）、`helm test` 冒烟测试 |
+| `deploy/helm/trustscf-service/values-vm-web.yaml` | 示例服务的覆盖值 |
+| `deploy/docker/spring-boot-service.Dockerfile` | 服务镜像（T009） |
+| `Jenkinsfile` 的 `Deploy (dev)` 阶段 | main 分支、`DEPLOY_ENABLED=true` 时推镜像并 `helm upgrade --install` |
+
+## 2. 准备 k3s（远程交付主机，由你执行）
+
+k3s 不在本机运行（AGENTS.md 5.1）。单节点即可，k3s 本身约占 500 MB 到 1 GB 内存，2 核 2 GB 的试用机放不下 k3s 加中间件，建议放到交付主机或按量机器。
+
+```bash
+# 国内主机用 Rancher 中国镜像安装
+curl -sfL https://rancher-mirror.rancher.cn/k3s/k3s-install.sh | \
+  INSTALL_K3S_MIRROR=cn INSTALL_K3S_CHANNEL=stable sh -s - \
+  --write-kubeconfig-mode 600
+sudo k3s kubectl get nodes
+```
+
+- 安全组不要放行 6443、80、443；Traefik 的入口同样只经隧道访问。
+- API Server 端口 6443 **不开放公网**。在本机用 `ssh -N -L 6443:127.0.0.1:6443 <主机>` 打隧道，再把 `/etc/rancher/k3s/k3s.yaml` 拷回本机（`server:` 保持 `https://127.0.0.1:6443`），作为 kubeconfig。
+- 给 Jenkins 用的 kubeconfig 建议用只限 `trustscf-dev` 命名空间的 ServiceAccount 生成（最小权限），不要直接用 k3s 管理员的 kubeconfig。
+- 镜像来自 ACR：
+  ```bash
+  kubectl apply -f deploy/k8s/namespace-dev.yaml
+  kubectl -n trustscf-dev create secret docker-registry acr-pull \
+    --docker-server=<ACR 地址> --docker-username=<用户名> --docker-password=<在终端输入，不要写进文件>
+  ```
+  然后在 values 里加 `imagePullSecrets: [acr-pull]`（ACR 命名空间设为公开时可以不加）。
+
+## 3. 手动部署与滚动更新
+
+```bash
+helm upgrade --install vm-web deploy/helm/trustscf-service -n trustscf-dev \
+  -f deploy/helm/trustscf-service/values-vm-web.yaml \
+  --set image.repository=<ACR 前缀>/vm-web --set image.tag=<标签> \
+  --rollback-on-failure --timeout 5m
+kubectl -n trustscf-dev get pods -l app.kubernetes.io/instance=vm-web      # 2 个 Pod，READY 1/1
+helm test vm-web -n trustscf-dev                                             # 经 Service 访问 readiness
+
+# 滚动更新：换一个镜像标签再执行一次 upgrade，同时在另一个终端持续请求，观察零中断
+kubectl -n trustscf-dev port-forward svc/vm-web-trustscf-service 8080:80 &
+while true; do curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/actuator/health/readiness; sleep 0.2; done
+kubectl -n trustscf-dev rollout status deploy/vm-web-trustscf-service
+helm rollback vm-web -n trustscf-dev        # 需要时回滚到上一版本
+```
+
+## 4. 关键设计
+
+- **零中断滚动**：`maxUnavailable: 0`、`maxSurge: 1`，先起新 Pod、readiness 通过再停旧 Pod；`preStop` 先等 10 秒让 Endpoints 和 Traefik 摘流量，Spring Boot 4 的优雅停机再把在途请求处理完（已在容器里验证 SIGTERM 后输出 “Graceful shutdown complete”）。镜像入口用 `exec java`，保证 Java 是 1 号进程能收到 SIGTERM。
+- **三种探针**：`startupProbe` 给 JVM 启动最多 120 秒，期间不做存活检查，避免慢启动被误杀；`liveness` 与 `readiness` 用 Spring Boot 在 Kubernetes 上自动开启的 `/actuator/health/liveness|readiness`。readiness 失败只摘流量不重启。
+- **安全基线**：非 root（uid 10001）、只读根文件系统（`/tmp` 用 emptyDir）、丢弃全部 capability、不挂 ServiceAccount 令牌；命名空间强制 `restricted`，不合规的 Pod 直接被拒。已用同样的限制（`--read-only --cap-drop ALL`）在 Docker 里跑通 vm-web。
+- **配置与密钥**：普通配置进 ConfigMap（变更时 `checksum/config` 注解触发滚动），密钥只引用已有 Secret，不进 values 文件。
+- **一个通用 chart**：9 个服务结构相同，差异只在镜像、环境变量、资源，用 values 覆盖比维护 9 个 chart 简单；某个服务需要特殊资源（如 StatefulSet）时再单独建 chart。
+
+## 5. 验证状态
+
+| 验收标准（T010） | 状态 |
+|---|---|
+| 远程 k3s 集群中通过 Helm 部署一个示例服务 | 未完成：需要远程 k3s。chart 已通过 `helm lint --strict`（Helm 4.3.2）与 `helm template`（Kubernetes 1.33） |
+| Pod 就绪、可滚动更新 | 未完成：同上。探针端点、只读根文件系统、非 root、优雅停机已在 Docker 中用同一镜像验证 |
+| 部署步骤写入 docs | 完成：本文 |

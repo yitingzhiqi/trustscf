@@ -12,7 +12,8 @@ GitHub（公开仓库） ←每 5 分钟扫描─ Jenkins 控制器（远程交�
                          ├─ make verify / make verify-flink（并行）
                          ├─ make test-integration(-flink)（Testcontainers 起依赖）
                          ├─ make dependency-scan（OWASP Dependency-Check）
-                         └─ docker build 示例服务镜像与 Flink 镜像
+                         ├─ docker build 示例服务镜像与 Flink 镜像
+                         └─ helm upgrade 到远程 k3s（main，T010）
 ```
 
 | 阶段 | 命令 | 何时运行 | 失败即阻止合并 |
@@ -23,6 +24,7 @@ GitHub（公开仓库） ←每 5 分钟扫描─ Jenkins 控制器（远程交�
 | Integration tests | `make test-integration`、`make test-integration-flink` | main 与 PR | 是 |
 | Dependency scan | `make dependency-scan`（CVSS ≥ 7 失败） | 每次 | 是 |
 | Images | `docker build` 示例服务 `vm-web` 与 Flink 作业镜像 | 每次 | 是 |
+| Deploy (dev) | 推送 vm-web 镜像到 ACR，`helm upgrade --install` 到 k3s，`helm test` | main 且 `DEPLOY_ENABLED=true`（T010） | 是 |
 
 流水线只调用 `make` 目标，CI 不自带构建逻辑：开发者本地跑过的命令，CI 跑的是同一套。
 
