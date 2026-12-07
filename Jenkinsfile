@@ -113,7 +113,40 @@ pipeline {
                       --build-arg BUILDER_IMAGE="$FLINK_BUILDER_IMAGE" \
                       -t "trustscf/flink-telemetry:$IMAGE_TAG" .
                 '''
-                // Pushing to ACR and deploying to k3s are added by T010, once the cluster exists.
+            }
+        }
+
+        stage('Deploy (dev)') {
+            // T010: push the sample service image and roll it out to the remote k3s cluster with Helm.
+            // Off until the cluster exists: set DEPLOY_ENABLED=true (global env) and add the
+            // credentials 'acr-push' (username/password) and 'k3s-kubeconfig' (secret file).
+            when { allOf { branch 'main'; environment name: 'DEPLOY_ENABLED', value: 'true' } }
+            agent { docker { image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
+            steps {
+                withCredentials([
+                    usernamePassword(credentialsId: 'acr-push', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_PASSWORD'),
+                    file(credentialsId: 'k3s-kubeconfig', variable: 'KUBECONFIG'),
+                ]) {
+                    sh '''
+                        set +x
+                        REGISTRY_HOST="${REGISTRY_MIRROR%%/*}"
+                        echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY_HOST" -u "$REGISTRY_USER" --password-stdin
+                        set -x
+                        docker tag "trustscf/vm-web:$IMAGE_TAG" "${REGISTRY_MIRROR}vm-web:$IMAGE_TAG"
+                        docker push "${REGISTRY_MIRROR}vm-web:$IMAGE_TAG"
+                        helm upgrade --install vm-web deploy/helm/trustscf-service \
+                          --namespace trustscf-dev \
+                          -f deploy/helm/trustscf-service/values-vm-web.yaml \
+                          --set image.repository="${REGISTRY_MIRROR}vm-web" \
+                          --set image.tag="$IMAGE_TAG" \
+                          --set testImage="${REGISTRY_MIRROR}busybox:1.37" \
+                          --rollback-on-failure --timeout 5m
+                        helm test vm-web --namespace trustscf-dev
+                    '''
+                }
+            }
+            post {
+                always { sh 'docker logout "${REGISTRY_MIRROR%%/*}" || true' }
             }
         }
     }
