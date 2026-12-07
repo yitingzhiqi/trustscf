@@ -1,0 +1,112 @@
+"""Unit tests for the parts of bench.py that need no database.
+Run: python3 -m unittest discover -s spikes/tsdb-compare"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench  # noqa: E402
+
+CSV = ("2026-11-01 00:00:00.000,DEV-000000,BATCH-00000,4.98,89.3,22.997222,112.911169,94,0\n"
+       "2026-11-01 00:00:00.000,DEV-000001,BATCH-00000,4.28,90.2,24.019505,110.117107,72,0\n"
+       "2026-11-01 00:00:30.000,DEV-000000,BATCH-00000,5.01,88.0,22.9,112.9,94,1\n")
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_mem_units(self):
+        self.assertEqual(bench.parse_mem("512MiB / 2GiB"), 512 * 1024 ** 2)
+        self.assertEqual(bench.parse_mem("1.5GiB / 2GiB"), int(1.5 * 1024 ** 3))
+        self.assertEqual(bench.parse_mem("800kB / 2GB"), 800_000)
+        self.assertEqual(bench.parse_mem("0B / 0B"), 0)
+
+    def test_parse_mem_rejects_garbage(self):
+        for bad in ("", "--", "12 parsecs / 2GiB"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                bench.parse_mem(bad)
+
+    def test_parse_clickhouse_time_takes_last_number(self):
+        self.assertAlmostEqual(bench.parse_clickhouse_time("0.012\n0.345\n"), 345.0)
+
+    def test_parse_clickhouse_time_missing(self):
+        with self.assertRaises(ValueError):
+            bench.parse_clickhouse_time("Code: 62. DB::Exception: Syntax error")
+
+    def test_parse_psql_time(self):
+        self.assertEqual(bench.parse_psql_time("Timing is on.\nTime: 12.345 ms\n"), 12.345)
+        self.assertEqual(bench.parse_psql_time("Time: 1234.500 ms (00:01.235)\n"), 1234.5)
+        with self.assertRaises(ValueError):
+            bench.parse_psql_time("ERROR: relation does not exist")
+
+
+class SqlTest(unittest.TestCase):
+    def test_literal_escapes_quotes(self):
+        self.assertEqual(bench.sql_literal("a'b"), "'a''b'")
+
+    def test_row_to_values(self):
+        self.assertEqual(bench.csv_row_to_values(CSV.splitlines()[0]),
+                         "('2026-11-01 00:00:00.000','DEV-000000','BATCH-00000',"
+                         "4.98,89.3,22.997222,112.911169,94,0)")
+
+    def test_row_with_wrong_column_count_rejected(self):
+        with self.assertRaises(ValueError):
+            bench.csv_row_to_values("a,b,c")
+
+    def test_small_batches_split_and_stop_at_eof(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "r.csv"
+            p.write_text(CSV)
+            sql, total = bench.small_batch_sql(p, "t", rows_per_batch=2, batches=5, prefix="SET x;")
+        lines = sql.strip().splitlines()
+        self.assertEqual(total, 3)
+        self.assertEqual(lines[0], "SET x;")
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all(line.startswith("INSERT INTO t VALUES (") for line in lines[1:]))
+        self.assertEqual(lines[1].count("),("), 1)
+
+    def test_every_query_has_both_dialects(self):
+        ids = [q["id"] for q in bench.QUERIES]
+        self.assertEqual(len(ids), len(set(ids)))
+        for q in bench.QUERIES:
+            self.assertTrue(q["clickhouse"].strip() and q["timescale"].strip(), q["id"])
+            self.assertIn("iot.readings", q["clickhouse"])
+            self.assertNotIn("iot.", q["timescale"])
+
+
+class SummaryTest(unittest.TestCase):
+    def test_first_run_separate_from_warm(self):
+        s = bench.summarise([100.0, 10.0, 30.0, 20.0])
+        self.assertEqual((s["first_ms"], s["warm_median_ms"], s["warm_min_ms"], s["warm_max_ms"]),
+                         (100.0, 20.0, 10.0, 30.0))
+
+    def test_single_sample(self):
+        self.assertEqual(bench.summarise([5.0])["warm_median_ms"], 5.0)
+
+    def test_empty_rejected(self):
+        with self.assertRaises(ValueError):
+            bench.summarise([])
+
+    def _result(self, engine, variant="", q1_rows=960):
+        return {"engine": engine, "variant": variant, "label": "test", "started_at": "now",
+                "env": {"cpus": "2", "mem": "2g"}, "rows": 100, "version": "v",
+                "idle_mem_bytes": 200 * 1024 ** 2,
+                "bulk_load": {"seconds": 10.0, "rows_per_s": 10, "peak_mem_bytes": 1024 ** 3},
+                "storage": {"on_disk_bytes": 50 * 1024 ** 2},
+                "queries": {"Q1": {"first_ms": 9.0, "warm_median_ms": 3.0, "result_rows": q1_rows}},
+                "notes": []}
+
+    def test_report_has_one_column_per_result(self):
+        md = bench.render_report([self._result("clickhouse"), self._result("timescale", "compressed")])
+        self.assertIn("| Metric | clickhouse | timescale (compressed) |", md)
+        self.assertIn("3.0 ms (9.0)", md)
+        self.assertIn("Q1 One batch", md)
+        self.assertIn("| Q2 warm median (first) | - | - |", md)
+
+    def test_report_requires_results(self):
+        with self.assertRaises(ValueError):
+            bench.render_report([])
+
+
+if __name__ == "__main__":
+    unittest.main()
