@@ -1,0 +1,63 @@
+# ledger-fisco spike (T006)
+
+One-off verification of FISCO BCOS and the `LedgerService` draft on the
+[ADR-001](../../docs/adr/0001-build-tool-and-version-matrix.md) matrix (JDK 25). Services must never depend
+on anything here; P1's `ledger` service will copy the reviewed parts.
+
+## What is here
+
+| Package / file | Role |
+|---|---|
+| `api/` | `LedgerService` and its value types and exceptions. No third-party imports. |
+| `inmemory/InMemoryLedgerService` | Reference implementation with the contract's exact semantics, for unit tests of business services. |
+| `fisco/FiscoLedgerService` | Adapter: domain types to ABI values, revert reasons to typed exceptions. |
+| `fisco/FiscoContractGateway` | The only class that touches the SDK (`AssembleTransactionService`, ABI-driven, no generated wrapper). |
+| `resources/contracts/TrustLedger.{abi,bin}` | Build output of [`contracts/ledger/TrustLedger.sol`](../../contracts/ledger/README.md), solc 0.8.11. |
+
+## Tests
+
+| Test | Runs in | Covers |
+|---|---|---|
+| `LedgerServiceContract` | (abstract) | the behaviour every implementation must have: anchor, idempotent replay, conflict, verify MATCH/MISMATCH/NOT_ANCHORED, full lifecycle, stale `from`, illegal and terminal transitions, history order |
+| `InMemoryLedgerServiceTest` | `make verify` | the suite above + three writers racing from the same state, exactly one wins |
+| `FiscoLedgerServiceTest` | `make verify` | revert mapping, retryable vs not, no transaction for an obviously illegal request, uint8 encoding, history decoding, ms/s timestamps |
+| `FiscoSdkJdkCompatTest` | `make verify` | SDK on JDK 25 without a chain: ECDSA and SM2 sign/verify, ABI encoding from the committed ABI, native `bcos-sdk-jni` loads and creates a key pair |
+| `ReceivableStateTest` | `make verify` | transition table pinned; Java codes and transitions equal the ones parsed from the `.sol` file |
+| `FiscoLedgerServiceIT` | `make test-integration` with `FISCO_CONFIG` set | the shared suite against a real chain, on a freshly deployed contract |
+
+## Run against a chain (remote environment only)
+
+The chain is a middleware and runs on the remote host, never on a laptop (AGENTS.md 5.1).
+Its RPC port is reached through an SSH tunnel, never opened to the internet.
+
+1. On the remote host, build a single-node air chain (enough for development; 4 nodes for a PBFT demo later):
+
+   ```bash
+   mkdir -p ~/fisco && cd ~/fisco
+   curl -#LO https://github.com/FISCO-BCOS/FISCO-BCOS/releases/download/v3.8.0/build_chain.sh   # or the gitee mirror
+   bash build_chain.sh -l 127.0.0.1:1 -p 30300,20200 -D   # -D: run the node from the official Docker image
+   bash nodes/127.0.0.1/start_all.sh
+   ```
+
+2. Copy `nodes/127.0.0.1/sdk/*` (CA, SDK cert and key) to the machine running the test, into a directory outside the
+   repository. Never commit them.
+3. Open a tunnel: `ssh -N -L 20200:127.0.0.1:20200 <remote>`.
+4. Write a `config.toml` next to the certs (template: SDK docs, section "配置说明"), with
+   `peers=["127.0.0.1:20200"]` and `certPath` pointing to that directory.
+5. Run:
+
+   ```bash
+   FISCO_CONFIG=/path/outside/repo/config.toml ./mvnw -pl spikes/ledger-fisco verify
+   ```
+
+## Findings worth knowing
+
+- **JDK 25 works** for everything that can run without a chain, including the native JNI library.
+- The SDK loads native code with `System.load` (`bcos-sdk-jni`, `webank-blockchain-java-crypto`). JDK 24+ prints a
+  "restricted method" warning and a future JDK will block it (JEP 472). This module's tests pass
+  `--enable-native-access=ALL-UNNAMED`; the ledger service's container must start with the same flag.
+- `webank-blockchain-java-crypto` 1.0.3 declares Lombok with compile scope; it is excluded here.
+- `TransactionResponse.getResults()` and `ContractCodec(CryptoSuite, boolean)` are deprecated in SDK 3.8.0; the
+  adapter uses `getReturnObject()` and `ContractCodec(Hash, boolean)`. `AbiValues` accepts ABI types, plain Java
+  values and hex strings, because the exact runtime shape of `getReturnObject()` is confirmed only by the IT.
+- FISCO BCOS reports `block.timestamp` in milliseconds (Ethereum: seconds); the adapter accepts both.
