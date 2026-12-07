@@ -1,0 +1,41 @@
+# Development namespace on the remote k3s cluster (T010). Apply once:
+#   kubectl apply -f deploy/k8s/namespace-dev.yaml
+# Pod Security "restricted" is enforced: pods must run as non-root, drop all capabilities and use the
+# RuntimeDefault seccomp profile. The trustscf-service chart satisfies it by default.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: trustscf-dev
+  labels:
+    app.kubernetes.io/part-of: trustscf
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+---
+# Caps what the namespace can take from a small single-node cluster.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: trustscf-dev-quota
+  namespace: trustscf-dev
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 3Gi
+    limits.memory: 4Gi
+    pods: "20"
+---
+# Defaults for containers that forget to declare resources.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: trustscf-dev-defaults
+  namespace: trustscf-dev
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 128Mi
+      default:
+        memory: 256Mi

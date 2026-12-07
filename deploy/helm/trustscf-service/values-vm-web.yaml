@@ -1,0 +1,5 @@
+# Sample service for T010: the T003 vm-web spike (Boot 4 web + actuator on JDK 25).
+image:
+  repository: trustscf/vm-web
+env:
+  SPRING_APPLICATION_NAME: vm-web

@@ -1,0 +1,5 @@
+{{ include "trustscf-service.fullname" . }} deployed ({{ .Values.replicaCount }} replicas, image {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}).
+
+Watch the rollout:   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "trustscf-service.fullname" . }}
+Smoke test:          helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+Local access:        kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "trustscf-service.fullname" . }} 8080:{{ .Values.service.port }}
