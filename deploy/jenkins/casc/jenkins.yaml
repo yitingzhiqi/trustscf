@@ -1,0 +1,79 @@
+# Jenkins Configuration as Code. Secrets come from environment variables set by compose from .env
+# (never committed): JENKINS_ADMIN_PASSWORD, NVD_API_KEY, DOCKER_GID, REGISTRY_MIRROR (optional,
+# for example "registry.cn-guangzhou.aliyuncs.com/trustscf/").
+jenkins:
+  systemMessage: "TrustSCF CI (configured as code: deploy/jenkins)"
+  # Builds run in Docker agents started from this controller; two at a time fit the delivery host.
+  numExecutors: 2
+  mode: EXCLUSIVE
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          password: "${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    globalMatrix:
+      entries:
+        - user:
+            name: "admin"
+            permissions: ["Overall/Administer"]
+        - group:
+            name: "anonymous"
+            permissions: []
+  globalNodeProperties:
+    - envVars:
+        env:
+          - key: "DOCKER_GID"
+            value: "${DOCKER_GID}"
+          - key: "REGISTRY_MIRROR"
+            value: "${REGISTRY_MIRROR:-}"
+  crumbIssuer:
+    standard:
+      excludeClientIPFromCrumb: false
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - string:
+              scope: GLOBAL
+              id: "nvd-api-key"
+              description: "NVD API key for OWASP Dependency-Check"
+              secret: "${NVD_API_KEY}"
+
+unclassified:
+  location:
+    # Reached through an SSH tunnel only; there is no public URL.
+    url: "http://localhost:8080/"
+
+jobs:
+  - script: >
+      multibranchPipelineJob('trustscf') {
+        displayName('TrustSCF')
+        branchSources {
+          branchSource {
+            source {
+              github {
+                id('trustscf-github')
+                repoOwner('yitingzhiqi')
+                repository('trustscf')
+                repositoryUrl('https://github.com/yitingzhiqi/trustscf')
+                configuredByUrl(true)
+                traits {
+                  gitHubBranchDiscovery { strategyId(1) }
+                  gitHubPullRequestDiscovery { strategyId(1) }
+                }
+              }
+            }
+          }
+        }
+        // Jenkins has no public address (AGENTS.md 5.1), so GitHub webhooks cannot reach it.
+        // Poll instead: scan branches and pull requests every 5 minutes.
+        triggers {
+          periodicFolderTrigger { interval('5m') }
+        }
+        orphanedItemStrategy {
+          discardOldItems { numToKeep(20) }
+        }
+      }
