@@ -25,6 +25,7 @@
 
   <modules>
     <module>spikes/version-matrix</module>
+    <module>spikes/libs-compat</module>
   </modules>
 
   <properties>
@@ -37,6 +38,7 @@
     <spring-cloud.version>2025.1.5</spring-cloud.version>
     <spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
     <spring-ai.version>2.0.3</spring-ai.version>
+    <mybatis-plus.version>3.5.19</mybatis-plus.version>
 
     <!-- Integration tests (*IT) are skipped by `make verify` and run by `make test-integration`. -->
     <skipITs>false</skipITs>
@@ -62,6 +64,13 @@
         <groupId>org.springframework.ai</groupId>
         <artifactId>spring-ai-bom</artifactId>
         <version>${spring-ai.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>com.baomidou</groupId>
+        <artifactId>mybatis-plus-bom</artifactId>
+        <version>${mybatis-plus.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -153,13 +162,17 @@
                 <banDuplicatePomDependencyVersions/>
                 <requireUpperBoundDeps>
                   <!--
-                    Known, reviewed exceptions (ADR-001). Spring AI 2.0.3 is built against
-                    Spring Boot 4.1 / Micrometer 1.17, while Spring Cloud 2025.1 and Spring
-                    Cloud Alibaba 2025.1 pin Boot 4.0. We deliberately run Spring AI on Boot
-                    4.0.x (officially supported by Spring AI 2.0.x) and prove it with tests.
-                    Any new violation still fails the build.
+                    Known, reviewed exceptions (ADR-001). Spring Cloud 2025.1 and Spring Cloud
+                    Alibaba 2025.1 pin Spring Boot 4.0, while newer third-party starters
+                    (Spring AI 2.0.3, MyBatis-Plus 3.5.19) are built against Boot 4.1. The Boot
+                    modules they pull are pinned to 4.0.x by the parent on purpose and listed
+                    one by one below (the rule does not accept wildcards); the tests prove
+                    these starters work on Boot 4.0. Micrometer and
+                    kotlin-reflect come in through Spring AI. Any other downgrade fails the build.
                   -->
                   <excludes>
+                    <exclude>org.springframework.boot:spring-boot-autoconfigure</exclude>
+                    <exclude>org.springframework.boot:spring-boot-starter-jdbc</exclude>
                     <exclude>org.springframework.boot:spring-boot-starter-restclient</exclude>
                     <exclude>org.springframework.boot:spring-boot-starter-webclient</exclude>
                     <exclude>io.micrometer:micrometer-core</exclude>
