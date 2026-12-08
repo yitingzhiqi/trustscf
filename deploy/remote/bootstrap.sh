@@ -83,7 +83,10 @@ chmod 600 "/home/$APP_USER/.ssh/authorized_keys"
 install -d -o "$APP_USER" -g "$APP_USER" /opt/trustscf /opt/trustscf/data /opt/trustscf/backup
 
 log "5/7 sshd: key only"
-cat > /etc/ssh/sshd_config.d/00-trustscf.conf <<'CONF'
+# sshd keeps the FIRST value it reads, and drop-ins load in lexical order.
+# Some images ship 00-enable-password.conf, so sort before it with "00-0-".
+rm -f /etc/ssh/sshd_config.d/00-trustscf.conf
+cat > /etc/ssh/sshd_config.d/00-0-trustscf.conf <<'CONF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
@@ -91,6 +94,10 @@ MaxAuthTries 3
 CONF
 sshd -t
 systemctl reload ssh
+if ! sshd -T | grep -qx 'passwordauthentication no'; then
+  echo "password login is still enabled; check /etc/ssh/sshd_config.d/" >&2
+  exit 1
+fi
 
 log "6/7 firewall: only 22 inbound"
 ufw default deny incoming

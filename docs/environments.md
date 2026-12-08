@@ -6,33 +6,36 @@
 
 | 主机 | 规格 | 用途 | 状态 |
 |---|---|---|---|
-| dev-1（阿里云 ECS，广州） | 2 vCPU、2 GB 内存 + 2 GB swap、40 GB 磁盘，Ubuntu 22.04 | base 组精简版（见第 2 节） | 已初始化（2026-12-07），**免费试用至 2027-03-07** |
+| dev-aws（AWS EC2，美东 us-east-1） | 2 vCPU、4 GB 内存 + 2 GB swap、80 GB 磁盘，Ubuntu 22.04 | **主开发依赖主机**：base 组（见第 2 节） | 已初始化（2026-12-08），$200 额度约用到 2027-03 初 |
+| dev-aliyun（阿里云 ECS，广州） | 2 vCPU、2 GB 内存 + 2 GB swap、40 GB 磁盘，Ubuntu 22.04 | 备用（国内访问、对比实验），暂不部署中间件 | 已初始化（2026-12-07），免费试用至 2027-03-07 |
 | 按量主机（待开） | 8 vCPU、16–32 GB | data 组（ClickHouse、Milvus、Elasticsearch）、Flink | P1 用到时再开，用完关机 |
 | 交付主机（待开） | 4 vCPU、16 GB | Jenkins、k3s、压测发起端 | T009、T010 时再定 |
 
-公网 IP 等连接信息只写在本机 `.env`，不进仓库。
+选美东为主机的原因：可直接拉取 Docker Hub 镜像、可直接访问海外大模型 API；广州主机两者都不通（个人镜像加速器已不代理 Docker Hub）。
 
-## 2. dev-1 上放什么（2 GB 内存的取舍）
+公网 IP 等连接信息只写在本机 `.env` 与 `~/.ssh/config`，不进仓库。
 
-| 组 | 组件 | 内存预算 | 运行方式 |
-|---|---|---|---|
-| 常驻 | MySQL 8（`innodb_buffer_pool_size=256M`，关闭 performance_schema） | ~400 MB | 一直运行 |
-| 常驻 | Redis（`maxmemory 128mb`） | ~150 MB | 一直运行 |
-| 常驻 | MinIO | ~150 MB | 一直运行 |
-| 按需 | Kafka（KRaft 单节点，堆 256 MB） | ~500 MB | 用到时启动，与下面两个轮流 |
-| 按需 | Nacos 单机（堆 384 MB） | ~600 MB | 同上 |
-| 按需 | EMQX | ~300 MB | 同上 |
+## 2. dev-aws 上放什么（4 GB 内存的取舍）
 
-data 组与 Flink、Jenkins、k3s 不放 dev-1。
+| 组件 | 内存上限（compose `mem_limit`） | 关键参数 |
+|---|---|---|
+| MySQL 8.4 | 512 MB | `innodb_buffer_pool_size=256M`，关闭 performance_schema |
+| Redis 7.4 | 192 MB | `maxmemory 128mb` |
+| 对象存储（MinIO 替代方案，T005 决定） | 256 MB | |
+| Kafka（KRaft 单节点） | 768 MB | 堆 384 MB |
+| Nacos 单机 | 768 MB | 堆 384 MB |
+| EMQX | 384 MB | |
+
+合计上限约 2.9 GB，base 组六件可同时运行；data 组与 Flink、Jenkins、k3s 不放这台。实测占用在 T005 回填。
 
 ## 3. 初始化（已执行）
 
-脚本：`deploy/remote/bootstrap.sh`，以 root 经 SSH 执行一次，可重复执行。内容：
+脚本：`deploy/remote/bootstrap.sh`，以 root（或云厂商默认用户 + sudo）执行一次，可重复执行。AWS 用 `ubuntu` 用户 `sudo bash bootstrap.sh`；阿里云用 root 并加 `DOCKER_APT_MIRROR=https://mirrors.aliyun.com/docker-ce`。内容：
 
 - 2 GB swap，`vm.swappiness=10`
 - 从阿里云镜像源安装 Docker 与 Compose 插件，日志轮转 20 MB × 3
 - 用户 `trustscf`：docker 组、无 sudo，日常与代理操作都用它；目录 `/opt/trustscf/{data,backup}`
-- sshd：关闭密码登录，root 仅允许密钥
+- sshd：关闭密码登录，root 仅允许密钥。配置文件名为 `00-0-trustscf.conf`：sshd 对同一参数取**第一个**读到的值，drop-in 按文件名排序，AWS 镜像自带 `00-enable-password.conf`，必须排在它前面；脚本最后用 `sshd -T` 校验
 - ufw：入站只放行 22
 - fail2ban：sshd 5 次失败封 1 小时
 
@@ -40,13 +43,13 @@ data 组与 Flink、Jenkins、k3s 不放 dev-1。
 
 ## 4. 接入方式
 
-本机用 SSH 密钥 `~/.ssh/trustscf_aliyun` 登录，私钥不进仓库、不进聊天。建议在 `~/.ssh/config` 加：
+本机用 SSH 密钥登录（dev-aws：`~/.ssh/aws_middleware`；dev-aliyun：`~/.ssh/trustscf_aliyun`），私钥不进仓库、不进聊天。建议在 `~/.ssh/config` 加：
 
 ```
 Host trustscf-dev
-    HostName <dev-1 公网 IP>
+    HostName <dev-aws 公网 IP>
     User trustscf
-    IdentityFile ~/.ssh/trustscf_aliyun
+    IdentityFile ~/.ssh/aws_middleware
     ServerAliveInterval 60
 ```
 
@@ -58,7 +61,7 @@ Host trustscf-dev
   ```
 
 - **端口规则**：compose 中所有端口写成 `127.0.0.1:宿主端口:容器端口`。Docker 发布的端口会绕过 ufw，不写 `127.0.0.1` 就等于对公网开放。
-- **安全组**：阿里云安全组入站只保留 22；以后有固定出口 IP 时，把 22 限制为该 IP。
+- **安全组**：入站只保留 22，并限制为你的出口 IP（AWS 选「My IP」）。
 
 ## 5. 账号与权限
 
@@ -68,11 +71,12 @@ Host trustscf-dev
 ## 6. 备份、到期与成本
 
 - 备份对象是**数据**，不是镜像：MySQL 逻辑导出、MinIO 数据目录。T005 落地定时脚本，写入 `/opt/trustscf/backup`，并定期拉回本机。
-- dev-1 试用 2027-03-07 到期，早于项目预计结束时间（约 2027 年 4 月）。2027-02 底前决定续费或迁移；迁移步骤：新机执行 bootstrap.sh → 拷贝备份 → `make up-base` → 恢复数据。
+- dev-aws 额度约用到 2027-03 初，dev-aliyun 试用 2027-03-07 到期，都早于项目预计结束时间（约 2027 年 4 月）。2027-02 底前决定续费或迁移；迁移步骤：新机执行 bootstrap.sh → 拷贝备份 → `make up-base` → 恢复数据。
+- AWS 按小时计费：在 AWS Billing 设置预算告警（如 $20/月）；长时间不用可停止实例（EBS 磁盘仍计费）。
 - 按量主机不用时关机或释放；每月核对账单。
 - 私钥丢失只能经阿里云控制台 VNC 登录恢复，请把私钥另存一份到离线安全位置（如密码管理器）。
 
-## 7. 地域相关限制（广州）
+## 7. 地域相关限制
 
-- Docker Hub 在国内不可直连：需在阿里云「容器镜像服务 → 镜像加速器」取得专属加速地址，作为 `REGISTRY_MIRROR` 重新执行 bootstrap.sh（T005 前完成）。
-- 服务器访问海外大模型 API 不稳定或不可达：P2 前决定模型调用方式（国内模型、海外中转或本机调用）。
+- dev-aws（美东）：Docker Hub、海外大模型 API 均可直连（2026-12-08 验证）。
+- dev-aliyun（广州）：Docker Hub 不可直连，阿里云个人镜像加速器对 Docker Hub 官方镜像返回 404；海外大模型 API 不可达。若以后要在这台部署，需先把镜像同步到自己的 ACR。
