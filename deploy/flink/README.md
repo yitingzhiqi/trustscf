@@ -44,4 +44,19 @@ Flink only while part of the base group (for example Nacos and EMQX) is stopped,
 - The runtime image `flink:2.2.1-java21` ships OpenJDK 21.0.13 and contains `flink-connector-base` inside
   `flink-dist` (so the job jar marks it `provided`); the shaded job jar lands in `/opt/flink/usrlib`, owned by
   the `flink` user (uid 9999).
-- Not yet: running the cluster against real Kafka and ClickHouse (needs the remote host).
+- 2026-12-08, stop and recovery with this compose file against the T005 Kafka (4.3.2) and ClickHouse (26.8.59.11)
+  services, run in a cloud sandbox (user decision; same images and compose files as the remote host):
+  - Found and fixed: the `flink-checkpoints` volume was created root-owned, so the `flink` user could not write
+    checkpoints and the job never started. The image now creates `/opt/flink/checkpoints` owned by `flink`, and a
+    new named volume copies that ownership.
+  - TaskManager killed mid-stream (3,000 events at 100/s): after it came back the JobManager logged
+    `Restoring job ... from Checkpoint 7 ... chk-7` and the job kept running.
+  - Whole cluster stopped, 1,000 new events plus 200 re-sent old ones produced while it was down, cluster started:
+    this is a new job (no HA), so it logs `No checkpoint found during restore` and resumes from the Kafka offsets
+    committed by the last checkpoint. Result: consumer lag 0 on all 3 partitions (4,200 messages),
+    4,200 raw rows, 4,000 unique `event_id`, `FINAL` count 4,000, ids 0 to 3,999: nothing lost, duplicates only
+    from the re-sent events and collapsed by `ReplacingMergeTree`.
+  - Consequence: a full restart keeps no operator state. This job is stateless, so that is fine; a stateful job
+    (P1 windows) needs JobManager HA or a stop-with-savepoint and `--fromSavepoint` restart.
+- `docker kill` does not trigger `restart: unless-stopped` (Docker treats it as a manual stop); a crash or OOM kill
+  does.
