@@ -7,7 +7,7 @@ It stores only hashes, receivable states and their history. Raw documents stay i
 |---|---|---|
 | `anchorHash(string businessKey, bytes32 hash) returns (bool created)` | write, owner only | same hash again: no-op, returns `false`; different hash: revert `TL: hash conflict` |
 | `getAnchor(string businessKey) returns (bytes32)` | read | zero when nothing is anchored |
-| `recordStateChange(string businessKey, uint8 fromState, uint8 toState) returns (bool applied)` | write, owner only | compare-and-set on `fromState` (`TL: state mismatch`); illegal transition reverts `TL: illegal transition`; replaying the last applied change is a no-op returning `false` |
+| `recordStateChange(string businessKey, string requestId, uint8 fromState, uint8 toState) returns (bool applied)` | write, owner only | idempotent by `requestId` per key: an id already applied is a no-op returning `false`, even after the state moved on and came back; the same id with another transition reverts `TL: request id reused`; otherwise compare-and-set on `fromState` (`TL: state mismatch`) and illegal transitions revert `TL: illegal transition` |
 | `getState(string businessKey) returns (uint8)` | read | |
 | `getHistory(string businessKey) returns (uint8[] kinds, bytes32[] hashes, uint8[] fromStates, uint8[] toStates, uint256[] blockNumbers, uint256[] timestamps)` | read | oldest first; kind 1 = anchor, 2 = state change |
 | `isAllowed(uint8 from, uint8 to) returns (bool)` | pure | the receivable state machine |

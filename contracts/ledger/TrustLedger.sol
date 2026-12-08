@@ -12,8 +12,11 @@ pragma solidity ^0.8.11;
  *  - anchorHash is idempotent: the same (businessKey, hash) is accepted again as a no-op;
  *    a different hash for an anchored key is rejected. A new document version needs a new key.
  *  - recordStateChange is a compare-and-set: the caller states the state it expects
- *    (`fromState`); illegal transitions are rejected. Replaying a change that is already
- *    applied (current == toState and the last change was fromState -> toState) is a no-op.
+ *    (`fromState`); illegal transitions are rejected. Every change carries a stable
+ *    `requestId` (the caller's message-table id). A request id that was already applied for
+ *    this key is a no-op returning false, even if the state has since moved on and come back
+ *    (CONFIRMED -> FINANCING_REQUESTED -> CONFIRMED): a late retry can never apply twice.
+ *    Reusing a request id for a different transition is rejected.
  *
  * Business keys are opaque ids such as "RCV-2026-000123". Never put personal data in a key:
  * every node of the consortium can read it.
@@ -44,7 +47,8 @@ contract TrustLedger {
 
     mapping(bytes32 => bytes32) private anchors;
     mapping(bytes32 => uint8) private states;
-    mapping(bytes32 => uint8) private lastFrom;
+    /// keyHash => keccak256(requestId) => (fromState << 8 | toState) + 1; 0 means "not seen".
+    mapping(bytes32 => mapping(bytes32 => uint16)) private requests;
     mapping(bytes32 => Record[]) private histories;
 
     event HashAnchored(bytes32 indexed keyHash, string businessKey, bytes32 hash);
@@ -86,22 +90,26 @@ contract TrustLedger {
         return anchors[keccak256(bytes(businessKey))];
     }
 
-    /// @return applied true when this call changed the state, false when it was a replay.
-    function recordStateChange(string calldata businessKey, uint8 fromState, uint8 toState)
+    /// @return applied true when this call changed the state, false when this request id was already applied.
+    function recordStateChange(string calldata businessKey, string calldata requestId, uint8 fromState, uint8 toState)
         external
         onlyOwner
         returns (bool applied)
     {
         require(bytes(businessKey).length > 0, "TL: empty business key");
+        require(bytes(requestId).length > 0, "TL: empty request id");
         bytes32 keyHash = keccak256(bytes(businessKey));
-        uint8 current = states[keyHash];
-        if (current == toState && lastFrom[keyHash] == fromState && current != STATE_NONE) {
+        bytes32 requestHash = keccak256(bytes(requestId));
+        uint16 transition = ((uint16(fromState) << 8) | uint16(toState)) + 1;
+        uint16 seen = requests[keyHash][requestHash];
+        if (seen != 0) {
+            require(seen == transition, "TL: request id reused");
             return false;
         }
-        require(current == fromState, "TL: state mismatch");
+        require(states[keyHash] == fromState, "TL: state mismatch");
         require(isAllowed(fromState, toState), "TL: illegal transition");
         states[keyHash] = toState;
-        lastFrom[keyHash] = fromState;
+        requests[keyHash][requestHash] = transition;
         histories[keyHash].push(Record(KIND_STATE, bytes32(0), fromState, toState, block.number, block.timestamp));
         emit StateChanged(keyHash, businessKey, fromState, toState);
         return true;

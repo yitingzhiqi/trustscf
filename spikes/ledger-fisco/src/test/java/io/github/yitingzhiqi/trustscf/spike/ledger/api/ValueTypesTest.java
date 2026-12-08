@@ -66,7 +66,7 @@ class ValueTypesTest {
     @Test
     void stateChangeAndEventsValidateTheirShape() {
         BusinessKey k = BusinessKey.of("K1");
-        assertThatThrownBy(() -> new StateChangeRequest(k, ReceivableState.CREATED, ReceivableState.NONE))
+        assertThatThrownBy(() -> new StateChangeRequest(k, RequestId.of("REQ-1"), ReceivableState.CREATED, ReceivableState.NONE))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new LedgerEvent(LedgerEvent.Kind.ANCHOR, k, null, null, null, 1, Instant.EPOCH))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -75,5 +75,17 @@ class ValueTypesTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(new LedgerUnavailableException("down", null).isRetryable()).isTrue();
         assertThat(new HashConflictException(k).isRetryable()).isFalse();
+    }
+
+    @Test
+    void requestIdsAreOpaqueGeneratedIds() {
+        assertThat(RequestId.of("MSG-2026-0001:retry.1").value()).isEqualTo("MSG-2026-0001:retry.1");
+        assertThat(RequestId.random().value()).hasSize(36);
+        assertThatThrownBy(() -> RequestId.of("")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> RequestId.of("张三 的请求")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> RequestId.of("x".repeat(RequestId.MAX_LENGTH + 1)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new StateChangeRequest(BusinessKey.of("K1"), null, ReceivableState.NONE,
+                ReceivableState.CREATED)).isInstanceOf(NullPointerException.class);
     }
 }

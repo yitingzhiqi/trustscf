@@ -6,6 +6,7 @@ import io.github.yitingzhiqi.trustscf.spike.ledger.LedgerServiceContract;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.BusinessKey;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerService;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.ReceivableState;
+import io.github.yitingzhiqi.trustscf.spike.ledger.api.RequestId;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateChangeRequest;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateMismatchException;
 import java.util.ArrayList;
@@ -27,8 +28,8 @@ class InMemoryLedgerServiceTest extends LedgerServiceContract {
     @Test
     void concurrentWritersRacingOnTheSameStateLetExactlyOneWin() throws Exception {
         BusinessKey key = key("race");
-        ledger.recordStateChange(new StateChangeRequest(key, ReceivableState.NONE, ReceivableState.CREATED));
-        ledger.recordStateChange(new StateChangeRequest(key, ReceivableState.CREATED, ReceivableState.CONFIRMED));
+        ledger.recordStateChange(new StateChangeRequest(key, RequestId.random(), ReceivableState.NONE, ReceivableState.CREATED));
+        ledger.recordStateChange(new StateChangeRequest(key, RequestId.random(), ReceivableState.CREATED, ReceivableState.CONFIRMED));
 
         // Two lenders try to finance, one buyer tries to settle, all from CONFIRMED at the same time.
         List<ReceivableState> targets = List.of(
@@ -39,7 +40,7 @@ class InMemoryLedgerServiceTest extends LedgerServiceContract {
             tasks.add(() -> {
                 start.await();
                 try {
-                    return ledger.recordStateChange(new StateChangeRequest(key, ReceivableState.CONFIRMED, target))
+                    return ledger.recordStateChange(new StateChangeRequest(key, RequestId.random(), ReceivableState.CONFIRMED, target))
                             .applied();
                 } catch (StateMismatchException e) {
                     return false;

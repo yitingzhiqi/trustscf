@@ -21,7 +21,7 @@
 public interface LedgerService {
     AnchorReceipt anchorHash(AnchorRequest request);              // 幂等：同键同哈希重放返回 created=false
     VerifyResult verifyHash(BusinessKey businessKey, Digest hash); // MATCH / MISMATCH / NOT_ANCHORED
-    TxReceipt recordStateChange(StateChangeRequest request);      // 以 from 做 CAS；重放返回 applied=false
+    TxReceipt recordStateChange(StateChangeRequest request);      // 以 from 做 CAS；按 requestId 幂等，已处理的请求返回 applied=false
     List<LedgerEvent> queryHistory(BusinessKey businessKey);      // 按上链顺序
 }
 ```
@@ -59,7 +59,8 @@ CREATED/CONFIRMED → CANCELLED
 - **返回并行数组而不是 struct 数组**：所有 SDK 都能稳定解码，避免 ABI v2 tuple 在不同 SDK 版本上的差异。
 - **只有一个 owner 可写**：P0 只有账本服务一个写入方；多机构角色留到需要时再加（后续 ADR）。
 - **业务键原文放在事件和 calldata 里**：方便审计按键检索；因此键不得含个人信息（见上）。
-- **重放判定**：当前状态 == 目标状态且上一次变更的 `from` 相同，才视为重放；否则按 CAS 规则拒绝。
+- **重放判定（2026-12-08 修订）**：每个状态变更带稳定的 `requestId`（调用方本地消息表的行 ID，重试沿用同一个，新的业务决定换新 ID）。合约按 `(业务键, keccak256(requestId))` 记住已应用的请求及其迁移：同一请求再来一次返回 `applied=false`，即使状态已经走开又回来（如融资被拒后回到 `CONFIRMED`，迟到的旧融资请求不会再开一次融资）；同一 ID 用于不同迁移则回滚 `TL: request id reused`（`RequestIdConflictException`，不重试）。原方案只比较“当前状态 == 目标状态且上次的 from 相同”，状态回转后无法区分旧请求和新请求（Codex 评审阻塞项）。代价：每次变更多一个存储槽（约 2 万 gas 量级），对开发链可忽略。
+- **共享用例**：`LedgerServiceContract` 同时跑参考实现（`InMemoryLedgerService`）和 FISCO 适配器（远程链 IT）；合约本身另用 EVM（ganache，london 硬分叉）跑了同一组重放场景（13 项通过）。
 
 ## 三、JDK 兼容性
 

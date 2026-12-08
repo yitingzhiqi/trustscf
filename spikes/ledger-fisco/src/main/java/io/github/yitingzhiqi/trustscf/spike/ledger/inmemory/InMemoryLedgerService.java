@@ -9,6 +9,8 @@ import io.github.yitingzhiqi.trustscf.spike.ledger.api.IllegalStateTransitionExc
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerEvent;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerService;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.ReceivableState;
+import io.github.yitingzhiqi.trustscf.spike.ledger.api.RequestId;
+import io.github.yitingzhiqi.trustscf.spike.ledger.api.RequestIdConflictException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateChangeRequest;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateMismatchException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.TxReceipt;
@@ -32,7 +34,8 @@ public final class InMemoryLedgerService implements LedgerService {
     private final Clock clock;
     private final Map<BusinessKey, Digest> anchors = new HashMap<>();
     private final Map<BusinessKey, ReceivableState> states = new HashMap<>();
-    private final Map<BusinessKey, ReceivableState> lastFrom = new HashMap<>();
+    /** Applied request ids per key, with the transition they applied (TrustLedger.requests). */
+    private final Map<BusinessKey, Map<RequestId, Transition>> requests = new HashMap<>();
     private final Map<BusinessKey, List<LedgerEvent>> histories = new HashMap<>();
     private long blockNumber;
 
@@ -70,10 +73,16 @@ public final class InMemoryLedgerService implements LedgerService {
     @Override
     public synchronized TxReceipt recordStateChange(StateChangeRequest request) {
         BusinessKey key = request.businessKey();
-        ReceivableState current = states.getOrDefault(key, ReceivableState.NONE);
-        if (current == request.to() && current != ReceivableState.NONE && lastFrom.get(key) == request.from()) {
+        Transition transition = new Transition(request.from(), request.to());
+        Map<RequestId, Transition> seen = requests.computeIfAbsent(key, k -> new HashMap<>());
+        Transition applied = seen.get(request.requestId());
+        if (applied != null) {
+            if (!applied.equals(transition)) {
+                throw new RequestIdConflictException(key, request.requestId());
+            }
             return nextReceipt(false);
         }
+        ReceivableState current = states.getOrDefault(key, ReceivableState.NONE);
         if (current != request.from()) {
             throw new StateMismatchException(key, request.from(), current);
         }
@@ -82,7 +91,7 @@ public final class InMemoryLedgerService implements LedgerService {
         }
         TxReceipt receipt = nextReceipt(true);
         states.put(key, request.to());
-        lastFrom.put(key, request.from());
+        seen.put(request.requestId(), transition);
         history(key).add(LedgerEvent.stateChange(key, request.from(), request.to(), receipt.blockNumber(), clock.instant()));
         return receipt;
     }
@@ -95,6 +104,9 @@ public final class InMemoryLedgerService implements LedgerService {
 
     private List<LedgerEvent> history(BusinessKey key) {
         return histories.computeIfAbsent(key, k -> new ArrayList<>());
+    }
+
+    private record Transition(ReceivableState from, ReceivableState to) {
     }
 
     private TxReceipt nextReceipt(boolean applied) {

@@ -10,6 +10,7 @@ import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerEvent;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerService;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.ReceivableState;
+import io.github.yitingzhiqi.trustscf.spike.ledger.api.RequestIdConflictException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateChangeRequest;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateMismatchException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.TxReceipt;
@@ -32,6 +33,7 @@ public final class FiscoLedgerService implements LedgerService {
     static final String REVERT_HASH_CONFLICT = "TL: hash conflict";
     static final String REVERT_STATE_MISMATCH = "TL: state mismatch";
     static final String REVERT_ILLEGAL_TRANSITION = "TL: illegal transition";
+    static final String REVERT_REQUEST_ID_REUSED = "TL: request id reused";
 
     private static final int KIND_ANCHOR = 1;
     private static final int KIND_STATE = 2;
@@ -72,6 +74,7 @@ public final class FiscoLedgerService implements LedgerService {
         }
         ContractGateway.WriteOutcome outcome = gateway.send("recordStateChange", List.of(
                 key.value(),
+                request.requestId().value(),
                 BigInteger.valueOf(request.from().code()),
                 BigInteger.valueOf(request.to().code())));
         if (!outcome.succeeded()) {
@@ -125,6 +128,9 @@ public final class FiscoLedgerService implements LedgerService {
         }
         if (stateChange != null && message.contains(REVERT_STATE_MISMATCH)) {
             return new StateMismatchException(key, stateChange.from());
+        }
+        if (stateChange != null && message.contains(REVERT_REQUEST_ID_REUSED)) {
+            return new RequestIdConflictException(key, stateChange.requestId());
         }
         if (stateChange != null && message.contains(REVERT_ILLEGAL_TRANSITION)) {
             return new IllegalStateTransitionException(stateChange.from(), stateChange.to());

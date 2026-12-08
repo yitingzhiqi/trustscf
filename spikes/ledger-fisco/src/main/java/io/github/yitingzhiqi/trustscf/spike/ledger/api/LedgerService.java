@@ -25,10 +25,13 @@ public interface LedgerService {
 
     /**
      * Record a receivable state transition as a compare-and-set on {@code request.from()}.
-     * Replaying a change that is already applied returns a receipt with {@code applied == false}.
+     * Idempotent by {@code request.requestId()}: a request id that was already applied to this key
+     * returns a receipt with {@code applied == false} and changes nothing, even when the state has
+     * since moved on and come back (for example after a rejected financing request).
      *
      * @throws StateMismatchException when the current on-chain state is not {@code request.from()}
      * @throws IllegalStateTransitionException when {@code from -> to} is not allowed
+     * @throws RequestIdConflictException when the request id was applied with a different transition
      */
     TxReceipt recordStateChange(StateChangeRequest request);
 

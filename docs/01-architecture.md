@@ -58,7 +58,7 @@ public interface LedgerService {
     /** Verify that the given hash matches the one recorded on chain. */
     VerifyResult verifyHash(BusinessKey businessKey, Digest hash);
 
-    /** Record a receivable state transition as a compare-and-set on the expected state; rejects illegal transitions. */
+    /** Record a receivable state transition as a compare-and-set on the expected state, idempotent by request id; rejects illegal transitions and request id reuse. */
     TxReceipt recordStateChange(StateChangeRequest request);
 
     /** Return the full on-chain history for a business key. */

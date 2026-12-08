@@ -19,6 +19,8 @@ import io.github.yitingzhiqi.trustscf.spike.ledger.api.IllegalStateTransitionExc
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerEvent;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerService;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.ReceivableState;
+import io.github.yitingzhiqi.trustscf.spike.ledger.api.RequestId;
+import io.github.yitingzhiqi.trustscf.spike.ledger.api.RequestIdConflictException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateChangeRequest;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateMismatchException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.TxReceipt;
@@ -55,8 +57,14 @@ public abstract class LedgerServiceContract {
         return Digest.sha256(content.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** A new business decision: a fresh request id. */
     private TxReceipt move(BusinessKey key, ReceivableState from, ReceivableState to) {
-        return ledger.recordStateChange(new StateChangeRequest(key, from, to));
+        return move(key, RequestId.random(), from, to);
+    }
+
+    /** Same request id = a retry of the same decision. */
+    private TxReceipt move(BusinessKey key, RequestId id, ReceivableState from, ReceivableState to) {
+        return ledger.recordStateChange(new StateChangeRequest(key, id, from, to));
     }
 
     @Test
@@ -123,14 +131,65 @@ public abstract class LedgerServiceContract {
     }
 
     @Test
-    void replayingTheLastAppliedChangeIsANoOp() {
+    void retryingAnAppliedRequestIsANoOp() {
         BusinessKey key = key("rcv-2");
-        move(key, NONE, CREATED);
+        RequestId create = RequestId.random();
+        move(key, create, NONE, CREATED);
 
-        TxReceipt replay = move(key, NONE, CREATED);
+        TxReceipt replay = move(key, create, NONE, CREATED);
 
         assertThat(replay.applied()).isFalse();
         assertThat(ledger.queryHistory(key)).hasSize(1);
+    }
+
+    @Test
+    void aLateRetryAfterTheStateCameBackIsStillANoOp() {
+        BusinessKey key = key("rcv-2b");
+        move(key, NONE, CREATED);
+        move(key, CREATED, CONFIRMED);
+        RequestId firstFinancing = RequestId.random();
+        move(key, firstFinancing, CONFIRMED, FINANCING_REQUESTED);
+        move(key, FINANCING_REQUESTED, CONFIRMED);   // financing rejected: back to CONFIRMED
+
+        // The first financing request is redelivered late. It must not open a second financing.
+        TxReceipt lateRetry = move(key, firstFinancing, CONFIRMED, FINANCING_REQUESTED);
+
+        assertThat(lateRetry.applied()).isFalse();
+        assertThat(ledger.queryHistory(key)).hasSize(4);
+        assertThat(ledger.queryHistory(key).getLast().to()).isEqualTo(CONFIRMED);
+    }
+
+    @Test
+    void aGenuinelyNewRequestAfterTheStateCameBackIsApplied() {
+        BusinessKey key = key("rcv-2c");
+        move(key, NONE, CREATED);
+        move(key, CREATED, CONFIRMED);
+        move(key, CONFIRMED, FINANCING_REQUESTED);
+        move(key, FINANCING_REQUESTED, CONFIRMED);
+
+        TxReceipt secondFinancing = move(key, RequestId.random(), CONFIRMED, FINANCING_REQUESTED);
+
+        assertThat(secondFinancing.applied()).isTrue();
+        assertThat(ledger.queryHistory(key)).hasSize(5);
+    }
+
+    @Test
+    void reusingARequestIdForAnotherTransitionIsRejected() {
+        BusinessKey key = key("rcv-2d");
+        RequestId id = RequestId.random();
+        move(key, id, NONE, CREATED);
+
+        assertThatThrownBy(() -> move(key, id, CREATED, CONFIRMED))
+                .isInstanceOf(RequestIdConflictException.class)
+                .satisfies(e -> assertThat(((RequestIdConflictException) e).isRetryable()).isFalse());
+        assertThat(ledger.queryHistory(key)).hasSize(1);
+    }
+
+    @Test
+    void theSameRequestIdOnAnotherKeyIsIndependent() {
+        RequestId id = RequestId.random();
+        assertThat(move(key("rcv-2e"), id, NONE, CREATED).applied()).isTrue();
+        assertThat(move(key("rcv-2f"), id, NONE, CREATED).applied()).isTrue();
     }
 
     @Test

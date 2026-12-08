@@ -19,6 +19,8 @@ import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerEvent;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.LedgerUnavailableException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.ReceivableState;
+import io.github.yitingzhiqi.trustscf.spike.ledger.api.RequestId;
+import io.github.yitingzhiqi.trustscf.spike.ledger.api.RequestIdConflictException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateChangeRequest;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.StateMismatchException;
 import io.github.yitingzhiqi.trustscf.spike.ledger.api.VerifyResult;
@@ -36,6 +38,7 @@ class FiscoLedgerServiceTest {
 
     private static final BusinessKey KEY = BusinessKey.of("RCV-1");
     private static final Digest HASH = Digest.sha256(new byte[] {42});
+    private static final RequestId REQ = RequestId.of("MSG-42");
 
     private final ContractGateway gateway = mock(ContractGateway.class);
     private final FiscoLedgerService ledger = new FiscoLedgerService(gateway);
@@ -67,12 +70,12 @@ class FiscoLedgerServiceTest {
 
         when(gateway.send(eq("recordStateChange"), anyList())).thenReturn(revert("TL: state mismatch"));
         assertThatThrownBy(() -> ledger.recordStateChange(
-                        new StateChangeRequest(KEY, ReceivableState.CREATED, ReceivableState.CONFIRMED)))
+                        new StateChangeRequest(KEY, REQ, ReceivableState.CREATED, ReceivableState.CONFIRMED)))
                 .isInstanceOf(StateMismatchException.class);
 
         when(gateway.send(eq("recordStateChange"), anyList())).thenReturn(revert("TL: illegal transition"));
         assertThatThrownBy(() -> ledger.recordStateChange(
-                        new StateChangeRequest(KEY, ReceivableState.CREATED, ReceivableState.CONFIRMED)))
+                        new StateChangeRequest(KEY, REQ, ReceivableState.CREATED, ReceivableState.CONFIRMED)))
                 .isInstanceOf(IllegalStateTransitionException.class);
     }
 
@@ -98,18 +101,28 @@ class FiscoLedgerServiceTest {
     @Test
     void obviouslyIllegalTransitionsNeverCostATransaction() {
         assertThatThrownBy(() -> ledger.recordStateChange(
-                        new StateChangeRequest(KEY, ReceivableState.CREATED, ReceivableState.FINANCED)))
+                        new StateChangeRequest(KEY, REQ, ReceivableState.CREATED, ReceivableState.FINANCED)))
                 .isInstanceOf(IllegalStateTransitionException.class);
         verify(gateway, never()).send(anyString(), anyList());
     }
 
     @Test
-    void stateCodesAreSentAsUint8Values() {
+    void requestIdReuseRevertBecomesANonRetryableConflict() {
+        when(gateway.send(eq("recordStateChange"), anyList())).thenReturn(revert("TL: request id reused"));
+
+        assertThatThrownBy(() -> ledger.recordStateChange(
+                        new StateChangeRequest(KEY, REQ, ReceivableState.CREATED, ReceivableState.CONFIRMED)))
+                .isInstanceOf(RequestIdConflictException.class)
+                .satisfies(e -> assertThat(((RequestIdConflictException) e).isRetryable()).isFalse());
+    }
+
+    @Test
+    void stateCodesAndRequestIdAreSentInContractOrder() {
         when(gateway.send(eq("recordStateChange"), anyList())).thenReturn(ok(true));
 
-        ledger.recordStateChange(new StateChangeRequest(KEY, ReceivableState.CONFIRMED, ReceivableState.FINANCING_REQUESTED));
+        ledger.recordStateChange(new StateChangeRequest(KEY, REQ, ReceivableState.CONFIRMED, ReceivableState.FINANCING_REQUESTED));
 
-        verify(gateway).send("recordStateChange", List.of("RCV-1", BigInteger.TWO, BigInteger.valueOf(3)));
+        verify(gateway).send("recordStateChange", List.of("RCV-1", "MSG-42", BigInteger.TWO, BigInteger.valueOf(3)));
     }
 
     @Test

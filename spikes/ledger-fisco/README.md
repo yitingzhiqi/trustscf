@@ -18,7 +18,7 @@ on anything here; P1's `ledger` service will copy the reviewed parts.
 
 | Test | Runs in | Covers |
 |---|---|---|
-| `LedgerServiceContract` | (abstract) | the behaviour every implementation must have: anchor, idempotent replay, conflict, verify MATCH/MISMATCH/NOT_ANCHORED, full lifecycle, stale `from`, illegal and terminal transitions, history order |
+| `LedgerServiceContract` | (abstract) | the behaviour every implementation must have: anchor, idempotent replay, request-id replay after a state rollback, request-id reuse, conflict, verify MATCH/MISMATCH/NOT_ANCHORED, full lifecycle, stale `from`, illegal and terminal transitions, history order |
 | `InMemoryLedgerServiceTest` | `make verify` | the suite above + three writers racing from the same state, exactly one wins |
 | `FiscoLedgerServiceTest` | `make verify` | revert mapping, retryable vs not, no transaction for an obviously illegal request, uint8 encoding, history decoding, ms/s timestamps |
 | `FiscoSdkJdkCompatTest` | `make verify` | SDK on JDK 25 without a chain: ECDSA and SM2 sign/verify, ABI encoding from the committed ABI, native `bcos-sdk-jni` loads and creates a key pair |
@@ -76,6 +76,12 @@ Its RPC port is reached through an SSH tunnel, never opened to the internet.
   "restricted method" warning and a future JDK will block it (JEP 472). This module's tests pass
   `--enable-native-access=ALL-UNNAMED`; the ledger service's container must start with the same flag.
 - `webank-blockchain-java-crypto` 1.0.3 declares Lombok with compile scope; it is excluded here.
+- The same library unpacks its native code (`libffi_java_sdk.so`) at first use into `${user.home}/.fisco/nativeutils`,
+  or into the directory named by the system property `java.library.ffipath` when set
+  (`com.webank.wedpr.utils.NativeUtils`, checked with javap). With a read-only root file system (the #9 Helm chart)
+  the ledger service must get a writable directory for it: mount an `emptyDir` (for example at `/tmp`) and start the
+  JVM with `-Djava.library.ffipath=/tmp/fisco-native` (or a writable `-Duser.home`), next to
+  `--enable-native-access=ALL-UNNAMED`. Without it, crypto initialisation fails when the service starts.
 - `TransactionResponse.getResults()` and `ContractCodec(CryptoSuite, boolean)` are deprecated in SDK 3.8.0; the
   adapter uses `getReturnObject()` and `ContractCodec(Hash, boolean)`. `AbiValues` accepts ABI types, plain Java
   values and hex strings, because the exact runtime shape of `getReturnObject()` is confirmed only by the IT.
