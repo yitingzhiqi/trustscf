@@ -53,6 +53,7 @@ main 规则集只保护 `main`，不挡 `test/*` 分支。
 
 1. 分支名 `test/Txxx-短描述`，从功能分支（`feature/Txxx-*`）的最新提交拉出，PR 的 base 是该功能分支，不是 `main`。
    这样补测 PR 的 diff 里只有测试。
+   被测 PR 已合并（功能分支已删）时，改从 `main` 拉，PR 的 base 是 `main`，同样只加测试；测试暴露的缺陷由 Claude Code 另开 `fix/Txxx-*` PR 修。
 2. 只允许新增或修改测试代码与测试资源（`src/test/**`、`*IT.java`、测试数据、测试配置）。
    不改 `src/main/**`、构建脚本、部署配置和文档；确需改测试依赖时，在 PR 描述里说明理由，由 Claude Code 在功能分支上加。
 3. 不删除、不弱化已有测试（AGENTS.md 第 8 节）；改已有测试只能让它更严格，并在 PR 描述里说明。
