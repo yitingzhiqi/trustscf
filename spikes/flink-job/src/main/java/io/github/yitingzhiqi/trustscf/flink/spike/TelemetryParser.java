@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.flink.spike;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import org.apache.flink.api.common.functions.OpenContext;
@@ -22,6 +23,11 @@ public class TelemetryParser extends RichFlatMapFunction<String, TelemetryEvent>
 
     static final double MIN_TEMPERATURE_C = -60;
     static final double MAX_TEMPERATURE_C = 80;
+    /**
+     * Last instant the sink column {@code DateTime64(3, 'UTC')} can hold (ClickHouse range ends at
+     * 2299-12-31). A later timestamp would poison the whole insert batch, so it is dropped here.
+     */
+    static final long MAX_EVENT_TIME_MS = Instant.parse("2299-12-31T23:59:59.999Z").toEpochMilli();
 
     private transient Counter invalidRecords;
 
@@ -64,7 +70,7 @@ public class TelemetryParser extends RichFlatMapFunction<String, TelemetryEvent>
             long eventTime = time.asLong();
             double temperature = temp.asDouble();
             double humidity = hum.asDouble();
-            if (eventTime <= 0
+            if (eventTime <= 0 || eventTime > MAX_EVENT_TIME_MS
                     || temperature < MIN_TEMPERATURE_C || temperature > MAX_TEMPERATURE_C
                     || humidity < 0 || humidity > 100) {
                 return Optional.empty();

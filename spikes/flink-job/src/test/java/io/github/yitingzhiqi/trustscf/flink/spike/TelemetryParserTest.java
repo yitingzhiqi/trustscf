@@ -29,6 +29,8 @@ class TelemetryParserTest {
     void acceptsBoundaryValues() {
         assertThat(TelemetryParser.parse(json("E-1", "D", 1, -60, 0))).isPresent();
         assertThat(TelemetryParser.parse(json("E-1", "D", 1, 80, 100))).isPresent();
+        assertThat(TelemetryParser.parse(json("E-1", "D", TelemetryParser.MAX_EVENT_TIME_MS, 5, 50)))
+                .as("last instant the sink can store").isPresent();
     }
 
     @ParameterizedTest
@@ -45,6 +47,9 @@ class TelemetryParserTest {
         assertThat(TelemetryParser.parse(json("E-1", "D", 1, 5, 100.1))).as("humidity").isEmpty();
         assertThat(TelemetryParser.parse(json("E-1", "D", 0, 5, 50))).as("time zero").isEmpty();
         assertThat(TelemetryParser.parse(json("E-1", "D", 1.5, 5, 50))).as("fractional time").isEmpty();
+        assertThat(TelemetryParser.parse(json("E-1", "D", TelemetryParser.MAX_EVENT_TIME_MS + 1, 5, 50)))
+                .as("beyond DateTime64 range").isEmpty();
+        assertThat(TelemetryParser.parse(json("E-1", "D", Long.MAX_VALUE, 5, 50))).as("Long.MAX_VALUE").isEmpty();
         assertThat(TelemetryParser.parse(json("E-1", "D", "\"1\"", 5, 50))).as("time as text").isEmpty();
         assertThat(TelemetryParser.parse(json("E-1", "D", 1, "\"5\"", 50))).as("temp as text").isEmpty();
         assertThat(TelemetryParser.parse(json(null, "D", 1, 5, 50))).as("no event id").isEmpty();
