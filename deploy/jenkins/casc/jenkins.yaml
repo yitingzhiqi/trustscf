@@ -5,6 +5,9 @@ jenkins:
   systemMessage: "TrustSCF CI (configured as code: deploy/jenkins)"
   # Builds run in Docker agents started from this controller; two at a time fit the delivery host.
   numExecutors: 2
+  # EXCLUSIVE: only builds that ask for this label run here. Every stage in the Jenkinsfile asks for
+  # it explicitly, so nothing else (e.g. an unlabelled job) can grab the trusted Docker host.
+  labelString: "docker-host"
   mode: EXCLUSIVE
   securityRealm:
     local:

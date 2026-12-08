@@ -2,7 +2,7 @@
 # Unpinned on purpose for the first build (resolves the latest versions compatible with the pinned
 # LTS core). After the first successful build, freeze them with
 #   docker run --rm <controller-image> jenkins-plugin-cli --list --output txt
-# and commit the exact versions here (see README "Pin plugins").
+# and commit the exact versions here (see docs/ci-jenkins.md, section 2, step 5).
 configuration-as-code
 job-dsl
 workflow-aggregator

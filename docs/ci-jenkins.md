@@ -49,6 +49,8 @@ GitHub（公开仓库） ←每 5 分钟扫描─ Jenkins 控制器（远程交�
 
 - **轮询而不是 Webhook**：AGENTS.md 5.1 要求 Jenkins 不暴露公网，GitHub 的 Webhook 打不进来，所以每 5 分钟扫描一次分支和 PR。代价是最多 5 分钟延迟。
 - **在容器 agent 里构建**：控制器只装 Jenkins 和 Docker CLI；JDK、Maven（经 `./mvnw`）都在 agent 镜像里，并且 agent 镜像的定义在仓库中，改 JDK 版本走 PR。
+- **执行节点带标签**：唯一的执行器在控制器上，JCasC 给它打标签 `docker-host` 并设为 EXCLUSIVE（只接明确要求该标签的构建）；`Jenkinsfile` 每个阶段都写明 `label 'docker-host'`，所以流水线能拿到执行器，别的无标签任务抢不到这台可信主机。
+- **每次构建一个 agent 镜像标签**：agent 镜像打 `分支-构建号` 标签，同一构建各阶段用同一个镜像，别的构建改不了它；构建结束删掉这个标签，层缓存保留，下次构建不用重编。
 - **挂载 Docker socket**：Testcontainers 与镜像构建都需要 Docker。挂 socket 等于给流水线宿主机 root 权限，只适合单人专用的交付主机；以后多人使用应换成 rootless Docker 或 Kubernetes agent。
 - **依赖扫描选 OWASP Dependency-Check**：理由见 ADR-0009。
 

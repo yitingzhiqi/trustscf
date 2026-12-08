@@ -17,6 +17,9 @@ def AGENT_ARGS = [
     '-e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal',
 ].join(' ')
 
+// The only executors are on the controller (casc/jenkins.yaml), which accepts labelled builds only.
+def NODE_LABEL = 'docker-host'
+
 pipeline {
     agent none
 
@@ -28,7 +31,9 @@ pipeline {
     }
 
     environment {
-        CI_AGENT_IMAGE = 'trustscf/ci-agent:dev'
+        // One agent image per build, shared by all its stages: another build cannot retag it midway.
+        // Unchanged layers come from the cache, so a per-build tag costs no rebuild time.
+        CI_AGENT_IMAGE = "trustscf/ci-agent:${env.BRANCH_NAME.replaceAll('[^A-Za-z0-9_.-]', '-')}-${env.BUILD_NUMBER}"
         // Base images come from Docker Hub by default. Where it is not reachable, set REGISTRY_MIRROR
         // (a registry prefix ending in '/') as a global environment variable in Jenkins.
         RUNTIME_IMAGE = "${env.REGISTRY_MIRROR ?: ''}eclipse-temurin:25.0.5.1_2-jre-noble"
@@ -39,7 +44,7 @@ pipeline {
 
     stages {
         stage('Agent image') {
-            agent any
+            agent { label NODE_LABEL }
             steps {
                 // Cheap when nothing changed (layer cache); keeps the agent definition in the repository.
                 sh 'docker build -q -f deploy/jenkins/agent.Dockerfile -t "$CI_AGENT_IMAGE" deploy/jenkins'
@@ -49,7 +54,7 @@ pipeline {
         stage('Verify') {
             parallel {
                 stage('Services (JDK 25)') {
-                    agent { docker { image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
+                    agent { docker { label NODE_LABEL; image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
                     steps {
                         sh 'make verify'
                         stash name: 'service-jars', includes: 'spikes/version-matrix/vm-web/target/*.jar'
@@ -59,7 +64,7 @@ pipeline {
                     }
                 }
                 stage('Flink job (JDK 21)') {
-                    agent { docker { image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
+                    agent { docker { label NODE_LABEL; image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
                     steps {
                         sh 'make verify-flink'
                     }
@@ -74,7 +79,7 @@ pipeline {
             // Testcontainers starts MySQL, Redis, Kafka, Nacos, ClickHouse as sibling containers.
             // Runs for main and pull requests; feature-branch pushes get fast feedback from Verify only.
             when { anyOf { branch 'main'; changeRequest() } }
-            agent { docker { image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
+            agent { docker { label NODE_LABEL; image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
             steps {
                 sh 'make test-integration'
                 sh 'make test-integration-flink'
@@ -85,7 +90,7 @@ pipeline {
         }
 
         stage('Dependency scan') {
-            agent { docker { image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
+            agent { docker { label NODE_LABEL; image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
             steps {
                 withCredentials([string(credentialsId: 'nvd-api-key', variable: 'NVD_API_KEY')]) {
                     sh 'make dependency-scan'
@@ -100,7 +105,7 @@ pipeline {
         }
 
         stage('Images') {
-            agent { docker { image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
+            agent { docker { label NODE_LABEL; image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
             steps {
                 unstash 'service-jars'
                 sh '''
@@ -114,6 +119,15 @@ pipeline {
                       -t "trustscf/flink-telemetry:$IMAGE_TAG" .
                 '''
                 // Pushing to a registry and deploying to k3s are added by T010, once the cluster exists.
+            }
+        }
+    }
+
+    post {
+        cleanup {
+            // Drop this build's agent tag; the layers stay cached for the next build.
+            node(NODE_LABEL) {
+                sh 'docker image rm "$CI_AGENT_IMAGE" || true'
             }
         }
     }
