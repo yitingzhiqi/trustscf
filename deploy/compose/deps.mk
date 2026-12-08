@@ -3,7 +3,8 @@
 # compose.yml bind-mounts config files by relative path, so the files must be
 # on the same machine as the Docker daemon.
 
-COMPOSE ?= docker compose --env-file .env -f deploy/compose/compose.yml
+ENV_FILE ?= .env
+COMPOSE ?= docker compose --env-file $(ENV_FILE) -f deploy/compose/compose.yml
 
 .PHONY: env up-base up-data down ps logs deps-config backup
 
@@ -25,8 +26,8 @@ ps: ## Show dependency containers and health
 logs: ## Tail logs, e.g. make logs S=kafka
 	$(COMPOSE) --profile base --profile data logs -f --tail 100 $(S)
 
-deps-config: ## Validate compose.yml against .env.example (no containers started)
-	docker compose --env-file .env.example -f deploy/compose/compose.yml --profile base --profile data config -q
+deps-config: ## Validate compose.yml (ENV_FILE=.env by default; CI uses ENV_FILE=.env.example)
+	$(COMPOSE) --profile base --profile data config -q
 
 backup: ## Back up MySQL and SeaweedFS data to /opt/trustscf/backup now
 	deploy/remote/backup.sh

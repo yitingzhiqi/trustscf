@@ -6,6 +6,7 @@
 #   - SeaweedFS: tarball of the data volume (object store)
 # Keeps KEEP_DAYS days. Copy /opt/trustscf/backup off the host before it expires.
 set -euo pipefail
+umask 077   # backups contain every row of every database
 
 BACKUP_DIR="${BACKUP_DIR:-/opt/trustscf/backup}"
 KEEP_DAYS="${KEEP_DAYS:-7}"
@@ -28,8 +29,11 @@ fi
 
 if docker volume inspect trustscf_seaweedfs-data >/dev/null 2>&1; then
   log "seaweedfs volume"
-  docker run --rm -v trustscf_seaweedfs-data:/data:ro -v "$BACKUP_DIR":/backup \
-    busybox:1.37 tar czf "/backup/seaweedfs-$STAMP.tar.gz" -C /data .
+  # tar runs as root inside the container (to read every file) but writes to
+  # stdout, so the archive is created by this shell: owned by trustscf, mode 600.
+  docker run --rm -v trustscf_seaweedfs-data:/data:ro busybox:1.37 tar czf - -C /data . \
+    > "$BACKUP_DIR/seaweedfs-$STAMP.tar.gz.part"
+  mv "$BACKUP_DIR/seaweedfs-$STAMP.tar.gz.part" "$BACKUP_DIR/seaweedfs-$STAMP.tar.gz"
 else
   log "seaweedfs volume missing, skipped"
 fi
