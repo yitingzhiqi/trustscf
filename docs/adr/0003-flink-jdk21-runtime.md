@@ -9,7 +9,7 @@
 - 除 Flink 外所有服务用 JDK 25（ADR-001）；根 POM 的 enforcer 要求 JDK 25，并继承 Spring Boot 的依赖管理。
 - Flink 官方 Docker 镜像目前只有 `java17`（默认）与 `java21` 两种变体，没有 JDK 25；产品简报已决定 Flink 用 JDK 21。
 - Flink 作业以“胖 jar”提交到 Flink 集群，运行时类路径由 Flink 镜像决定，和 Spring Boot 服务完全不同。
-- 远程主机只有 2 核 2 GB，Flink 只能按需起停。
+- 远程主机 dev-aws 只有 2 核 4 GB，常驻组件约占 2.6 GB，Flink 只能按需起停。
 
 ## 备选方案
 
@@ -42,7 +42,7 @@
 1. Flink **2.2.1**，运行镜像 `flink:2.2.1-java21`；Kafka 连接器 5.1.0-2.2；ClickHouse 写入用官方连接器 0.3.0。若远程集成测试证明官方连接器在 2.2.1 上有问题，退回方案 B（JDBC），不改作业结构。
 2. 分离方式选 A：`spikes/flink-job/pom.xml`（P1 起 `flink-jobs/`）是独立 Maven 工程，**不在根 reactor 里**，enforcer 要求 `[21,22)`，并开启 `requireUpperBoundDeps`。
 3. 统一入口：`make verify-flink` / `make test-integration-flink`，通过 `JAVA21_HOME` 选 JDK；`make verify` 不变（只用 JDK 25）。
-4. 镜像：`deploy/flink/Dockerfile` 多阶段构建（Temurin 21 上的 Maven 打包 → Flink 镜像 application mode）；基础镜像版本写死，经 ACR 镜像同步拉取。
+4. 镜像：`deploy/flink/Dockerfile` 多阶段构建（Temurin 21 上的 Maven 打包 → Flink 镜像 application mode）；基础镜像版本写死，默认从 Docker Hub 拉取，拉不到时用构建参数换成镜像源。
 5. 交付语义：至少一次 + ClickHouse `ReplacingMergeTree` 去重（排序键 `(device_id, event_id)`），满足“消费者必须幂等”。
 
 ## 后果
