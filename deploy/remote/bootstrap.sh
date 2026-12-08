@@ -77,9 +77,20 @@ log "4/7 app user ${APP_USER} (docker group, no sudo)"
 id "$APP_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$APP_USER"
 usermod -aG docker "$APP_USER"
 install -d -m 700 -o "$APP_USER" -g "$APP_USER" "/home/$APP_USER/.ssh"
-grep -E '^(ssh-|ecdsa-)' "$KEY_FILE" > "/home/$APP_USER/.ssh/authorized_keys"
-chown "$APP_USER:$APP_USER" "/home/$APP_USER/.ssh/authorized_keys"
-chmod 600 "/home/$APP_USER/.ssh/authorized_keys"
+# Merge, never overwrite: keys added later (e.g. for an agent or another
+# developer) must survive a re-run. Only the operator's keys are managed here.
+APP_KEYS="/home/$APP_USER/.ssh/authorized_keys"
+touch "$APP_KEYS"
+mapfile -t EXISTING_KEYS < "$APP_KEYS"
+while IFS= read -r key; do
+  grep -qxF -- "$key" "$APP_KEYS" || printf '%s\n' "$key" >> "$APP_KEYS"
+done < <(grep -E '^(ssh-|ecdsa-)' "$KEY_FILE")
+# Re-run check: every line that was there before must still be there.
+for line in "${EXISTING_KEYS[@]}"; do
+  grep -qxF -- "$line" "$APP_KEYS" || { echo "lost an existing key in $APP_KEYS" >&2; exit 1; }
+done
+chown "$APP_USER:$APP_USER" "$APP_KEYS"
+chmod 600 "$APP_KEYS"
 install -d -o "$APP_USER" -g "$APP_USER" /opt/trustscf /opt/trustscf/data /opt/trustscf/backup
 
 log "5/7 sshd: key only"
