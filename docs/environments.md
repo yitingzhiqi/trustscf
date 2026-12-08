@@ -31,6 +31,16 @@
 
 同机还有 T006 的 FISCO BCOS 单节点（约 0.5 GB，127.0.0.1:20200、30300）。data 组（ClickHouse 26.8、Elasticsearch 9.5.7、Milvus 2.6.27，上限合计约 4.5 GB）已写好但不在这台启动，P1 起按量主机时 `make up-data`。
 
+**data 组实测（2026-12-08，云端临时容器，16 GB 内存，Docker 29.9.3）**：`make up-data` 等价命令 27 秒内三项全部 healthy。
+
+| 服务 | 健康 | 最小读写验证 | 峰值内存（cgroup） |
+|---|---|---|---|
+| ClickHouse 26.8 | healthy | 建表、写入 10 万行、聚合查询、删表 | 113 MiB |
+| Elasticsearch 9.5.7 | healthy | 写入并检索 1 篇文档；匿名访问返回 401 | 1177 MiB |
+| Milvus 2.6.27 | healthy | REST 建集合、插入 2 条向量、相似检索命中、删集合 | 116 MiB |
+
+合计峰值约 1.4 GiB（空载加最小读写，不代表业务负载）。临时环境的打开文件数上限为 20000，且不能锁内存，测试时用覆盖文件把 ClickHouse、Elasticsearch 的 nofile 降到 20000 并去掉 memlock，其余配置与 compose.yml 相同；在 dev-aws 或按量主机上按原配置运行。
+
 对象存储原计划用 MinIO，但其社区版已归档、镜像已从 Docker Hub 和 Quay 下架，2026-12-08 改用 SeaweedFS。业务代码只使用标准 S3 API（AWS SDK v2），存储可替换。
 
 ### 日常操作（在 dev-aws 上）
