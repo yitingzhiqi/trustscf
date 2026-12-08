@@ -34,12 +34,13 @@
 
 - 2 GB swap，`vm.swappiness=10`
 - 从阿里云镜像源安装 Docker 与 Compose 插件，日志轮转 20 MB × 3
-- 用户 `trustscf`：docker 组、无 sudo，日常与代理操作都用它；目录 `/opt/trustscf/{data,backup}`
+- 用户 `trustscf`：**不在 docker 组**，只能用 sudo 执行一个白名单脚本 `/usr/local/sbin/trustscf-deps`（见第 5 节），日常与代理操作都用它；目录 `/opt/trustscf/{data,backup}`
+- `/etc/cron.d/trustscf-backup`：每天 03:30 UTC 以 root 执行 `trustscf-deps backup`
 - sshd：关闭密码登录，root 仅允许密钥。配置文件名为 `00-0-trustscf.conf`：sshd 对同一参数取**第一个**读到的值，drop-in 按文件名排序，AWS 镜像自带 `00-enable-password.conf`，必须排在它前面；脚本最后用 `sshd -T` 校验
 - ufw：入站只放行 22
 - fail2ban：sshd 5 次失败封 1 小时
 
-注意：`docker` 组成员事实上等同 root（可挂载宿主机目录）。这是单人开发机上可接受的取舍；生产环境应改用 rootless Docker 或受控的部署账号。
+为什么不进 docker 组：docker 组成员能让守护进程挂载宿主机任意目录，事实上等同 root，违反 AGENTS.md §5.1 的最小权限要求（2026-12-08 评审阻塞，用户选择受限入口方案）。
 
 ## 4. 接入方式
 
@@ -53,7 +54,7 @@ Host trustscf-dev
     ServerAliveInterval 60
 ```
 
-- **操作远程 Docker**：`docker context create trustscf-dev --docker "host=ssh://trustscf-dev"`，之后 `docker --context trustscf-dev ps`。
+- **操作远程依赖**：`ssh trustscf-dev sudo trustscf-deps ps`（其他命令见第 5 节）。trustscf 不能直接用 `docker`，因此 `docker context` 方式不再适用；需要直接操作 Docker 时用管理员账号 `ubuntu`。
 - **调试时连依赖**（T005 后可用）：SSH 隧道把远程端口映射到本机：
 
   ```
@@ -65,7 +66,19 @@ Host trustscf-dev
 
 ## 5. 账号与权限
 
-- 代理使用 `trustscf` 账号，不使用 root 做日常操作。
+- 代理使用 `trustscf` 账号，不使用 root 做日常操作；管理员账号 `ubuntu`（sudo）只由人使用。
+- trustscf 操作 Docker 的唯一入口是 `sudo trustscf-deps <命令>`（sudoers 只放行这一个脚本）：
+
+  | 命令 | 作用 |
+  |---|---|
+  | `sync` | 把 `/opt/trustscf/deploy` 更新到最新的 main |
+  | `env` | 首次生成 `.env`（root 所有，600） |
+  | `up-base` / `up-data` / `down` / `ps` / `deps-config` | 对应 make 目标 |
+  | `logs [服务名]` | 查看日志，服务名只允许小写字母、数字、连字符 |
+  | `backup` | 立即备份，产物归 trustscf 所有，可 scp 拉回 |
+
+- 脚本只运行 `/opt/trustscf/deploy` 里的配置。这是 root 所有的 main 分支检出，trustscf 不能修改；每次 `sync` 都丢弃本地改动。要改 compose 或 Makefile，必须先合并 PR，再 `sync`。参数逐一校验，多余参数直接拒绝。
+- 已验证（云端临时环境模拟）：trustscf 直接 `docker ps` 被拒、`sudo id` 需要密码、不能写入检出目录；`sync`、`env`、`up-base`（六项 healthy）、`ps`、`backup`、`down` 都能完成；非法服务名、多余参数、未知命令返回 2。
 - 中间件账号在 T005 创建：每个服务独立库账号，只授权自己的库；开发与 CI 用不同库名、主题前缀、索引前缀。
 
 ## 6. 备份、到期与成本
