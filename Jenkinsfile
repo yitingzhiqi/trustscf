@@ -113,7 +113,7 @@ pipeline {
                       --build-arg BUILDER_IMAGE="$FLINK_BUILDER_IMAGE" \
                       -t "trustscf/flink-telemetry:$IMAGE_TAG" .
                 '''
-                // Pushing to ACR and deploying to k3s are added by T010, once the cluster exists.
+                // Pushing to a registry and deploying to k3s are added by T010, once the cluster exists.
             }
         }
     }
