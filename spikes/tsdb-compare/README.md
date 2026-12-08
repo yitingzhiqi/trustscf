@@ -45,6 +45,8 @@ python3 spikes/tsdb-compare/bench.py report spikes/tsdb-compare/results/clickhou
   > spikes/tsdb-compare/results/aws-2c-2g.md
 ```
 
+补测变体（见 `bench.py` 中的 `VARIANTS`）加 `--variant`，例如 `--engine clickhouse --variant lz4`、`--engine timescale --variant parallel`；结果文件名会带上变体名。
+
 在按量开的更大机器上跑时，换一个 `--label`（例如 `aws-4c-8g`）并去掉 `--mem`，结果文件互不覆盖。
 
 单元测试（不需要数据库）：

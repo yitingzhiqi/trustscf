@@ -1,0 +1,76 @@
+{
+  "engine": "timescale",
+  "variant": "parallel-compressed",
+  "label": "aws-2c-2g",
+  "started_at": "2026-12-08T15:53:34+00:00",
+  "env": {
+    "cpus": "2",
+    "mem": "2g"
+  },
+  "rows": 11520000,
+  "notes": [],
+  "version": "PostgreSQL 17.12 / TimescaleDB 2.32.2",
+  "idle_mem_bytes": 67968696,
+  "engine_settings": {
+    "shared_buffers": "512MB",
+    "effective_cache_size": "1536MB",
+    "work_mem": "32MB",
+    "maintenance_work_mem": "256MB",
+    "max_parallel_workers_per_gather": "2",
+    "max_wal_size": "1GB",
+    "synchronous_commit": "on"
+  },
+  "settle": {
+    "settle_seconds": 18.6
+  },
+  "storage": {
+    "on_disk_bytes": 224960512
+  },
+  "queries": {
+    "Q1": {
+      "first_ms": 18.7,
+      "warm_median_ms": 18.5,
+      "warm_min_ms": 18.3,
+      "warm_max_ms": 18.6,
+      "runs": 6,
+      "result_rows": 960
+    },
+    "Q2": {
+      "first_ms": 140.3,
+      "warm_median_ms": 139.8,
+      "warm_min_ms": 139.3,
+      "warm_max_ms": 181.8,
+      "runs": 6,
+      "result_rows": 10
+    },
+    "Q3": {
+      "first_ms": 128.7,
+      "warm_median_ms": 126.3,
+      "warm_min_ms": 125.7,
+      "warm_max_ms": 165.5,
+      "runs": 6,
+      "result_rows": 2000
+    },
+    "Q4": {
+      "first_ms": 10.0,
+      "warm_median_ms": 9.1,
+      "warm_min_ms": 9.0,
+      "warm_max_ms": 13.1,
+      "runs": 6,
+      "result_rows": 720
+    },
+    "Q5": {
+      "first_ms": 299.7,
+      "warm_median_ms": 301.9,
+      "warm_min_ms": 299.6,
+      "warm_max_ms": 374.5,
+      "runs": 6,
+      "result_rows": 576
+    }
+  },
+  "query_peak_mem_bytes": 697827328,
+  "compress": {
+    "chunks": 2,
+    "seconds": 27.6
+  }
+}

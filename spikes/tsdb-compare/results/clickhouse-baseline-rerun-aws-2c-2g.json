@@ -1,0 +1,82 @@
+{
+  "engine": "clickhouse",
+  "variant": "baseline-rerun",
+  "label": "aws-2c-2g",
+  "started_at": "2026-12-08T15:47:27+00:00",
+  "env": {
+    "cpus": "2",
+    "mem": "2g"
+  },
+  "rows": 11520000,
+  "notes": [
+    "Run 2 baseline; produced as variant \"\" and renamed here so run 1 stays intact."
+  ],
+  "version": "26.8.58.3",
+  "idle_mem_bytes": 85846917,
+  "engine_settings": {
+    "max_threads": "2",
+    "max_memory_usage": "1000000000",
+    "input_format_parallel_parsing": "false"
+  },
+  "bulk_load": {
+    "seconds": 14.5,
+    "rows_per_s": 793020,
+    "peak_mem_bytes": 340682342
+  },
+  "settle": {
+    "settle_seconds": 5.6,
+    "active_parts": 2
+  },
+  "storage": {
+    "on_disk_bytes": 199272867,
+    "uncompressed_bytes": 459433348
+  },
+  "small_batch": {
+    "seconds": 12.3,
+    "rows": 200000,
+    "rows_per_s": 16196
+  },
+  "queries": {
+    "Q1": {
+      "first_ms": 17.0,
+      "warm_median_ms": 17.0,
+      "warm_min_ms": 16.0,
+      "warm_max_ms": 42.0,
+      "runs": 6,
+      "result_rows": 960
+    },
+    "Q2": {
+      "first_ms": 346.0,
+      "warm_median_ms": 294.0,
+      "warm_min_ms": 281.0,
+      "warm_max_ms": 327.0,
+      "runs": 6,
+      "result_rows": 10
+    },
+    "Q3": {
+      "first_ms": 189.0,
+      "warm_median_ms": 185.0,
+      "warm_min_ms": 179.0,
+      "warm_max_ms": 217.0,
+      "runs": 6,
+      "result_rows": 2000
+    },
+    "Q4": {
+      "first_ms": 10.0,
+      "warm_median_ms": 6.0,
+      "warm_min_ms": 6.0,
+      "warm_max_ms": 11.0,
+      "runs": 6,
+      "result_rows": 720
+    },
+    "Q5": {
+      "first_ms": 469.0,
+      "warm_median_ms": 476.0,
+      "warm_min_ms": 445.0,
+      "warm_max_ms": 543.0,
+      "runs": 6,
+      "result_rows": 576
+    }
+  },
+  "query_peak_mem_bytes": 155294105
+}

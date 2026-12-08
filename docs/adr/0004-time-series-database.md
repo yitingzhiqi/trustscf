@@ -1,7 +1,7 @@
 # ADR-0004 IoT 时序库：ClickHouse 与 TimescaleDB
 
-- 状态：待定（实测已完成；按事先写定的规则 5，结论由人决定，推荐见「决策」）
-- 日期：2026-12-07（2026-12-08 回填实测）
+- 状态：待定（实测与补测已完成；按事先写定的规则 5，结论由人决定，推荐见「决策」）
+- 日期：2026-12-07（2026-12-08 回填实测与补测）
 - 关联任务：T008
 
 ## 背景
@@ -59,8 +59,50 @@
 与事前预期对照：
 
 - 符合：ClickHouse 批量导入快约 9.6 倍、内存占用低 2 到 4 倍；小批量写入 ClickHouse 更慢（每次 INSERT 一个 part）；TimescaleDB 行存在单设备与“最新值”查询上有索引优势（Q3 最快）。
-- 不符合：预期 ClickHouse 在 Q2、Q5 全量聚合上领先，实测 TimescaleDB 压缩后反而快 1.6 到 2.3 倍；压缩后体积（215 MiB）也与 ClickHouse（190 MiB）接近。可能原因（未验证）：本实验为省内存把 ClickHouse 的 `max_threads` 限到 2 并关了未压缩缓存；`LowCardinality` 列上的 GROUP BY 与 `countIf` 在两线程下没有发挥优势；TimescaleDB 压缩后按 `batch_id, device_id` 分段，聚合只需扫少量列段。
+- 不符合：预期 ClickHouse 在 Q2、Q5 全量聚合上领先，实测 TimescaleDB 压缩后反而快 1.6 到 2.3 倍；压缩后体积（215 MiB）也与 ClickHouse（190 MiB）接近。当时猜测是线程上限所致，补测（下一节）否定了这一点：真正的原因是 ClickHouse 表上为省空间指定的 Gorilla/Delta+ZSTD 编码，在 2 核上解压成为瓶颈。
 - 注意：TimescaleDB 压缩后的数字代表“全部数据都已压缩”的理想状态。生产上最近一个 chunk（本设计为 1 天）仍是行存，混合查询会介于两列之间；ClickHouse 则写入即列存，没有这段窗口。
+
+## 补测：放开线程与其他调整（2026-12-08）
+
+按人的要求先放开 ClickHouse 线程限制再补测。每个变体只比基线多改一处，以便单独读出每处改动的效果；TimescaleDB 也补测了放开并行度，保持公平。环境与上一节相同，第二轮基线重跑与第一轮相差在 ±5% 内，两轮可直接对比。原始数据：`spikes/tsdb-compare/results/aws-2c-2g-variants.md` 与对应 JSON。
+
+| 变体 | 改了什么 |
+|---|---|
+| ClickHouse threads | 去掉 `max_threads=2` 与单查询内存上限，由引擎自选（实际仍取 2，因为容器只有 2 个 vCPU） |
+| ClickHouse threads4 | 强制 4 线程（超过 CPU 数） |
+| ClickHouse lz4 | 在 threads 基础上去掉列编码，用默认 LZ4 |
+| ClickHouse lz4-skipidx | 在 lz4 基础上给 `ts` 加 minmax 跳数索引 |
+| TimescaleDB parallel | `max_parallel_workers_per_gather` 由 1 改为 2 |
+
+| 指标 | CH 基线 | CH threads | CH threads4 | CH lz4 | CH lz4-skipidx | TS parallel 行存 | TS parallel 压缩后 |
+|---|---|---|---|---|---|---|---|
+| 批量导入（行/秒） | 79.3 万 | 78.0 万 | 78.9 万 | 87.6 万 | 87.6 万 | 8.3 万 | — |
+| 磁盘 | 190 MiB | 190 MiB | 190 MiB | 262 MiB | 262 MiB | 2,851 MiB | 215 MiB |
+| Q1 | 17 ms | 17 ms | 16 ms | 14 ms | 14 ms | 53.7 ms | 18.5 ms |
+| Q2 | 294 ms | 296 ms | 298 ms | 164 ms | 166 ms | 1,689 ms | 139.8 ms |
+| Q3 | 185 ms | 178 ms | 189 ms | 89 ms | 86 ms | 25.3 ms | 126.3 ms |
+| Q4 | 6 ms | 6 ms | 6 ms | 5 ms | 8 ms | 7.7 ms | 9.1 ms |
+| Q5 | 476 ms | 474 ms | 462 ms | 269 ms | 267 ms | 1,492 ms | 301.9 ms |
+| 查询峰值内存 | 148 MiB | 153 MiB | 154 MiB | 158 MiB | 158 MiB | 965 MiB | 666 MiB |
+
+各变体的区别：
+
+- 放开线程（threads、threads4）：没有效果，差异都在正常波动内。2 个 vCPU 上引擎自选的线程数本来就是 2，强制 4 线程只会让两个核来回切换。结论：线程不需要单独设置，保持默认。
+- 换默认 LZ4 编码（lz4）：这是真正起作用的一处。全量聚合 Q2、Q5 快约 45%，Q3 快一半，导入快约 10%；代价是磁盘多 38%（190 到 262 MiB）。原因：Gorilla、Delta 加 ZSTD 压得更小，但解压更耗 CPU，在 2 核机器上瓶颈是 CPU 解压，不是磁盘读取。
+- 加时间跳数索引（lz4-skipidx）：几乎没有收益，Q4 反而从 5 ms 变成 8 ms。原因是按天分区已经把时间范围裁剪掉了大半，剩下的索引判断反而是额外开销。结论：不加。
+- TimescaleDB 放开并行度（parallel）：热查询基本不变（Q2 略慢约 4%），冷查询明显变慢（Q1 首次 204 到 674 ms，Q2 首次 2.9 到 5.4 秒），查询峰值内存 818 到 965 MiB。2 核上并行的协调开销超过收益。结论：保持 1。
+
+补测后两边的最佳配置对比（ClickHouse lz4 对 TimescaleDB 并行度 1、全部压缩）：
+
+| | ClickHouse lz4 | TimescaleDB 压缩后 | 谁占优 |
+|---|---|---|---|
+| 批量导入 | 87.6 万行/秒 | 8.3 万行/秒（压缩另需约 28 秒） | ClickHouse，约 10 倍 |
+| 小批量写入 | 1.6 万行/秒 | 4.5 万行/秒 | TimescaleDB，约 2.8 倍 |
+| 磁盘 | 262 MiB | 215 MiB（未压缩的当天 chunk 另算） | 接近 |
+| Q1 / Q4 | 14 / 5 ms | 18.6 / 9.4 ms | ClickHouse 略优 |
+| Q2 / Q5 全量聚合 | 164 / 269 ms | 134 / 293 ms | 基本持平 |
+| Q3 每设备最新值 | 89 ms | 127 ms（行存 25.7 ms） | 看数据是否已压缩 |
+| 导入 / 查询峰值内存 | 326 / 158 MiB | 804 / 613 MiB | ClickHouse，约 1/2 到 1/4 |
 
 ## 运维复杂度对比
 
@@ -94,24 +136,24 @@
 |---|---|
 | 1 正确性 | 通过：行数与五条查询结果行数一致 |
 | 2 可运行性 | 两边都在 2 GB 内跑完，无 OOM |
-| 3 维持 ClickHouse | 部分满足：导入吞吐 9.6 倍（满足）；Q2、Q5 ClickHouse 为 301、462 ms，比 TimescaleDB 压缩后的 134、293 ms 更慢（不满足） |
+| 3 维持 ClickHouse | 部分满足：导入吞吐 9.6 倍（满足）；Q2、Q5 ClickHouse 为 301、462 ms，比 TimescaleDB 压缩后的 134、293 ms 更慢（不满足）。补测换 LZ4 后为 164、269 ms，与 TimescaleDB 基本持平，仍不到“一半”，判定不变 |
 | 4 改选 TimescaleDB | 不触发：ClickHouse 可用，规则 3 只有一项不满足，且 Q4 ClickHouse 更快（6 ms 对 9.4 ms） |
 | 5 | 适用：交给人决定 |
 
 ### 推荐（待人确认）
 
-推荐维持 ClickHouse。理由按对本项目的影响排序：
+推荐维持 ClickHouse，并采用 lz4 配置：列不指定编码，用默认 LZ4；线程保持默认；不加时间跳数索引；保留小内存服务端配置。理由按对本项目的影响排序：
 
-1. 内存：dev-aws 只有 4 GB，base 组预计占约 2.9 GB 上限。ClickHouse 导入与查询峰值为 347 MiB 与 181 MiB，TimescaleDB 为 804 MiB 与 818 MiB；在这台机器上只有 ClickHouse 有可能与 base 组同时运行。
-2. 写入：Flink 本来就要攒批写入，这正是 ClickHouse 快 9.6 倍的场景；小批量写入的劣势可以通过攒批或 `async_insert` 消除。
-3. 查询：五条查询两边都在 0.5 秒以内，对演示与风控场景都够用；TimescaleDB 压缩后在全量聚合上的优势是 1.6 到 2.3 倍，并且依赖压缩策略及时运行。
-4. 存储与许可：压缩后体积接近；ClickHouse 为 Apache 2.0，不需要考虑 TSL。
+1. 内存：dev-aws 只有 4 GB，base 组上限约 2.6 GB，FISCO 节点约 0.5 GB。ClickHouse 导入与查询峰值为 326 MiB 与 158 MiB，TimescaleDB 为 804 MiB 与 613 MiB（行存查询 818 MiB）。在这台机器上，只有 ClickHouse 有可能与其他组件同时运行。
+2. 写入：Flink 本来就会攒批写入，这正是 ClickHouse 快约 10 倍的场景；小批量写入慢的问题可以靠攒批或 `async_insert` 解决。
+3. 查询：补测后全量聚合与 TimescaleDB 压缩后基本持平，单批次与单设备查询略优；而且不依赖压缩任务按时运行，刚写入的数据也是列存。
+4. 存储与许可：磁盘多出约 20%（262 对 215 MiB）可以接受；ClickHouse 是 Apache 2.0，不需要考虑 TSL。
 
-选 TimescaleDB 的理由同样成立：标准 PostgreSQL 与 MyBatis-Plus 直接可用，学习成本低，全量聚合更快。如果更看重“少学一种 SQL 方言”，可以选它，代价是更高的内存占用与压缩策略的运维。
+什么情况下改选 TimescaleDB：写入以高频小批量为主（快约 2.8 倍），且“每台设备最新值”这类走索引的点查是主要访问（行存 25.7 ms 对 89 ms）；或者更看重少学一种 SQL 方言、直接用 PostgreSQL 与 MyBatis-Plus。代价是内存占用高 2 到 4 倍，要维护压缩策略，并接受 TSL 许可。若选它，并行度保持 1，必须开压缩。
 
 ## 后果
 
-- 选 ClickHouse：Flink sink 必须攒批，写入链路要处理“攒批与幂等”（同一批重复写入需要去重，可用 `ReplacingMergeTree` 或在 Flink 侧保证 exactly-once，留给 T007 与 P1）；查询服务要单独维护一套 ClickHouse SQL；小内存配置要随 T005 进入正式 compose。
+- 选 ClickHouse：正式表结构用默认 LZ4（实验中的 `schema.sql` 保留 ZSTD 版本作为基线，不改）；Flink sink 必须攒批，写入链路要处理“攒批与幂等”（同一批重复写入需要去重，可用 `ReplacingMergeTree` 或在 Flink 侧保证 exactly-once，留给 T007 与 P1）；查询服务要单独维护一套 ClickHouse SQL；小内存配置要随 T005 进入正式 compose。
 - 选 TimescaleDB：可复用 PostgreSQL 生态与 MyBatis；需要配置压缩策略与保留策略，并接受 TSL 许可。
 - 重新评估时机：P5 压测得到真实写入速率与数据量后；或远程主机规格变化（例如试用机 2027-03-07 到期迁移）时。
 
@@ -121,4 +163,5 @@
 - 实验工具：`spikes/tsdb-compare/bench.py`，单元测试 `python3 -m unittest discover -s spikes/tsdb-compare`。
 - 实测：2026-12-08 在 dev-aws 按 `spikes/tsdb-compare/README.md` 第 3 节运行，结果在 `spikes/tsdb-compare/results/`。
 - 实验过程中发现并修复：ClickHouse 26.8 在缩小后台线程池后，MergeTree 的 `number_of_free_entries_in_pool_*` 默认值（20、25）超过池大小（8），服务拒绝启动（错误码 36），已在 `clickhouse/config.d/low-memory.xml` 中调为 4。这一配置要随 T005 带入正式 compose。
-- 未验证：ClickHouse 放开 `max_threads` 或加 projection 后 Q2、Q3、Q5 能否反超；可在 P5 压测时补测。
+- 补测：2026-12-08 同一环境下跑了 5 个变体（见「补测」一节），放开线程无效，换 LZ4 编码有效。
+- 未验证：ClickHouse 用 projection 或物化视图优化 Q3（每设备最新值）的效果；导入时开启并行解析（`input_format_parallel_parsing`）对吞吐与内存的影响。可在 P5 压测时补测。
