@@ -61,6 +61,9 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make clean` | 清理构建产物 | 已落地（T003） |
 | `make up-base` / `make up-data` / `make down` | 启停远程依赖（分组），作用于远程主机 | T005 落地 |
 | `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` | 生成 `.env`、查看状态与日志、校验 compose、备份数据；同样只在远程主机执行 | T005 落地 |
+| `make perf-jar` | 构建被测服务的 jar（需 JDK 25） | T012 落地 |
+| `make perf-image` | 在 Docker 主机把 jar 打成 `trustscf/vm-web:perf` 镜像 | T012 落地 |
+| `make perf-baseline` | 在远程 Docker 主机跑 k6 基线压测，参数见 `tools/perf/README.md` | T012 落地 |
 
 在远程主机上，代理账号 `trustscf` 不直接执行这些 make 目标，而是经 `sudo trustscf-deps <命令>` 调用（白名单脚本，只运行 main 上已合并的配置，见 `docs/environments.md` 第 5 节）。新增目标后同步更新本表，`tools/docs/check-agent-docs.sh` 会检查 Makefile 里的每个目标都在本节出现。
 
