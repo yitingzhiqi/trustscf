@@ -188,8 +188,12 @@ def render_report(results: list[dict]) -> str:
     env = results[0]["env"]
     out.append(f"- Label: `{results[0]['label']}`; limits: {env['cpus']} vCPU, {env['mem']}; "
                f"rows: {results[0]['rows']:,}")
+    seen = set()
     for r in results:
-        out.append(f"- {r['engine']}: `{r['version']}`, run at {r['started_at']}")
+        line = f"- {r['engine']}: `{r['version']}`, run at {r['started_at']}"
+        if line not in seen:  # the compressed variant repeats its row-store run's header
+            seen.add(line)
+            out.append(line)
     out += ["", "| Metric | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
 
     def row(name, fn):
@@ -226,10 +230,16 @@ class Docker:
         self.profile = profile
         self.env = {**os.environ, **env, "TSDB_DATA_DIR": str(data_dir)}
 
-    def compose(self, *args: str, check: bool = True, capture: bool = True) -> subprocess.CompletedProcess:
+    def compose(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
         cmd = ["docker", "compose", "-f", str(HERE / "docker-compose.yml"), "--profile", self.profile, *args]
-        return subprocess.run(cmd, env=self.env, check=check, text=True,
-                              capture_output=capture)
+        p = subprocess.run(cmd, env=self.env, text=True, capture_output=True)
+        if check and p.returncode != 0:
+            # Surface compose's own message; a bare CalledProcessError hides why a container died.
+            logs = subprocess.run(cmd[:-len(args)] + ["logs", "--tail", "50"], env=self.env,
+                                  text=True, capture_output=True).stdout
+            raise RuntimeError(f"docker compose {' '.join(args)} failed ({p.returncode}):\n"
+                               f"{p.stderr[-2000:]}\n--- container logs ---\n{logs[-4000:]}")
+        return p
 
     def exec(self, *cmd: str, stdin: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
         args = ["docker", "compose", "-f", str(HERE / "docker-compose.yml"), "--profile", self.profile,

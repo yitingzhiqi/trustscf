@@ -34,16 +34,18 @@ mkdir -p ~/tsdb-data
 python3 tools/iot-datagen/gen_iot_readings.py --out ~/tsdb-data/readings.csv
 
 # 2) 依次跑两个引擎（各约 10 到 20 分钟），一次只起一个
-#    2 核 2G 的试用机：先停掉常驻的 MySQL/Redis/MinIO，内存上限给 1500m，给系统留余量
-python3 spikes/tsdb-compare/bench.py run --engine clickhouse --data-dir ~/tsdb-data --label aliyun-2c2g --mem 1500m
-python3 spikes/tsdb-compare/bench.py run --engine timescale  --data-dir ~/tsdb-data --label aliyun-2c2g --mem 1500m
+#    dev-aws（2 核 4G）：base 组在跑时先停掉，给容器 2g 上限（2026-12-08 的结果就是这样跑的）
+#    只有 2G 的机器：上限改为 --mem 1500m，给系统留余量
+python3 spikes/tsdb-compare/bench.py run --engine clickhouse --data-dir ~/tsdb-data --label aws-2c-2g --mem 2g
+python3 spikes/tsdb-compare/bench.py run --engine timescale  --data-dir ~/tsdb-data --label aws-2c-2g --mem 2g
 
-# 3) 生成对比表
-python3 spikes/tsdb-compare/bench.py report spikes/tsdb-compare/results/*-aliyun-2c2g.json \
-  > spikes/tsdb-compare/results/aliyun-2c2g.md
+# 3) 生成对比表（按 clickhouse、timescale、timescale-compressed 的顺序列文件）
+python3 spikes/tsdb-compare/bench.py report spikes/tsdb-compare/results/clickhouse-aws-2c-2g.json \
+  spikes/tsdb-compare/results/timescale-aws-2c-2g.json spikes/tsdb-compare/results/timescale-compressed-aws-2c-2g.json \
+  > spikes/tsdb-compare/results/aws-2c-2g.md
 ```
 
-在按量开的更大机器上跑时，换一个 `--label`（例如 `aliyun-4c8g`）并去掉 `--mem`，结果文件互不覆盖。
+在按量开的更大机器上跑时，换一个 `--label`（例如 `aws-4c-8g`）并去掉 `--mem`，结果文件互不覆盖。
 
 单元测试（不需要数据库）：
 
@@ -57,6 +59,7 @@ python3 -m unittest discover -s tools/iot-datagen
 - 两个引擎各自单独运行，资源上限相同；每次运行前 `down -v`，从空库开始。
 - 查询耗时取引擎自己报告的时间（`clickhouse-client --time`、psql `\timing`），不含 `docker exec` 启动开销；批量导入取外部计时，含约 0.1 秒的 exec 开销，相对几十秒可忽略。
 - 持久化语义不同：PostgreSQL 默认每次提交 fsync WAL；ClickHouse 默认写 part 不 fsync。小批量写入的差距有一部分来自这里，ADR 中单独说明。
+- `clickhouse-client --time` 只精确到毫秒，所以 ClickHouse 的耗时是整数毫秒。
 - ClickHouse 每次 INSERT 生成一个 part，小批量写入后依赖后台合并；生产上应攒批或开启 `async_insert`。本实验故意不开，以暴露这一特性。
 - TimescaleDB 用社区版镜像（含 TSL 许可的压缩功能），`-oss` 镜像没有压缩。
 - 冷启动查询未清操作系统页缓存，第一次查询只代表“刚导入后”的状态。

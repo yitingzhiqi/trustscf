@@ -1,7 +1,7 @@
 # ADR-0004 IoT 时序库：ClickHouse 与 TimescaleDB
 
-- 状态：待定（实验工具已就绪，实测数据待在远程主机运行后回填，见「验证」）
-- 日期：2026-12-07
+- 状态：待定（实测已完成；按事先写定的规则 5，结论由人决定，推荐见「决策」）
+- 日期：2026-12-07（2026-12-08 回填实测）
 - 关联任务：T008
 
 ## 背景
@@ -20,7 +20,7 @@
 
 - 写入目标是峰值约 1 万条每秒（占位值，P0 压测后校准），由 Flink 攒批写入，不是逐条事务写。
 - 时序数据只追加，不更新；需要按天清理过期数据。
-- 远程环境目前只有一台阿里云 2 vCPU、2 GB 内存的试用机，常驻 MySQL、Redis、MinIO；时序库属于 data 组，按需启动，重负载时另开按量机器。
+- 远程开发主机为 AWS 美东 2 vCPU、4 GB（dev-aws），base 组中间件预计常驻约 2.9 GB 上限；时序库属于 data 组，按需启动，重负载时另开按量机器。
 - 业务库已是 MySQL 8；不论选哪个，都要新增一种数据库。
 - 团队技能是 Java 与 MySQL，学习成本要计入。
 
@@ -38,22 +38,29 @@
 
 实验方法、公平性说明见 `spikes/tsdb-compare/README.md`。数据：2000 台设备 × 每 30 秒 × 48 小时 = 1152 万行，脚本生成，固定随机种子。
 
-> 尚未运行。云端开发环境按 AGENTS.md 5.1 不启动数据库，需要在远程主机上执行 README 第 3 节的命令，再把 `results/<label>.md` 的数字填入下表。
+环境：dev-aws（AWS 美东，2 vCPU、4 GB 宿主机），每个引擎单独运行，容器上限 2 vCPU、2 GB、无 swap；2026-12-08 运行，此时主机上没有其他容器。原始数据见 `spikes/tsdb-compare/results/*-aws-2c-2g.json` 与 `aws-2c-2g.md`。查询耗时为 5 次热查询的中位数，括号内为第一次。
 
-| 指标 | ClickHouse | TimescaleDB 行存 | TimescaleDB 压缩后 |
+| 指标 | ClickHouse 26.8.58.3 | TimescaleDB 2.32.2 行存 | TimescaleDB 压缩后 |
 |---|---|---|---|
-| 空闲内存 | 待实测 | 待实测 | — |
-| 单流批量导入（行/秒）与峰值内存 | 待实测 | 待实测 | — |
-| 小批量写入 200 × 1000 行（行/秒） | 待实测 | 待实测 | — |
-| 磁盘占用 | 待实测 | 待实测 | 待实测 |
-| Q1 单批次小时统计（热中位数） | 待实测 | 待实测 | 待实测 |
-| Q2 全量超温 Top10 | 待实测 | 待实测 | 待实测 |
-| Q3 每设备最新值 | 待实测 | 待实测 | 待实测 |
-| Q4 单设备 6 小时明细 | 待实测 | 待实测 | 待实测 |
-| Q5 全量 5 分钟降采样 | 待实测 | 待实测 | 待实测 |
-| 查询峰值内存 | 待实测 | 待实测 | 待实测 |
+| 空闲内存 | 89 MiB | 88 MiB | — |
+| 单流批量导入 | 14.5 s，79.3 万行/秒 | 139.1 s，8.3 万行/秒 | 压缩 2 个 chunk 用 28.1 s |
+| 导入峰值内存 | 347 MiB | 804 MiB | — |
+| 小批量写入 200 × 1000 行 | 1.6 万行/秒 | 4.5 万行/秒 | — |
+| 磁盘占用 | 190 MiB | 2,851 MiB（含两个索引） | 215 MiB |
+| Q1 单批次小时统计 | 16 ms（17） | 53.7 ms（204.4） | 18.6 ms（19.1） |
+| Q2 全量超温 Top10 | 301 ms（348） | 1,622 ms（2,941） | 133.8 ms（133.5） |
+| Q3 每设备最新值 | 193 ms（199） | 25.7 ms（55.5） | 127.4 ms（130.9） |
+| Q4 单设备 6 小时明细 | 6 ms（11） | 8.1 ms（14.1） | 9.4 ms（10.8） |
+| Q5 全量 5 分钟降采样 | 462 ms（454） | 1,484 ms（1,462） | 293.2 ms（334.7） |
+| 查询峰值内存 | 181 MiB | 818 MiB | 613 MiB |
 
-预期（来自公开资料与引擎原理，不是实测，回填后逐条核对）：ClickHouse 在磁盘占用、批量导入、Q2 与 Q5 这类全量聚合上领先；TimescaleDB 行存在 Q4 单设备明细上不弱于 ClickHouse；小批量写入 ClickHouse 会因为 part 过多而变慢或触发合并压力。
+五条查询在三种情况下的结果行数一致（960、10、2000、720、576），导入行数都是 11,520,000。
+
+与事前预期对照：
+
+- 符合：ClickHouse 批量导入快约 9.6 倍、内存占用低 2 到 4 倍；小批量写入 ClickHouse 更慢（每次 INSERT 一个 part）；TimescaleDB 行存在单设备与“最新值”查询上有索引优势（Q3 最快）。
+- 不符合：预期 ClickHouse 在 Q2、Q5 全量聚合上领先，实测 TimescaleDB 压缩后反而快 1.6 到 2.3 倍；压缩后体积（215 MiB）也与 ClickHouse（190 MiB）接近。可能原因（未验证）：本实验为省内存把 ClickHouse 的 `max_threads` 限到 2 并关了未压缩缓存；`LowCardinality` 列上的 GROUP BY 与 `countIf` 在两线程下没有发挥优势；TimescaleDB 压缩后按 `batch_id, device_id` 分段，聚合只需扫少量列段。
+- 注意：TimescaleDB 压缩后的数字代表“全部数据都已压缩”的理想状态。生产上最近一个 chunk（本设计为 1 天）仍是行存，混合查询会介于两列之间；ClickHouse 则写入即列存，没有这段窗口。
 
 ## 运维复杂度对比
 
@@ -71,13 +78,36 @@
 
 ## 决策
 
-暂定维持 ClickHouse 作为默认时序库，待实测数据按下面的判定规则确认或推翻。规则在跑实验之前写定，避免看了数据再找理由：
+### 事先写定的判定规则（2026-12-07，跑实验之前）
 
 1. 正确性前提：两边导入行数都等于 11,520,000，五条查询的结果行数一致；否则先修实验，不下结论。
-2. 可运行性：在 1.5 GB 内存上限下，哪一方跑不完全部步骤（OOM 或查询被内存限制拒绝），记为在当前机器上不可用。
+2. 可运行性：在内存上限下，哪一方跑不完全部步骤（OOM 或查询被内存限制拒绝），记为在当前机器上不可用。
 3. 维持 ClickHouse：批量导入吞吐不低于 TimescaleDB 的 2 倍，且 Q2、Q5 的热查询中位数不高于 TimescaleDB 压缩后的一半。
 4. 改选 TimescaleDB：ClickHouse 在规则 2 中不可用，或规则 3 的两项都不满足且 Q4 明显更慢。
 5. 其余情况（差距都在 2 倍以内）：交给人决定，取舍点是“性能余量”与“学习与运维成本、TSL 许可”。
+
+规则写定时的远程机器是 2 GB 的阿里云试用机，故规则 2 写的是 1.5 GB 上限；换到 4 GB 的 dev-aws 后实际用了 2 GB 上限，其余规则不变。
+
+### 按规则判定
+
+| 规则 | 结果 |
+|---|---|
+| 1 正确性 | 通过：行数与五条查询结果行数一致 |
+| 2 可运行性 | 两边都在 2 GB 内跑完，无 OOM |
+| 3 维持 ClickHouse | 部分满足：导入吞吐 9.6 倍（满足）；Q2、Q5 ClickHouse 为 301、462 ms，比 TimescaleDB 压缩后的 134、293 ms 更慢（不满足） |
+| 4 改选 TimescaleDB | 不触发：ClickHouse 可用，规则 3 只有一项不满足，且 Q4 ClickHouse 更快（6 ms 对 9.4 ms） |
+| 5 | 适用：交给人决定 |
+
+### 推荐（待人确认）
+
+推荐维持 ClickHouse。理由按对本项目的影响排序：
+
+1. 内存：dev-aws 只有 4 GB，base 组预计占约 2.9 GB 上限。ClickHouse 导入与查询峰值为 347 MiB 与 181 MiB，TimescaleDB 为 804 MiB 与 818 MiB；在这台机器上只有 ClickHouse 有可能与 base 组同时运行。
+2. 写入：Flink 本来就要攒批写入，这正是 ClickHouse 快 9.6 倍的场景；小批量写入的劣势可以通过攒批或 `async_insert` 消除。
+3. 查询：五条查询两边都在 0.5 秒以内，对演示与风控场景都够用；TimescaleDB 压缩后在全量聚合上的优势是 1.6 到 2.3 倍，并且依赖压缩策略及时运行。
+4. 存储与许可：压缩后体积接近；ClickHouse 为 Apache 2.0，不需要考虑 TSL。
+
+选 TimescaleDB 的理由同样成立：标准 PostgreSQL 与 MyBatis-Plus 直接可用，学习成本低，全量聚合更快。如果更看重“少学一种 SQL 方言”，可以选它，代价是更高的内存占用与压缩策略的运维。
 
 ## 后果
 
@@ -89,4 +119,6 @@
 
 - 数据生成：`tools/iot-datagen/gen_iot_readings.py`，单元测试 `python3 -m unittest discover -s tools/iot-datagen`。
 - 实验工具：`spikes/tsdb-compare/bench.py`，单元测试 `python3 -m unittest discover -s spikes/tsdb-compare`。
-- 实测：在远程主机按 `spikes/tsdb-compare/README.md` 第 3 节运行，结果提交到 `spikes/tsdb-compare/results/`，并回填本文件「实测结果」表与状态。
+- 实测：2026-12-08 在 dev-aws 按 `spikes/tsdb-compare/README.md` 第 3 节运行，结果在 `spikes/tsdb-compare/results/`。
+- 实验过程中发现并修复：ClickHouse 26.8 在缩小后台线程池后，MergeTree 的 `number_of_free_entries_in_pool_*` 默认值（20、25）超过池大小（8），服务拒绝启动（错误码 36），已在 `clickhouse/config.d/low-memory.xml` 中调为 4。这一配置要随 T005 带入正式 compose。
+- 未验证：ClickHouse 放开 `max_threads` 或加 projection 后 Q2、Q3、Q5 能否反超；可在 P5 压测时补测。

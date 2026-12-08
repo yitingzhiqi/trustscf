@@ -1,0 +1,75 @@
+{
+  "engine": "clickhouse",
+  "variant": "",
+  "label": "aws-2c-2g",
+  "started_at": "2026-12-08T15:24:13+00:00",
+  "env": {
+    "cpus": "2",
+    "mem": "2g"
+  },
+  "rows": 11520000,
+  "notes": [],
+  "version": "26.8.58.3",
+  "idle_mem_bytes": 93595893,
+  "bulk_load": {
+    "seconds": 14.5,
+    "rows_per_s": 792796,
+    "peak_mem_bytes": 363855872
+  },
+  "settle": {
+    "settle_seconds": 5.6,
+    "active_parts": 2
+  },
+  "storage": {
+    "on_disk_bytes": 199272867,
+    "uncompressed_bytes": 459433348
+  },
+  "small_batch": {
+    "seconds": 12.4,
+    "rows": 200000,
+    "rows_per_s": 16106
+  },
+  "queries": {
+    "Q1": {
+      "first_ms": 17.0,
+      "warm_median_ms": 16.0,
+      "warm_min_ms": 16.0,
+      "warm_max_ms": 80.0,
+      "runs": 6,
+      "result_rows": 960
+    },
+    "Q2": {
+      "first_ms": 348.0,
+      "warm_median_ms": 301.0,
+      "warm_min_ms": 275.0,
+      "warm_max_ms": 344.0,
+      "runs": 6,
+      "result_rows": 10
+    },
+    "Q3": {
+      "first_ms": 199.0,
+      "warm_median_ms": 193.0,
+      "warm_min_ms": 174.0,
+      "warm_max_ms": 206.0,
+      "runs": 6,
+      "result_rows": 2000
+    },
+    "Q4": {
+      "first_ms": 11.0,
+      "warm_median_ms": 6.0,
+      "warm_min_ms": 6.0,
+      "warm_max_ms": 6.0,
+      "runs": 6,
+      "result_rows": 720
+    },
+    "Q5": {
+      "first_ms": 454.0,
+      "warm_median_ms": 462.0,
+      "warm_min_ms": 453.0,
+      "warm_max_ms": 510.0,
+      "runs": 6,
+      "result_rows": 576
+    }
+  },
+  "query_peak_mem_bytes": 190211686
+}

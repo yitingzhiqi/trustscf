@@ -103,6 +103,10 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("Q1 One batch", md)
         self.assertIn("| Q2 warm median (first) | - | - |", md)
 
+    def test_report_lists_each_engine_version_once(self):
+        md = bench.render_report([self._result("timescale"), self._result("timescale", "compressed")])
+        self.assertEqual(md.count("- timescale: `v`"), 1)
+
     def test_report_requires_results(self):
         with self.assertRaises(ValueError):
             bench.render_report([])
