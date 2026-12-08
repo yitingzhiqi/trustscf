@@ -35,6 +35,6 @@ make test-integration                                   # whole repository
 ./mvnw -pl spikes/libs-compat verify                    # this module only
 ```
 
-Images: `mysql:8.4`, `redis:7.4`, `apache/kafka:4.1.1`. Where Docker Hub is slow or rate-limited, point Testcontainers
+Images (same versions as the remote compose, T005): `mysql:8.4.13`, `redis:8.4.9-alpine`, `apache/kafka:4.3.2`. Where Docker Hub is slow or rate-limited, point Testcontainers
 at a mirror in `~/.testcontainers.properties` (not committed), for example `hub.image.name.prefix=mirror.gcr.io/` or
 an Alibaba Cloud ACR mirror.
