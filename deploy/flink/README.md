@@ -16,17 +16,15 @@ From the repository root, on the remote host or in CI:
 docker build -f deploy/flink/Dockerfile -t trustscf/flink-telemetry:dev .
 ```
 
-The host in Guangzhou cannot pull from Docker Hub directly. Point both base images at the project's ACR
-mirror (synced by the T005 image-sync workflow), for example:
+Base images come from Docker Hub (the AWS host `dev-aws` pulls it directly). Where Docker Hub is not reachable,
+override both build args with a registry mirror:
 
 ```bash
 docker build -f deploy/flink/Dockerfile \
-  --build-arg BUILDER_IMAGE=<acr-registry>/trustscf/maven:3.9.11-eclipse-temurin-21 \
-  --build-arg FLINK_IMAGE=<acr-registry>/trustscf/flink:2.2.1-java21 \
+  --build-arg BUILDER_IMAGE=<mirror>/maven:3.9.11-eclipse-temurin-21 \
+  --build-arg FLINK_IMAGE=<mirror>/flink:2.2.1-java21 \
   -t trustscf/flink-telemetry:dev .
 ```
-
-Add both tags to the image-sync list: `maven:3.9.11-eclipse-temurin-21`, `flink:2.2.1-java21`.
 
 ## Run (remote host only)
 
@@ -35,11 +33,11 @@ Add both tags to the image-sync list: `maven:3.9.11-eclipse-temurin-21`, `flink:
 2. `.env` holds `KAFKA_BOOTSTRAP_SERVERS`, `CLICKHOUSE_URL`, `CLICKHOUSE_PASSWORD` (never committed).
 3. `docker compose --env-file .env -f deploy/flink/compose.flink.yml up -d`
 4. Web UI: `ssh -N -L 8081:127.0.0.1:8081 <remote>` and open http://localhost:8081.
-5. Stop when done: `docker compose -f deploy/flink/compose.flink.yml down` (the 2 GB host cannot keep it running
-   next to the base group).
+5. Stop when done: `docker compose -f deploy/flink/compose.flink.yml down` (the 4 GB `dev-aws` host cannot keep it
+   running next to the base group).
 
-Memory: JobManager 768 MB + TaskManager 1 GB. On the 2 GB trial host run it only while Kafka/Nacos/EMQX are down,
-or on the pay-as-you-go machine planned for heavy components.
+Memory: JobManager 768 MB + TaskManager 1 GB. The base group on `dev-aws` (4 GB) is capped at about 2.6 GB, so run
+Flink only while part of the base group (for example Nacos and EMQX) is stopped, or on a separate machine.
 
 ## Verified so far
 

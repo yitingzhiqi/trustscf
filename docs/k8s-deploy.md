@@ -14,33 +14,31 @@
 
 ## 2. 准备 k3s（远程交付主机，由你执行）
 
-k3s 不在本机运行（AGENTS.md 5.1）。单节点即可，k3s 本身约占 500 MB 到 1 GB 内存，2 核 2 GB 的试用机放不下 k3s 加中间件，建议放到交付主机或按量机器。
+k3s 不在本机运行（AGENTS.md 5.1）。单节点即可，k3s 本身约占 500 MB 到 1 GB 内存，dev-aws（2 核 4 GB，常驻组件约 2.6 GB）放不下 k3s 加中间件，需要另一台交付主机。
 
 ```bash
-# 国内主机用 Rancher 中国镜像安装
-curl -sfL https://rancher-mirror.rancher.cn/k3s/k3s-install.sh | \
-  INSTALL_K3S_MIRROR=cn INSTALL_K3S_CHANNEL=stable sh -s - \
-  --write-kubeconfig-mode 600
+curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=stable sh -s - --write-kubeconfig-mode 600
+# 国内主机改用 https://rancher-mirror.rancher.cn/k3s/k3s-install.sh 并加 INSTALL_K3S_MIRROR=cn
 sudo k3s kubectl get nodes
 ```
 
 - 安全组不要放行 6443、80、443；Traefik 的入口同样只经隧道访问。
 - API Server 端口 6443 **不开放公网**。在本机用 `ssh -N -L 6443:127.0.0.1:6443 <主机>` 打隧道，再把 `/etc/rancher/k3s/k3s.yaml` 拷回本机（`server:` 保持 `https://127.0.0.1:6443`），作为 kubeconfig。
 - 给 Jenkins 用的 kubeconfig 建议用只限 `trustscf-dev` 命名空间的 ServiceAccount 生成（最小权限），不要直接用 k3s 管理员的 kubeconfig。
-- 镜像来自 ACR：
+- 镜像仓库：流水线把镜像推到 `IMAGE_REGISTRY`。建议用 GitHub 自带的 GHCR（`ghcr.io/yitingzhiqi/`，公开镜像免费、集群拉取不需要凭据）。如果镜像设为私有，再建拉取密钥：
   ```bash
   kubectl apply -f deploy/k8s/namespace-dev.yaml
-  kubectl -n trustscf-dev create secret docker-registry acr-pull \
-    --docker-server=<ACR 地址> --docker-username=<用户名> --docker-password=<在终端输入，不要写进文件>
+  kubectl -n trustscf-dev create secret docker-registry registry-pull \
+    --docker-server=ghcr.io --docker-username=<用户名> --docker-password=<在终端输入，不要写进文件>
   ```
-  然后在 values 里加 `imagePullSecrets: [acr-pull]`（ACR 命名空间设为公开时可以不加）。
+  然后在 values 里加 `imagePullSecrets: [registry-pull]`。
 
 ## 3. 手动部署与滚动更新
 
 ```bash
 helm upgrade --install vm-web deploy/helm/trustscf-service -n trustscf-dev \
   -f deploy/helm/trustscf-service/values-vm-web.yaml \
-  --set image.repository=<ACR 前缀>/vm-web --set image.tag=<标签> \
+  --set image.repository=<镜像仓库前缀>vm-web --set image.tag=<标签> \
   --rollback-on-failure --timeout 5m
 kubectl -n trustscf-dev get pods -l app.kubernetes.io/instance=vm-web      # 2 个 Pod，READY 1/1
 helm test vm-web -n trustscf-dev                                             # 经 Service 访问 readiness

@@ -19,6 +19,7 @@ services:
       NVD_API_KEY: ${NVD_API_KEY:?set in .env}
       DOCKER_GID: ${DOCKER_GID:?set in .env}
       REGISTRY_MIRROR: ${REGISTRY_MIRROR:-}
+      IMAGE_REGISTRY: ${IMAGE_REGISTRY:-}
     group_add:
       - "${DOCKER_GID:?set in .env}"
     volumes:

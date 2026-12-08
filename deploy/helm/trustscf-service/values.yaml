@@ -4,13 +4,13 @@
 replicaCount: 2
 
 image:
-  # -- Full repository, for example registry.cn-guangzhou.aliyuncs.com/trustscf/vm-web
+  # -- Full repository, for example ghcr.io/yitingzhiqi/vm-web
   repository: trustscf/vm-web
   # -- Defaults to the chart appVersion.
   tag: ""
   pullPolicy: IfNotPresent
 
-# -- Image for `helm test` (set to the ACR mirror on the Guangzhou host).
+# -- Image for `helm test` (point it at a registry mirror where Docker Hub is not reachable).
 testImage: busybox:1.37
 
 # -- Names of existing docker-registry secrets (created out of band, never in values).

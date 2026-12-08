@@ -29,8 +29,8 @@ pipeline {
 
     environment {
         CI_AGENT_IMAGE = 'trustscf/ci-agent:dev'
-        // Docker Hub is not reachable from the Guangzhou host; images come from the project's ACR
-        // mirror. Set REGISTRY_MIRROR as a global environment variable in Jenkins (empty = Docker Hub).
+        // Base images come from Docker Hub by default. Where it is not reachable, set REGISTRY_MIRROR
+        // (a registry prefix ending in '/') as a global environment variable in Jenkins.
         RUNTIME_IMAGE = "${env.REGISTRY_MIRROR ?: ''}eclipse-temurin:25.0.5.1_2-jre-noble"
         FLINK_IMAGE = "${env.REGISTRY_MIRROR ?: ''}flink:2.2.1-java21"
         FLINK_BUILDER_IMAGE = "${env.REGISTRY_MIRROR ?: ''}maven:3.9.11-eclipse-temurin-21"
@@ -118,26 +118,27 @@ pipeline {
 
         stage('Deploy (dev)') {
             // T010: push the sample service image and roll it out to the remote k3s cluster with Helm.
-            // Off until the cluster exists: set DEPLOY_ENABLED=true (global env) and add the
-            // credentials 'acr-push' (username/password) and 'k3s-kubeconfig' (secret file).
+            // Off until the cluster exists: set DEPLOY_ENABLED=true and IMAGE_REGISTRY (push target, a prefix
+            // ending in '/', for example ghcr.io/yitingzhiqi/) as global env, and add the credentials
+            // 'registry-push' (username/password) and 'k3s-kubeconfig' (secret file).
             when { allOf { branch 'main'; environment name: 'DEPLOY_ENABLED', value: 'true' } }
             agent { docker { image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
             steps {
                 withCredentials([
-                    usernamePassword(credentialsId: 'acr-push', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_PASSWORD'),
+                    usernamePassword(credentialsId: 'registry-push', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_PASSWORD'),
                     file(credentialsId: 'k3s-kubeconfig', variable: 'KUBECONFIG'),
                 ]) {
                     sh '''
                         set +x
-                        REGISTRY_HOST="${REGISTRY_MIRROR%%/*}"
+                        REGISTRY_HOST="${IMAGE_REGISTRY%%/*}"
                         echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY_HOST" -u "$REGISTRY_USER" --password-stdin
                         set -x
-                        docker tag "trustscf/vm-web:$IMAGE_TAG" "${REGISTRY_MIRROR}vm-web:$IMAGE_TAG"
-                        docker push "${REGISTRY_MIRROR}vm-web:$IMAGE_TAG"
+                        docker tag "trustscf/vm-web:$IMAGE_TAG" "${IMAGE_REGISTRY}vm-web:$IMAGE_TAG"
+                        docker push "${IMAGE_REGISTRY}vm-web:$IMAGE_TAG"
                         helm upgrade --install vm-web deploy/helm/trustscf-service \
                           --namespace trustscf-dev \
                           -f deploy/helm/trustscf-service/values-vm-web.yaml \
-                          --set image.repository="${REGISTRY_MIRROR}vm-web" \
+                          --set image.repository="${IMAGE_REGISTRY}vm-web" \
                           --set image.tag="$IMAGE_TAG" \
                           --set testImage="${REGISTRY_MIRROR}busybox:1.37" \
                           --rollback-on-failure --timeout 5m
@@ -146,7 +147,7 @@ pipeline {
                 }
             }
             post {
-                always { sh 'docker logout "${REGISTRY_MIRROR%%/*}" || true' }
+                always { sh 'docker logout "${IMAGE_REGISTRY%%/*}" || true' }
             }
         }
     }

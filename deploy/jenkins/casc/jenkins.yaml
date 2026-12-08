@@ -1,6 +1,6 @@
 # Jenkins Configuration as Code. Secrets come from environment variables set by compose from .env
 # (never committed): JENKINS_ADMIN_PASSWORD, NVD_API_KEY, DOCKER_GID, REGISTRY_MIRROR (optional,
-# for example "registry.cn-guangzhou.aliyuncs.com/trustscf/").
+# a registry prefix ending in "/"; empty means Docker Hub).
 jenkins:
   systemMessage: "TrustSCF CI (configured as code: deploy/jenkins)"
   # Builds run in Docker agents started from this controller; two at a time fit the delivery host.
@@ -28,6 +28,8 @@ jenkins:
             value: "${DOCKER_GID}"
           - key: "REGISTRY_MIRROR"
             value: "${REGISTRY_MIRROR:-}"
+          - key: "IMAGE_REGISTRY"
+            value: "${IMAGE_REGISTRY:-}"
   crumbIssuer:
     standard:
       excludeClientIPFromCrumb: false

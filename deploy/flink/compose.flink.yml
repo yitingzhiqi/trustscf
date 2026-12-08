@@ -1,6 +1,6 @@
 # Flink application cluster for the T007 job, on the remote host (never on a laptop, AGENTS.md 5.1).
 # Draft: T005 owns the dependency compose files; this joins their network and is started on demand,
-# because the 2 vCPU / 2 GB trial host cannot keep Flink running next to the base group.
+# because the 2 vCPU / 4 GB dev-aws host cannot keep Flink running next to the base group.
 #
 #   docker compose --env-file .env -f deploy/flink/compose.flink.yml up -d
 #
