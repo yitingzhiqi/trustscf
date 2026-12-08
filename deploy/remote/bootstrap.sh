@@ -33,7 +33,7 @@ fi
 log "1/7 packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y ca-certificates curl gnupg ufw fail2ban
+apt-get install -y ca-certificates curl gnupg ufw fail2ban git make
 
 log "2/7 swap ${SWAP_SIZE}"
 if ! swapon --show | grep -q '/swapfile'; then
