@@ -24,7 +24,7 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 | JDK | JDK 25（LTS）：除 flink-jobs 外所有服务；JDK 21：flink-jobs（见 ADR-003） |
 | 构建 | Maven 3.9.11（经 `./mvnw`） |
 | 框架 | Spring Boot 4.0.10、Spring Cloud 2025.1.5、Spring Cloud Alibaba 2025.1.0.0（Nacos 3.1.1 注册与配置）、Spring AI 2.0.3 |
-| 持久层 | MyBatis-Plus、Flyway，MySQL 8（业务库） |
+| 持久层 | MyBatis-Plus 3.5.19（boot4 starter）、Flyway（Boot 管理），MySQL 8.4 LTS（业务库） |
 | 缓存与锁 | Redis |
 | 消息与流处理 | EMQX（MQTT）、Kafka、Flink |
 | 向量与检索 | Milvus（向量）、Elasticsearch（关键词检索） |

@@ -48,6 +48,7 @@ AGENTS.md 给出的是候选组合：JDK 25、Spring Boot 4.x、Spring Cloud 202
 | Spring Cloud Alibaba | 2025.1.0.0（Nacos 客户端 3.1.1） |
 | Nacos 服务端 | 3.1.1（与客户端同版本） |
 | Spring AI | 2.0.3（OpenAI 协议实现基于 openai-java 4.101.0） |
+| MyBatis-Plus | 3.5.19（`mybatis-plus-spring-boot4-starter`，T004 实测） |
 | Testcontainers | 2.0.5（由 Boot 管理） |
 
 版本统一在根 `pom.xml` 管理：父 POM 为 `spring-boot-starter-parent`，再依次导入 Spring Cloud、Spring AI、SCA 三个 BOM。**导入顺序有意义**：同一构件被多个 BOM 管理时先导入的生效，SCA 放最后，避免它把 Spring 已管理的库降级。
@@ -61,7 +62,7 @@ AGENTS.md 给出的是候选组合：JDK 25、Spring Boot 4.x、Spring Cloud 202
 
 代价与已知例外：
 
-- Spring AI 2.0.3 依赖 Boot 4.1.3 的 `spring-boot-starter-restclient/webclient`、Micrometer 1.17 与较新的 kotlin-reflect，我们用 BOM 把它们压回 Boot 4.0.10 的版本。enforcer 的 `requireUpperBoundDeps` 对这 5 个构件做了显式豁免，其余任何降级仍会让构建失败。`vm-ai` 的测试证明这样运行正常。
+- 生态已开始按 Boot 4.1 编译：Spring AI 2.0.3 依赖 Boot 4.1.3 的 `spring-boot-starter-restclient/webclient`、Micrometer 1.17 与较新的 kotlin-reflect；MyBatis-Plus 3.5.19 的 boot4 starter 依赖 Boot 4.1.0 的 `spring-boot-autoconfigure`、`spring-boot-starter-jdbc`。我们用父 POM 与 BOM 把它们压回 Boot 4.0.10 的版本。enforcer 的 `requireUpperBoundDeps` 对这些构件逐个显式豁免（规则不支持通配符），其余任何降级仍会让构建失败。`vm-ai` 与 `libs-compat` 的测试证明这样运行正常。
 - 测试 JVM 需显式以 agent 方式加载 Mockito（JDK 21 起自挂载会告警，未来 JDK 会禁止），已在根 POM 的 surefire/failsafe `argLine` 中处理。
 - Maven Wrapper 默认从 Maven Central 下载，国内服务器可能较慢，可在 `~/.m2/settings.xml` 配阿里云镜像，不改仓库。
 
