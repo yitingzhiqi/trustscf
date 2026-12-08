@@ -95,7 +95,12 @@ for line in "${EXISTING_KEYS[@]}"; do
 done
 chown "$APP_USER:$APP_USER" "$APP_KEYS"
 chmod 600 "$APP_KEYS"
-install -d -o "$APP_USER" -g "$APP_USER" /opt/trustscf /opt/trustscf/data
+# /opt/trustscf itself must be root-owned: whoever can write it can rename the
+# root-owned deploy checkout and plant a Makefile that trustscf-deps runs as root.
+install -d -m 755 -o root -g root /opt/trustscf
+chown root:root /opt/trustscf
+chmod 755 /opt/trustscf
+install -d -o "$APP_USER" -g "$APP_USER" /opt/trustscf/data
 install -d -m 700 -o "$APP_USER" -g "$APP_USER" /opt/trustscf/backup
 
 # Restricted entry: trustscf may run exactly one root-owned script through sudo.

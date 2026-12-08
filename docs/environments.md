@@ -108,6 +108,7 @@ Host trustscf-dev
   | `logs [服务名]` | 查看日志，服务名只允许小写字母、数字、连字符 |
   | `backup` | 立即备份，产物归 trustscf 所有，可 scp 拉回 |
 
+- `/opt/trustscf` 本身归 root（755），只有 `data`、`backup` 子目录归 trustscf；脚本每次运行前检查检出目录及其所有上级目录都归 root 且组和其他人不可写，否则拒绝执行（防止改名替换检出目录后以 root 跑自己的 Makefile）。
 - 脚本只运行 `/opt/trustscf/deploy` 里的配置。这是 root 所有的 main 分支检出，trustscf 不能修改；每次 `sync` 都丢弃本地改动。要改 compose 或 Makefile，必须先合并 PR，再 `sync`。参数逐一校验，多余参数直接拒绝。
 - 已验证（云端临时环境模拟）：trustscf 直接 `docker ps` 被拒、`sudo id` 需要密码、不能写入检出目录；`sync`、`env`、`up-base`（六项 healthy）、`ps`、`backup`、`down` 都能完成；非法服务名、多余参数、未知命令返回 2。
 - MySQL：初始化时为每个服务建库（`trustscf_scf_core`、`trustscf_reconcile`、`trustscf_ledger`、`trustscf_risk_agent`、`trustscf_llm_gateway`），应用账号 `trustscf_app` 只能访问 `trustscf_*` 库。开发期共用一个应用账号是取舍：服务间不跨库访问靠代码评审保证，上线前再拆成每服务一个账号。
