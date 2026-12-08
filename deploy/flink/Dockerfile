@@ -2,8 +2,8 @@
 # Flink job image for TrustSCF (ADR-0003): JDK 21 runtime, separate from the JDK 25 services.
 # Build from the repository root:
 #   docker build -f deploy/flink/Dockerfile -t trustscf/flink-telemetry:dev .
-# Base images are pinned. On the Alibaba Cloud host pull them from the project's ACR mirror instead of
-# Docker Hub by overriding the two ARGs (see deploy/flink/README.md).
+# Base images are pinned. Override the two ARGs to pull them from a registry mirror when Docker Hub is not
+# reachable (see deploy/flink/README.md).
 
 ARG BUILDER_IMAGE=maven:3.9.11-eclipse-temurin-21
 ARG FLINK_IMAGE=flink:2.2.1-java21
