@@ -28,7 +28,8 @@ Txxx（`docs/tasks/Txxx.md`）
 
 - 评审者（Codex）只依据 `docs/` 与任务文件评审，提示词见 `docs/review/codex-prompt.md`。
 - 行内评论标 `[阻塞]` / `[建议]` / `[小问题]`；总评论一条；标签 `review:阻塞` / `review:建议` / `review:通过`。
-- 合并条件：`review:通过`、对话全部解决、验证通过（见 `docs/workflow.md` 2.4）。
+- 补测：Codex 推 `test/Txxx-*` 分支，开 PR 指向本 PR 的 head 分支，只加测试（见 `docs/workflow.md` 2.4）。
+- 合并条件：`review:通过`、对话全部解决、无未合并的补测 PR、验证通过（见 `docs/workflow.md` 2.5）。
 
 ## 范围外发现与风险
 
