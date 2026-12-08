@@ -30,7 +30,8 @@
     <junit.version>5.11.4</junit.version>
     <assertj.version>3.27.7</assertj.version>
     <testcontainers.version>2.0.5</testcontainers.version>
-    <log4j.version>2.24.3</log4j.version>
+    <!-- >= 2.25.4 for CVE-2026-34477 (GHSA-6hg6-v5c8-fphq); test classpath only, the Flink image ships its own. -->
+    <log4j.version>2.25.6</log4j.version>
     <!-- Same as Flink 2.2.1 (flink-parent). -->
     <slf4j.version>1.7.36</slf4j.version>
 

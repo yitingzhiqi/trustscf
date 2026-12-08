@@ -31,7 +31,7 @@ sudo k3s kubectl get nodes
   kubectl -n trustscf-dev create secret docker-registry registry-pull \
     --docker-server=ghcr.io --docker-username=<用户名> --docker-password=<在终端输入，不要写进文件>
   ```
-  然后在 values 里加 `imagePullSecrets: [registry-pull]`。
+  手动部署时在 values 里加 `imagePullSecrets: [registry-pull]`；Jenkins 自动部署时把 Secret 名设为全局环境变量 `IMAGE_PULL_SECRET=registry-pull`，流水线会传给 chart。
 
 ## 3. 手动部署与滚动更新
 
@@ -55,6 +55,7 @@ helm rollback vm-web -n trustscf-dev        # 需要时回滚到上一版本
 - **零中断滚动**：`maxUnavailable: 0`、`maxSurge: 1`，先起新 Pod、readiness 通过再停旧 Pod；`preStop` 先等 10 秒让 Endpoints 和 Traefik 摘流量，Spring Boot 4 的优雅停机再把在途请求处理完（已在容器里验证 SIGTERM 后输出 “Graceful shutdown complete”）。镜像入口用 `exec java`，保证 Java 是 1 号进程能收到 SIGTERM。
 - **三种探针**：`startupProbe` 给 JVM 启动最多 120 秒，期间不做存活检查，避免慢启动被误杀；`liveness` 与 `readiness` 用 Spring Boot 在 Kubernetes 上自动开启的 `/actuator/health/liveness|readiness`。readiness 失败只摘流量不重启。
 - **安全基线**：非 root（uid 10001）、只读根文件系统（`/tmp` 用 emptyDir）、丢弃全部 capability、不挂 ServiceAccount 令牌；命名空间强制 `restricted`，不合规的 Pod 直接被拒。已用同样的限制（`--read-only --cap-drop ALL`）在 Docker 里跑通 vm-web。
+- **冒烟失败就回滚**：`--rollback-on-failure` 只管 `helm upgrade` 本身；之后的 `helm test` 失败时，流水线先记下部署前的 revision，失败后 `helm rollback` 到它并确认状态为 deployed，再让构建失败。首次安装没有可回滚的版本，release 保留以便看 Pod 和日志，需要时手动 `helm uninstall`。
 - **配置与密钥**：普通配置进 ConfigMap（变更时 `checksum/config` 注解触发滚动），密钥只引用已有 Secret，不进 values 文件。
 - **一个通用 chart**：9 个服务结构相同，差异只在镜像、环境变量、资源，用 values 覆盖比维护 9 个 chart 简单；某个服务需要特殊资源（如 StatefulSet）时再单独建 chart。
 

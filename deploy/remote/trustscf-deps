@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# trustscf-deps: the only way the agent account (trustscf) may drive Docker on
+# the dev host. Installed root-owned to /usr/local/sbin by bootstrap.sh and
+# allowed through sudoers, so trustscf needs no docker group membership (which
+# would be equivalent to root).
+#
+#   sudo trustscf-deps <command> [service]
+#
+# Every command runs against DEPLOY_DIR, a root-owned checkout of the reviewed
+# main branch. The caller cannot edit the Makefile or compose.yml that root
+# executes; changing them takes a merged pull request followed by `sync`.
+set -euo pipefail
+
+DEPLOY_DIR=/opt/trustscf/deploy
+REPO_URL=https://github.com/yitingzhiqi/trustscf.git
+BRANCH=main
+BACKUP_DIR=/opt/trustscf/backup
+APP_USER=trustscf
+
+usage() {
+  cat <<'EOF'
+usage: sudo trustscf-deps <command> [service]
+  sync         update the deploy checkout to the latest main
+  env          create .env with random secrets (once)
+  up-base      start MySQL, Redis, SeaweedFS, Kafka, Nacos, EMQX
+  up-data      start ClickHouse, Elasticsearch, Milvus
+  down         stop all dependency containers (volumes kept)
+  ps           show containers and health
+  logs [svc]   follow logs, optionally of one service (e.g. kafka)
+  deps-config  validate compose.yml
+  backup       back up MySQL and SeaweedFS to /opt/trustscf/backup
+EOF
+}
+
+die() { echo "trustscf-deps: $*" >&2; exit 2; }
+
+[[ $EUID -eq 0 ]] || die "run with sudo"
+
+sync_checkout() {
+  if [[ ! -d "$DEPLOY_DIR/.git" ]]; then
+    git clone --quiet --branch "$BRANCH" --single-branch "$REPO_URL" "$DEPLOY_DIR"
+  else
+    git -C "$DEPLOY_DIR" fetch --quiet origin "$BRANCH"
+    # Discard any local change: only reviewed content from main may run as root.
+    # .env is git-ignored, so it survives.
+    git -C "$DEPLOY_DIR" reset --quiet --hard FETCH_HEAD
+  fi
+  chmod 755 "$DEPLOY_DIR"
+  echo "deploy checkout at $(git -C "$DEPLOY_DIR" rev-parse --short HEAD) ($BRANCH)"
+}
+
+need_checkout() {
+  [[ -f "$DEPLOY_DIR/Makefile" ]] || die "no deploy checkout; run: sudo trustscf-deps sync"
+}
+
+cmd="${1:-help}"
+[[ $# -gt 0 ]] && shift
+
+case "$cmd" in
+  sync)
+    [[ $# -eq 0 ]] || die "sync takes no arguments"
+    sync_checkout ;;
+  env)
+    [[ $# -eq 0 ]] || die "env takes no arguments"
+    need_checkout
+    "$DEPLOY_DIR/deploy/remote/gen-env.sh" ;;
+  up-base|up-data|down|ps|deps-config)
+    [[ $# -eq 0 ]] || die "$cmd takes no arguments"
+    need_checkout
+    make --no-print-directory -C "$DEPLOY_DIR" "$cmd" ;;
+  logs)
+    [[ $# -le 1 ]] || die "logs takes at most one service name"
+    svc="${1:-}"
+    [[ "$svc" =~ ^[a-z0-9-]*$ ]] || die "invalid service name"
+    need_checkout
+    make --no-print-directory -C "$DEPLOY_DIR" logs S="$svc" ;;
+  backup)
+    [[ $# -eq 0 ]] || die "backup takes no arguments"
+    need_checkout
+    install -d -m 700 -o "$APP_USER" -g "$APP_USER" "$BACKUP_DIR"
+    BACKUP_DIR="$BACKUP_DIR" "$DEPLOY_DIR/deploy/remote/backup.sh"
+    # Hand the archives to trustscf so they can be copied off the host.
+    find "$BACKUP_DIR" -maxdepth 1 -type f -user root -exec chown "$APP_USER:$APP_USER" {} + ;;
+  help|-h|--help)
+    usage ;;
+  *)
+    usage >&2
+    exit 2 ;;
+esac

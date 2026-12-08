@@ -12,7 +12,8 @@ import org.testcontainers.utility.DockerImageName;
  * Throwaway dependencies for integration tests. {@code @ServiceConnection} lets Spring Boot
  * read host/port/credentials straight from the containers, so no URL is hard-coded.
  * Runs only in {@code make test-integration} on a remote/CI host (AGENTS.md 5.1).
- * Image versions follow the remote environment: MySQL 8.4 LTS, Redis 7.4, Kafka 4.1.
+ * Image versions match the remote environment (deploy/compose/compose.yml, T005):
+ * MySQL 8.4.13, Redis 8.4.9, Kafka 4.3.2.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestContainersConfig {
@@ -20,7 +21,7 @@ public class TestContainersConfig {
     @Bean
     @ServiceConnection
     MySQLContainer mysql() {
-        return new MySQLContainer(DockerImageName.parse("mysql:8.4"))
+        return new MySQLContainer(DockerImageName.parse("mysql:8.4.13"))
                 .withDatabaseName("trustscf_spike")
                 .withUrlParam("serverTimezone", "UTC");
     }
@@ -28,12 +29,12 @@ public class TestContainersConfig {
     @Bean
     @ServiceConnection(name = "redis")
     GenericContainer<?> redis() {
-        return new GenericContainer<>(DockerImageName.parse("redis:7.4")).withExposedPorts(6379);
+        return new GenericContainer<>(DockerImageName.parse("redis:8.4.9-alpine")).withExposedPorts(6379);
     }
 
     @Bean
     @ServiceConnection
     KafkaContainer kafka() {
-        return new KafkaContainer(DockerImageName.parse("apache/kafka:4.1.1"));
+        return new KafkaContainer(DockerImageName.parse("apache/kafka:4.3.2"));
     }
 }

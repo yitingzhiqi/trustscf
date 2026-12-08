@@ -24,7 +24,7 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 | JDK | JDK 25（LTS）：除 flink-jobs 外所有服务；JDK 21：flink-jobs（见 ADR-003） |
 | 构建 | Maven 3.9.11（经 `./mvnw`） |
 | 框架 | Spring Boot 4.0.10、Spring Cloud 2025.1.5、Spring Cloud Alibaba 2025.1.0.0（Nacos 3.1.1 注册与配置）、Spring AI 2.0.3 |
-| 持久层 | MyBatis-Plus 3.5.19（boot4 starter）、Flyway（Boot 管理），MySQL 8（业务库） |
+| 持久层 | MyBatis-Plus 3.5.19（boot4 starter）、Flyway（Boot 管理），MySQL 8.4 LTS（业务库） |
 | 缓存与锁 | Redis |
 | 消息与流处理 | EMQX（MQTT）、Kafka、Flink |
 | 向量与检索 | Milvus（向量）、Elasticsearch（关键词检索） |
@@ -59,8 +59,8 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse 集成测试（Testcontainers，远程或 CI） | T007 落地 |
 | `make dependency-scan` | OWASP Dependency-Check（两套构建），需环境变量 `NVD_API_KEY`，CVSS ≥ 7 失败 | T009 落地 |
 | `make clean` | 清理构建产物 | 已落地（T003） |
-| `make up-base` / `make up-data` / `make down` | 启停远程依赖（分组），作用于远程主机 | T005 落地 |
-| `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` | 生成 `.env`、查看状态与日志、校验 compose、备份数据；同样只在远程主机执行 | T005 落地 |
+| `make up-base` / `make up-data` / `make down` | 启停远程依赖（分组），作用于远程主机 | 已落地（T005） |
+| `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` | 生成 `.env`、查看状态与日志、校验 compose、备份数据；同样只在远程主机执行 | 已落地（T005） |
 | `make perf-jar` | 构建被测服务的 jar（需 JDK 25） | T012 落地 |
 | `make perf-image` | 在 Docker 主机把 jar 打成 `trustscf/vm-web:perf` 镜像 | T012 落地 |
 | `make perf-baseline` | 在远程 Docker 主机跑 k6 基线压测，参数见 `tools/perf/README.md` | T012 落地 |
