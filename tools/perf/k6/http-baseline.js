@@ -106,9 +106,13 @@ export function setup() {
 
 export default function () {
   const res = http.request(METHOD, `${BASE_URL}${TARGET_PATH}`, METHOD === 'GET' ? null : BODY, params);
+  // One combined check per response: with two separate checks an always-passing status check would
+  // dilute body failures in the aggregate `checks` rate (15 bad bodies in 1000 responses = 99.25%).
   check(res, {
-    'status is 2xx': (r) => r.status >= 200 && r.status < 300,
-    'body matches': (r) => EXPECT_BODY === '' || (typeof r.body === 'string' && r.body.includes(EXPECT_BODY)),
+    'response ok': (r) =>
+      r.status >= 200 &&
+      r.status < 300 &&
+      (EXPECT_BODY === '' || (typeof r.body === 'string' && r.body.includes(EXPECT_BODY))),
   });
 }
 

@@ -78,7 +78,11 @@ if grep -qx -e "${APP}" -e "${K6}" <<<"$(docker ps -a --format '{{.Names}}')"; t
   echo "Containers named ${APP}/${K6} already exist; another run may be in progress." >&2
   exit 3
 fi
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+# On a signal, stop the series with the conventional status; the EXIT trap then cleans up. Without the
+# explicit exit, bash would resume after the handler and keep running steps against removed containers.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 docker network create "${NET}" >/dev/null
 # shellcheck disable=SC2046
