@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.yitingzhiqi.trustscf</groupId>
+    <artifactId>trustscf-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>version-matrix</artifactId>
+  <packaging>pom</packaging>
+  <name>TrustSCF :: Spike :: Version Matrix</name>
+  <description>T003 spike: proves the JDK 25 framework matrix compiles, starts and is healthy. Never depended on by services.</description>
+
+  <modules>
+    <module>vm-web</module>
+    <module>vm-cloud</module>
+    <module>vm-ai</module>
+  </modules>
+</project>
