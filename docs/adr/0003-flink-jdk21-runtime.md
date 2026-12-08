@@ -1,6 +1,6 @@
 # ADR-0003 Flink 运行时与 JDK 21/25 分离
 
-- 状态：草案（构建与镜像已验证；Kafka→ClickHouse 端到端待远程环境运行 `KafkaToClickHouseIT` 后定稿）
+- 状态：已决定（待人评审 PR 后生效）
 - 日期：2026-12-07
 - 关联任务：T007
 
@@ -49,12 +49,12 @@
 
 - 好处：两个运行时互不影响；Flink 作业的依赖冲突由自己的 enforcer 发现（已经发现 Kafka 连接器的 Jackson 2.22 与自选版本不一致并修正）。
 - 代价：Jenkins 需要 JDK 21 与 JDK 25 两个构建环境（T009 用两个容器 agent 解决）；版本矩阵分成两处维护（根 POM 与 Flink POM）。
-- 风险：官方 ClickHouse 连接器在 Flink 2.2 上未经官方测试；`FINAL` 查询有开销，P1 聚合表改用物化视图。
+- 风险：官方 ClickHouse 连接器只声明在 Flink 2.0.x 上测试（本项目已在 2.2.1 上实测通过）；`FINAL` 查询有开销，P1 聚合表改用物化视图。
 - 重新评估：Flink 发布 JDK 25 镜像时；ClickHouse 连接器声明支持 2.2+ 时；Flink 2.3.x 镜像与 JDBC 连接器齐全时。
 
 ## 验证
 
 | 验收标准（T007） | 状态 | 证据 |
 |---|---|---|
-| 最小作业消费 Kafka 并写入 ClickHouse | 部分 | 作业图在 JDK 21 的本地 MiniCluster 上执行通过（`PipelineMiniClusterTest`）；镜像 `flink:2.2.1-java21` 内 JDK 为 21.0.13、作业 jar 位置与权限正确。端到端 `KafkaToClickHouseIT`（Kafka 4.1.1 + ClickHouse 25.8，含重复投递与坏消息）已写好，待远程或 CI 运行（`make test-integration-flink`） |
+| 最小作业消费 Kafka 并写入 ClickHouse | 完成 | 2026-12-08 在云端临时容器中运行 `make test-integration-flink`（JDK 21.0.13）：`KafkaToClickHouseIT` 通过，用时约 15 秒。Kafka 4.1.1 与 ClickHouse 25.8 由 Testcontainers 临时启动；102 条消息（100 条正常、1 条重复投递、1 条坏消息）经官方 ClickHouse 连接器 0.3.0 写入后，`FINAL` 计数恰好 100 条、5 台设备。说明官方连接器在 Flink 2.2.1 上可用。另外，镜像 `flink:2.2.1-java21` 内 JDK 为 21.0.13、作业 jar 位置与权限正确 |
 | JDK 21 与 JDK 25 的运行时分离方案写入 ADR-003 | 完成 | 本文；反向验证：用 JDK 25 构建 Flink 工程被 enforcer 拒绝 |

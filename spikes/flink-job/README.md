@@ -25,7 +25,7 @@ make test-integration-flink JAVA21_HOME=/path/to/jdk-21    # + KafkaToClickHouse
 | `ClickHouseRowFormatterTest` | exact `JSONEachRow` line, UTC millisecond timestamp |
 | `JobConfigTest` | defaults, fail-fast on missing settings, password never in `toString`, sink builds offline |
 | `PipelineMiniClusterTest` | the real pipeline on Flink's in-process MiniCluster on JDK 21; invalid records dropped |
-| `KafkaToClickHouseIT` | **acceptance**: 100 readings + 1 re-delivered + 1 poisoned record through real Kafka 4.1 and ClickHouse 25.8; exactly 100 rows after `FINAL` |
+| `KafkaToClickHouseIT` | **acceptance** (passed 2026-12-08): 100 readings + 1 re-delivered + 1 poisoned record through real Kafka 4.1 and ClickHouse 25.8; exactly 100 rows after `FINAL` |
 
 ## Delivery semantics
 
@@ -42,3 +42,6 @@ on merge; queries that need exact counts use `FINAL`. That is the idempotency AG
   imports `jackson-bom` 2.22.4 so core and databind match; `requireUpperBoundDeps` catches future drift.
 - `OffsetResetStrategy` is deprecated in kafka-clients 4.x but still the type the connector API takes.
 - Flink 2.x logs through SLF4J 1.7 and `log4j-slf4j-impl`, not SLF4J 2.
+- Flink 2.2.1 pins `commons-compress` 1.26.0 without its `commons-codec` dependency. Testcontainers needs both to copy
+  files into containers, so the tests add `commons-codec` with test scope (`NoClassDefFoundError: org/apache/commons/codec/Charsets`
+  otherwise).
