@@ -55,6 +55,8 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make help` | 列出所有目标 | 已落地（T003） |
 | `make verify` | 编译（`-Xlint:all -Werror`）、单元测试、enforcer 静态检查；不启动容器、不连远程依赖（每个任务提交前必须通过） | 已落地（T003） |
 | `make test-integration` | 单元测试 + 集成测试（`*IT`，用 Testcontainers，在远程环境或 CI 运行，不在本机跑） | 已落地（T003） |
+| `make verify-flink` | Flink 作业（JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21 | T007 落地 |
+| `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse 集成测试（Testcontainers，远程或 CI） | T007 落地 |
 | `make clean` | 清理构建产物 | 已落地（T003） |
 | `make up-base` / `make up-data` / `make down` / `make ps` / `make logs` / `make backup` | 启停远程依赖（分组）。在 dev-aws 上由 `sudo trustscf-deps <目标>` 调用，见 `docs/environments.md` | 已落地（T005） |
 
@@ -66,7 +68,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 - 依赖端口不得对公网开放，只经 VPN、SSH 隧道或安全组白名单访问。
 - 代理只使用开发环境的最小权限账号，不使用 root 或管理员凭据，不接触其他环境。
 - 不在日志、PR 描述、提示词、终端输出中打印连接密码、令牌或私钥。
-- 集成测试与压测发起端也放在远程环境运行，压测结果不受本机带宽影响。
+- 集成测试（Testcontainers 临时起依赖、测完即删）可以在远程主机、CI 或云端临时容器（如 Claude Code 云端会话）中运行，不在个人电脑上运行；压测发起端放在远程环境，压测结果不受本机带宽影响。长期运行的组件只放远程主机。（2026-12-08 用户决定）
 - 开发与 CI 共用同一套依赖时，用独立的库名、主题前缀、索引前缀区分，避免互相污染。
 
 ## 6. 工作方式
