@@ -96,13 +96,15 @@ services:
         umask 077
         printf '{"identities":[{"name":"admin","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' \
           "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /tmp/s3.json
-        exec weed server -dir=/data -ip=seaweedfs -ip.bind=0.0.0.0 \
+        exec weed server -dir=/data -ip=127.0.0.1 -ip.bind=127.0.0.1 \
           -master.volumeSizeLimitMB=1024 -volume.max=0 \
-          -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+          -s3 -s3.port=8333 -s3.ip.bind=0.0.0.0 -s3.config=/tmp/s3.json
+    # Only the authenticated S3 gateway listens beyond the container. Master (9333),
+    # volume (8080) and filer (8888) have no auth of their own, so they bind to the
+    # container's loopback and are reachable neither from the trustscf network nor
+    # from the host. For their UIs: docker exec trustscf-seaweedfs wget -qO- localhost:9333/...
     ports:
-      - "127.0.0.1:8333:8333"   # S3 API
-      - "127.0.0.1:9333:9333"   # master UI / status
-      - "127.0.0.1:8888:8888"   # filer UI
+      - "127.0.0.1:8333:8333"   # S3 API (credentials from .env)
     volumes:
       - seaweedfs-data:/data
     healthcheck:

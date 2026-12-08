@@ -29,10 +29,23 @@ fi
 
 if docker volume inspect trustscf_seaweedfs-data >/dev/null 2>&1; then
   log "seaweedfs volume"
+  # A read-only mount does not stop the running server from changing objects and
+  # filer metadata while tar reads them. For a consistent snapshot, stop the
+  # container (a few seconds at 03:30 UTC on a dev host) and always start it again.
+  SEAWEED_WAS_RUNNING=0
+  if docker ps --format '{{.Names}}' | grep -qx trustscf-seaweedfs; then
+    SEAWEED_WAS_RUNNING=1
+    trap 'docker start trustscf-seaweedfs >/dev/null' EXIT
+    docker stop -t 30 trustscf-seaweedfs >/dev/null
+  fi
   # tar runs as root inside the container (to read every file) but writes to
   # stdout, so the archive is created by this shell: owned by trustscf, mode 600.
   docker run --rm -v trustscf_seaweedfs-data:/data:ro busybox:1.37 tar czf - -C /data . \
     > "$BACKUP_DIR/seaweedfs-$STAMP.tar.gz.part"
+  if [[ $SEAWEED_WAS_RUNNING -eq 1 ]]; then
+    docker start trustscf-seaweedfs >/dev/null
+    trap - EXIT
+  fi
   mv "$BACKUP_DIR/seaweedfs-$STAMP.tar.gz.part" "$BACKUP_DIR/seaweedfs-$STAMP.tar.gz"
 else
   log "seaweedfs volume missing, skipped"

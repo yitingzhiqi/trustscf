@@ -23,7 +23,7 @@
 |---|---|---|---|---|---|
 | MySQL | mysql:8.4.13 | 512 MB | ~220 MB | 3306 | `innodb_buffer_pool_size=256M`，关闭 performance_schema |
 | Redis | redis:8.4.9-alpine | 192 MB | ~7 MB | 6379 | `maxmemory 128mb`、`noeviction`、AOF |
-| SeaweedFS（S3） | chrislusf/seaweedfs:4.57 | 256 MB | ~60 MB | 8333 S3、9333 master、8888 filer | 单进程 master+volume+filer+S3 |
+| SeaweedFS（S3） | chrislusf/seaweedfs:4.57 | 256 MB | ~60 MB | 8333 S3（仅此端口对外） | 单进程 master+volume+filer+S3；master、volume、filer 无鉴权，只绑容器内回环 |
 | Kafka | apache/kafka:4.3.2 | 640 MB | ~350 MB | 9092 | KRaft 单节点，堆 320 MB，不自动建主题 |
 | Nacos | nacos/nacos-server:v3.1.1-slim | 768 MB | ~635 MB | 8848、9848、8080 控制台 | 单机、内置存储、开启鉴权，堆 384 MB |
 | EMQX | emqx/emqx:5.10.6 | 384 MB | ~225 MB | 1883、18083 | 单节点 |
@@ -93,6 +93,8 @@ Host trustscf-dev
 ## 6. 备份、到期与成本
 
 - 备份对象是**数据**，不是镜像：`deploy/remote/backup.sh` 每天 03:30 UTC（trustscf 用户的 crontab）导出全部 MySQL 库并打包 SeaweedFS 数据卷，写入 `/opt/trustscf/backup`（权限 600），保留 7 天。请定期拉回本机：`scp trustscf-dev:/opt/trustscf/backup/*.gz <本机目录>`。
+- SeaweedFS 备份时先停容器（约 20–30 秒）再打包，保证对象与元数据一致，打包后自动重启；MySQL 用 `--single-transaction` 不停服。
+- 恢复 SeaweedFS：`docker volume create <新卷>` → `cat seaweedfs-*.tar.gz | docker run --rm -i -v <新卷>:/data busybox:1.37 tar xzf - -C /data` → 用同样的 `weed server` 命令挂新卷启动，经 S3 读回对象核对。2026-12-08 已在临时环境演练：写入对象 → backup.sh → 恢复到独立卷 → 读回内容一致。
 - dev-aws 额度约用到 2027-03 初，dev-aliyun 试用 2027-03-07 到期，都早于项目预计结束时间（约 2027 年 4 月）。2027-02 底前决定续费或迁移；迁移步骤：新机执行 bootstrap.sh → 拷贝备份 → `make up-base` → 恢复数据。
 - AWS 按小时计费：在 AWS Billing 设置预算告警（如 $20/月）；长时间不用可停止实例（EBS 磁盘仍计费）。
 - 按量主机不用时关机或释放；每月核对账单。
