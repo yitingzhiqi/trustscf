@@ -10,7 +10,8 @@
 //   RATE         steady: requests per second (open model, constant-arrival-rate)
 //   DURATION     steady: e.g. 30s                        (default 30s)
 //   PRE_VUS / MAX_VUS  steady: pre-allocated / max VUs   (default 50 / 400)
-//   P95_MS / P99_MS / MAX_ERROR_RATE  pass/fail thresholds (default 200 / 500 / 0.01)
+//   P95_MS / P99_MS / MAX_ERROR_RATE  pass/fail thresholds (default 200 / 500 / 0.01); the latency
+//                  thresholds apply to the steady profile only, smoke checks just errors and bodies
 //   MAX_DROP_RATE  steady: share of planned iterations k6 may fail to start (default 0.01). Dropped
 //                  iterations mean k6 ran out of VUs because responses slowed down: the offered load
 //                  was not delivered, so the step counts as saturated.
@@ -77,10 +78,12 @@ if (!scenarios[PROFILE]) {
 
 const thresholds = {
   http_req_failed: [`rate<${num('MAX_ERROR_RATE', 0.01)}`],
-  http_req_duration: [`p(95)<${num('P95_MS', 200)}`, `p(99)<${num('P99_MS', 500)}`],
   checks: ['rate>0.99'],
 };
+// Latency and drop thresholds belong to the benchmark only. The smoke profile doubles as the wrapper's
+// readiness probe (often against another endpoint), so tight P95_MS/P99_MS must not block readiness.
 if (PROFILE === 'steady') {
+  thresholds.http_req_duration = [`p(95)<${num('P95_MS', 200)}`, `p(99)<${num('P99_MS', 500)}`];
   const planned = RATE * seconds(DURATION);
   thresholds.dropped_iterations = [`count<=${Math.floor(planned * num('MAX_DROP_RATE', 0.01))}`];
 }
