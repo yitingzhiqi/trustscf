@@ -62,7 +62,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make up-base` / `make up-data` / `make down` | 启停远程依赖（分组），作用于远程主机 | T005 落地 |
 | `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` | 生成 `.env`、查看状态与日志、校验 compose、备份数据；同样只在远程主机执行 | T005 落地 |
 
-在远程主机上，代理账号 `trustscf` 不直接执行这些 make 目标，而是经 `sudo trustscf-deps <命令>` 调用（白名单脚本，只运行 main 上已合并的配置，见 `docs/environments.md` 第 5 节）。新增目标后同步更新本表，`tools/check-agent-docs.sh` 会检查 Makefile 里的每个目标都在本节出现。
+在远程主机上，代理账号 `trustscf` 不直接执行这些 make 目标，而是经 `sudo trustscf-deps <命令>` 调用（白名单脚本，只运行 main 上已合并的配置，见 `docs/environments.md` 第 5 节）。新增目标后同步更新本表，`tools/docs/check-agent-docs.sh` 会检查 Makefile 里的每个目标都在本节出现。
 
 ## 5.1 运行环境（重要）
 
