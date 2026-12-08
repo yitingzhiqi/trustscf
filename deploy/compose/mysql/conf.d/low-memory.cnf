@@ -1,0 +1,20 @@
+# MySQL 8.4 tuned for a 512 MB container on a 4 GB dev host.
+[mysqld]
+character-set-server = utf8mb4
+collation-server = utf8mb4_0900_ai_ci
+default-time-zone = '+00:00'
+skip-name-resolve
+
+# Memory: the buffer pool is the big one; everything else is kept small.
+innodb_buffer_pool_size = 256M
+innodb_log_buffer_size = 8M
+key_buffer_size = 8M
+tmp_table_size = 16M
+max_heap_table_size = 16M
+table_open_cache = 400
+max_connections = 100
+# performance_schema alone takes ~200 MB; not needed on a dev box.
+performance_schema = OFF
+
+# Keep binlogs (needed later for CDC experiments) but only for 3 days.
+binlog_expire_logs_seconds = 259200

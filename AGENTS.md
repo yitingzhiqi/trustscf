@@ -24,12 +24,12 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 | JDK | JDK 25（LTS）：除 flink-jobs 外所有服务；JDK 21：flink-jobs（见 ADR-003） |
 | 构建 | Maven 3.9.11（经 `./mvnw`） |
 | 框架 | Spring Boot 4.0.10、Spring Cloud 2025.1.5、Spring Cloud Alibaba 2025.1.0.0（Nacos 3.1.1 注册与配置）、Spring AI 2.0.3 |
-| 持久层 | MyBatis-Plus 3.5.19（boot4 starter）、Flyway（Boot 管理），MySQL 8（业务库） |
+| 持久层 | MyBatis-Plus 3.5.19（boot4 starter）、Flyway（Boot 管理），MySQL 8.4 LTS（业务库） |
 | 缓存与锁 | Redis |
 | 消息与流处理 | EMQX（MQTT）、Kafka、Flink |
 | 向量与检索 | Milvus（向量）、Elasticsearch（关键词检索） |
 | 时序 | ClickHouse |
-| 对象存储 | MinIO |
+| 对象存储 | SeaweedFS（S3 兼容；代码只用标准 S3 API。原定 MinIO，镜像已下架，见 T005） |
 | 区块链 | FISCO BCOS、Solidity，经 LedgerService 抽象访问 |
 | 测试 | JUnit 5、Testcontainers、k6（压测） |
 | 交付 | Docker、Docker Compose（远程主机）、Jenkins、Kubernetes（远程 k3s）、Helm |
@@ -58,11 +58,11 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make verify-flink` | Flink 作业（JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21 | T007 落地 |
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse 集成测试（Testcontainers，远程或 CI） | T007 落地 |
 | `make clean` | 清理构建产物 | 已落地（T003） |
-| `make up-base` / `make up-data` / `make down` | 启停远程依赖（分组），作用于远程主机 | T005 落地 |
+| `make up-base` / `make up-data` / `make down` / `make ps` / `make logs` / `make backup` | 启停远程依赖（分组）。在 dev-aws 上由 `sudo trustscf-deps <目标>` 调用，见 `docs/environments.md` | 已落地（T005） |
 
 ## 5.1 运行环境（重要）
 
-- 所有中间件与数据库（MySQL、Redis、Kafka、EMQX、Nacos、Milvus、Elasticsearch、ClickHouse、MinIO、Flink、区块链节点、Jenkins、Kubernetes）都部署在远程环境，不得在本机启动。
+- 所有中间件与数据库（MySQL、Redis、Kafka、EMQX、Nacos、Milvus、Elasticsearch、ClickHouse、SeaweedFS、Flink、区块链节点、Jenkins、Kubernetes）都部署在远程环境，不得在本机启动。
 - 本机只运行：IDE、代理、被开发服务本身（调试时连接远程依赖）和单元测试。合并后由 Jenkins 流水线部署到远程。
 - 连接信息来自 `.env`（不提交），仓库只提交 `.env.example`。远程主机通过 `docker context` 或 SSH 隧道访问，细节见 `docs/environments.md`（T014 产出）。
 - 依赖端口不得对公网开放，只经 VPN、SSH 隧道或安全组白名单访问。
@@ -84,7 +84,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 - 语言：代码、注释、提交信息、API 文档用英文；`docs/` 与任务文件用中文。
 - 分层：controller、service、repository；服务之间只通过 API 或消息通信，不跨服务直连对方数据库。
 - 幂等：所有外部入口与消息消费者必须幂等，使用幂等键，并有测试。
-- 链上数据：只存哈希、状态与关键事件，原文放 MinIO。
+- 链上数据：只存哈希、状态与关键事件，原文放对象存储（SeaweedFS，S3 API）。
 - 配置：来自环境变量与 Nacos，不写死；密钥只放 `.env`，仓库只提交 `.env.example`。
 - 日志：结构化日志；不得打印密钥、个人信息、含敏感内容的完整提示词。
 - 模型调用：业务代码通过 `ModelClient` 抽象调用，不直接依赖某家模型 SDK（P4 切换到 llm-gateway）。

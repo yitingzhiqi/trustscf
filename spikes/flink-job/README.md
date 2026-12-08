@@ -42,6 +42,11 @@ on merge; queries that need exact counts use `FINAL`. That is the idempotency AG
   imports `jackson-bom` 2.22.4 so core and databind match; `requireUpperBoundDeps` catches future drift.
 - `OffsetResetStrategy` is deprecated in kafka-clients 4.x but still the type the connector API takes.
 - Flink 2.x logs through SLF4J 1.7 and `log4j-slf4j-impl`, not SLF4J 2.
+- Log4j: the test classpath uses log4j-core 2.25.6 (>= 2.25.4, CVE-2026-34477 / GHSA-6hg6-v5c8-fphq). The runtime
+  image `flink:2.2.1-java21` ships its own `/opt/flink/lib/log4j-core-2.24.3.jar` (checked 2026-12-08), which is in the
+  affected range. The advisory only affects SMTP, Socket and Syslog appenders configured with a nested `<Ssl>` element;
+  the image uses console/file appenders only, so the job is not exposed. Revisit when Flink ships a patched image, or
+  before adding a TLS log appender.
 - Flink 2.2.1 pins `commons-compress` 1.26.0 without its `commons-codec` dependency. Testcontainers needs both to copy
   files into containers, so the tests add `commons-codec` with test scope (`NoClassDefFoundError: org/apache/commons/codec/Charsets`
   otherwise).
