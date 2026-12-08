@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import json
+import subprocess
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -148,6 +149,18 @@ class SummaryTest(unittest.TestCase):
                 bench.render_report([self._result("clickhouse"), sample])
             self.assertIn("invalid samples", str(ctx.exception))
 
+    def test_report_refuses_samples_with_different_limits(self):
+        other = dict(self._result("timescale"), env={"cpus": "2", "mem": "4g"})
+        with self.assertRaises(ValueError) as ctx:
+            bench.render_report([self._result("clickhouse"), other])
+        self.assertIn("resource limits", str(ctx.exception))
+
+    def test_report_refuses_samples_with_different_row_counts(self):
+        other = dict(self._result("timescale"), rows=99)
+        with self.assertRaises(ValueError) as ctx:
+            bench.render_report([self._result("clickhouse"), other])
+        self.assertIn("row counts", str(ctx.exception))
+
 
 class ProjectNameTest(unittest.TestCase):
     def test_each_run_gets_its_own_project(self):
@@ -163,6 +176,7 @@ class ProjectNameTest(unittest.TestCase):
 
 class _FakeDocker:
     instances = []
+    fail_up = False
 
     def __init__(self, data_dir, profile, env, project):
         self.project = project
@@ -171,6 +185,8 @@ class _FakeDocker:
 
     def compose(self, *args, check=True):
         self.calls.append(args)
+        if args[:1] == ("up",) and type(self).fail_up:
+            raise subprocess.CalledProcessError(1, ["docker", "compose", "up"])
 
     def mem_bytes(self):
         return 1
@@ -210,6 +226,10 @@ class _FakeEngine:
 
     def small_batch(self, f):
         pass
+
+
+class _FakeTimescale(_FakeEngine):
+    name = "timescale"
 
 
 class InvalidRunTest(unittest.TestCase):
@@ -252,6 +272,32 @@ class InvalidRunTest(unittest.TestCase):
         _FakeEngine.loaded = 1
         bench.main(self._argv())
         self.assertEqual(_FakeDocker.instances[-1].project, "tsdb-clickhouse-t")
+
+    def _write_stale(self, name):
+        results = Path(self.tmp.name) / "results"
+        results.mkdir(exist_ok=True)
+        (results / name).write_text(json.dumps({"valid": True}), encoding="utf-8")
+        return results / name
+
+    def test_failed_start_invalidates_an_earlier_result_and_cleans_up(self):
+        stale = self._write_stale("clickhouse-t.json")
+        with mock.patch.object(_FakeDocker, "fail_up", True):
+            with self.assertRaises(subprocess.CalledProcessError):
+                bench.main(self._argv())
+        result = json.loads(stale.read_text(encoding="utf-8"))
+        self.assertFalse(result["valid"])
+        self.assertIn("CalledProcessError", result["invalid_reason"])
+        self.assertEqual(_FakeDocker.instances[-1].calls[-1], ("down", "-v"))
+
+    def test_failed_timescale_run_also_invalidates_the_compressed_sample(self):
+        stale = self._write_stale("timescale-compressed-t.json")
+        argv = ["run", "--engine", "timescale"] + self._argv()[3:]
+        with mock.patch.object(bench, "Timescale", _FakeTimescale), mock.patch.object(_FakeDocker, "fail_up", True):
+            with self.assertRaises(subprocess.CalledProcessError):
+                bench.main(argv)
+        result = json.loads(stale.read_text(encoding="utf-8"))
+        self.assertFalse(result["valid"])
+        self.assertIn("CalledProcessError", result["invalid_reason"])
 
 
 

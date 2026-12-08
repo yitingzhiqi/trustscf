@@ -204,6 +204,11 @@ def render_report(results: list[dict]) -> str:
                for r in results if r.get("valid") is not True]
     if invalid:
         raise ValueError("invalid samples cannot be compared: " + "; ".join(invalid))
+    # Same data, same limits (ADR-004): the header below speaks for every column.
+    for key, what in (("env", "resource limits"), ("rows", "row counts")):
+        values = {json.dumps(r.get(key), sort_keys=True) for r in results}
+        if len(values) > 1:
+            raise ValueError(f"samples differ in {what}: " + ", ".join(sorted(values)))
     cols = [r["engine"] + (f" ({r['variant']})" if r.get("variant") else "") for r in results]
     out = ["# T008 benchmark results", ""]
     env = results[0]["env"]
@@ -501,9 +506,14 @@ def run(args) -> dict:
               # Only a run that finishes with the full data set is a valid sample (ADR-004).
               "valid": False}
     log(f"starting {engine.name} with {args.cpus} vCPU / {args.mem}")
+    # TimescaleDB also writes a compressed-variant sample; it must not survive a failed rerun either.
+    comp_variant = "-".join(v for v in (args.variant, "compressed") if v) if isinstance(engine, Timescale) else None
+    comp_written = False
     docker.compose("down", "-v", check=False)
-    docker.compose("up", "-d", "--wait")
     try:
+        # Startup is inside the protected block: a failed start still overwrites any earlier
+        # result with an invalid one and removes half-started containers.
+        docker.compose("up", "-d", "--wait")
         result["version"] = engine.version()
         time.sleep(args.idle_wait)
         result["idle_mem_bytes"] = docker.mem_bytes()
@@ -536,7 +546,7 @@ def run(args) -> dict:
         # TimescaleDB is measured twice: row store (above) and columnstore (compressed chunks).
         if isinstance(engine, Timescale):
             log("compress chunks")
-            comp = dict(result, variant="-".join(v for v in (args.variant, "compressed") if v), notes=[])
+            comp = dict(result, variant=comp_variant, notes=[])
             comp["compress"] = engine.compress()
             comp["storage"] = engine.storage()
             comp.pop("bulk_load", None)
@@ -544,13 +554,20 @@ def run(args) -> dict:
             comp["queries"], comp["query_peak_mem_bytes"] = run_queries(engine, args.repeats)
             comp["valid"] = True
             write(comp, args)
+            comp_written = True
         result["valid"] = True
     except InvalidBenchmark as e:
         result["invalid_reason"] = str(e)
         raise
+    except BaseException as e:
+        result["invalid_reason"] = f"{type(e).__name__}: {e}"
+        raise
     finally:
         # Partial results are still written so a crash (for example OOM) is visible.
         write(result, args)
+        if comp_variant is not None and not comp_written:
+            write(dict(result, variant=comp_variant, valid=False,
+                       invalid_reason=result.get("invalid_reason", "run did not finish")), args)
         if not args.keep:
             docker.compose("down", "-v", check=False)
     return result
