@@ -1,6 +1,6 @@
 # ADR-0002 账本抽象 LedgerService 与 FISCO BCOS 兼容性
 
-- 状态：草案（接口与合约已定稿待评审；链上实测待远程环境起链后回填）
+- 状态：已决定（2026-12-08 在 dev-aws 链上实测通过；接口与合约随 PR 评审）
 - 日期：2026-12-07
 - 关联任务：T006
 
@@ -67,7 +67,7 @@ CREATED/CONFIRMED → CANCELLED
 |---|---|---|
 | FISCO BCOS Java SDK | 3.8.0（Maven Central 最新） | JDK 25 上离线部分全部通过 |
 | bcos-sdk-jni（随 SDK） | 3.7.0，内置 linux x86_64/aarch64、macOS、Windows 原生库 | JDK 25 上可加载并创建密钥对 |
-| FISCO BCOS 节点 | 3.8.0（官方推荐 SDK 3.7.0+，Solidity ≤ 0.8.11） | 待远程起链验证 |
+| FISCO BCOS 节点 | 3.12.1（Docker 镜像 `fiscoorg/fiscobcos:v3.12.1`，compatibility_version 3.12.1） | SDK 3.8.0 连接、部署、读写全部通过（权限模式开启） |
 
 已在 JDK 25.0.x 上由 `make verify` 验证（`FiscoSdkJdkCompatTest`）：ECDSA 与国密 SM2 签名验签、按提交的 ABI 编码 `anchorHash` 调用、原生 JNI 库加载。
 
@@ -76,13 +76,17 @@ CREATED/CONFIRMED → CANCELLED
 - SDK 用 `System.load` 加载原生库，JDK 24 起告警、未来版本会默认阻止（JEP 472）。**账本服务启动参数必须加 `--enable-native-access=ALL-UNNAMED`**，本模块测试已加。
 - `webank-blockchain-java-crypto` 以 compile 范围带入 Lombok，已排除。
 
-结论（暂定）：**账本服务可以与其他服务一样使用 JDK 25，不需要 JDK 21 隔离。** 若远程实测 `FiscoLedgerServiceIT` 在 JDK 25 失败，再按任务文件的预案把 ledger 服务单独改用 JDK 21 镜像（与 Flink 相同做法，见 ADR-0003）。
+结论：**账本服务与其他服务一样使用 JDK 25，不需要 JDK 21 隔离。** 2026-12-08 在 dev-aws 上用 `eclipse-temurin:25.0.5.1_2-jdk-noble` 对真实链跑 `FiscoLedgerServiceIT` 11 项全部通过。
+
+节点与 SDK 版本不同的原因：官方 Docker Hub 没有发布 `fiscobcos:v3.8.0` 镜像（3.x 只有 v3.0.0 至 v3.7.1 与 v3.12.1），为保持容器化部署，用户选择节点 3.12.1（2026-12-08）。Java SDK 在 Maven Central 的最新版仍是 3.8.0，与 3.x 节点协议兼容，已由集成测试验证。若以后 SDK 发布与节点对应的新版本，随版本矩阵一起升级。
+
+建链时遇到的环境问题（与代码无关，记在 `spikes/ledger-fisco/README.md`）：`build_chain.sh` 从腾讯云 COS 下载 tassl 与 `get_account.sh` 均返回 403。处理：非国密链用系统 OpenSSL 3 软链代替 tassl；管理员账户在服务器上用 OpenSSL 生成 secp256k1 私钥、本地算出地址后经 `-a` 传入（不运行下载来的二进制）。`-a` 会自动开启权限模式（authCheck），合约部署与调用不受影响。
 
 ## 决策
 
 1. 采用上述 `LedgerService` 接口与异常模型，作为 P1 `ledger` 服务和所有调用方的契约。
 2. 采用合约方案 A。
-3. 账本服务使用 JDK 25 + FISCO BCOS Java SDK 3.8.0，运行时开启原生访问。
+3. 账本服务使用 JDK 25 + FISCO BCOS Java SDK 3.8.0，运行时开启原生访问；开发链节点 3.12.1（Docker），只监听 127.0.0.1，经 SSH 隧道访问。
 
 ## 后果
 
@@ -94,7 +98,7 @@ CREATED/CONFIRMED → CANCELLED
 
 | 验收标准（T006） | 状态 | 证据 |
 |---|---|---|
-| 在远程环境起链 | 未完成 | 依赖远程主机，步骤见 `spikes/ledger-fisco/README.md` |
-| Solidity 存证合约可部署 | 部分 | solc 0.8.11 编译通过；在本地 EVM（ganache，London 分叉，仅临时验证、未入库）部署并跑通 12 项行为检查（幂等、冲突、非 owner、CAS、非法与终态迁移、历史顺序）。FISCO 链上部署由 `FiscoLedgerServiceIT` 完成，待起链后运行 |
-| Java SDK 完成写入哈希与校验读取 | 部分 | 离线部分在 JDK 25 通过；链上读写由 `FiscoLedgerServiceIT`（复用契约测试）验证，待运行 |
+| 在远程环境起链 | 完成 | dev-aws 单节点（Docker，`fiscoorg/fiscobcos:v3.12.1`，group0），P2P 30300、RPC 20200 只监听 127.0.0.1；PBFT 正常出块，日志无 error；节点常驻内存约 20 MiB |
+| Solidity 存证合约可部署 | 完成 | solc 0.8.11 编译；`FiscoLedgerServiceIT` 每次在链上部署新合约（权限模式下部署未被拒）；另在 ganache 上跑过 12 项行为检查 |
+| Java SDK 完成写入哈希与校验读取 | 完成 | JDK 25 容器内 `./mvnw -pl spikes/ledger-fisco -am verify`：单测 44 项、`FiscoLedgerServiceIT` 11 项全部通过（0 失败 0 跳过，IT 16 s），2026-12-08 |
 | JDK 兼容性结论与 LedgerService 接口草案写入 ADR-002 | 完成 | 本文 |

@@ -33,11 +33,21 @@ Its RPC port is reached through an SSH tunnel, never opened to the internet.
 1. On the remote host, build a single-node air chain (enough for development; 4 nodes for a PBFT demo later):
 
    ```bash
-   mkdir -p ~/fisco && cd ~/fisco
-   curl -#LO https://github.com/FISCO-BCOS/FISCO-BCOS/releases/download/v3.8.0/build_chain.sh   # or the gitee mirror
-   bash build_chain.sh -l 127.0.0.1:1 -p 30300,20200 -D   # -D: run the node from the official Docker image
+   cd /opt/trustscf/data/fisco
+   curl -#LO https://github.com/FISCO-BCOS/FISCO-BCOS/releases/download/v3.12.1/build_chain.sh
+   # build_chain.sh downloads tassl from Tencent COS, which returned 403 from AWS. For a non-SM chain the
+   # system OpenSSL 3 works in its place:
+   mkdir -p ~/.fisco && ln -sf "$(command -v openssl)" ~/.fisco/tassl-1.1.1b
+   # It also downloads get_account.sh from COS (403). Pass an admin address instead: generate a secp256k1
+   # key with openssl on the host, derive the address (keccak256 of the public key, last 20 bytes), keep
+   # the key on the host (mode 600). -a turns on auth mode; deploying and calling the contract still works.
+   bash build_chain.sh -l 127.0.0.1:1 -p 30300,20200 -D -a 0x<admin address>   # -D: official Docker image
+   # Set listen_ip = 127.0.0.1 for [p2p], [rpc] and [web3_rpc] in nodes/127.0.0.1/node0/config.ini
    bash nodes/127.0.0.1/start_all.sh
    ```
+
+   Docker Hub has no `fiscobcos:v3.8.0` image (3.x tags: v3.0.0 to v3.7.1 and v3.12.1), so the node runs 3.12.1
+   while the Java SDK stays at 3.8.0, the latest on Maven Central. The IT passed with this pair.
 
 2. Copy `nodes/127.0.0.1/sdk/*` (CA, SDK cert and key) to the machine running the test, into a directory outside the
    repository. Never commit them.
@@ -48,6 +58,15 @@ Its RPC port is reached through an SSH tunnel, never opened to the internet.
 
    ```bash
    FISCO_CONFIG=/path/outside/repo/config.toml ./mvnw -pl spikes/ledger-fisco verify
+   ```
+
+   Or run it on the remote host itself, in a throwaway JDK 25 container (how it was verified on 2026-12-08):
+
+   ```bash
+   docker run --rm --network host --memory 1200m -e MAVEN_OPTS=-Xmx512m \
+     -v ~/trustscf-t006:/src -v ~/fisco-sdk:/fisco-sdk:ro -v trustscf-m2:/root/.m2 -w /src \
+     -e FISCO_CONFIG=/fisco-sdk/config.toml eclipse-temurin:25.0.5.1_2-jdk-noble \
+     ./mvnw -B -ntp -pl spikes/ledger-fisco -am verify
    ```
 
 ## Findings worth knowing
@@ -61,3 +80,7 @@ Its RPC port is reached through an SSH tunnel, never opened to the internet.
   adapter uses `getReturnObject()` and `ContractCodec(Hash, boolean)`. `AbiValues` accepts ABI types, plain Java
   values and hex strings, because the exact runtime shape of `getReturnObject()` is confirmed only by the IT.
 - FISCO BCOS reports `block.timestamp` in milliseconds (Ethereum: seconds); the adapter accepts both.
+- Verified on a real chain (2026-12-08, node 3.12.1, JDK 25): 44 unit tests and 11 IT cases pass. Peak memory of the
+  test container was about 440 MiB; the node itself uses about 20 MiB at rest.
+- failsafe prints "Corrupted channel by directly writing to native stream": the SDK's native code writes to stdout.
+  Harmless.
