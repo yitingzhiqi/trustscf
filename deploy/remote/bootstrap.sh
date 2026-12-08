@@ -1,22 +1,32 @@
 #!/usr/bin/env bash
 # TrustSCF remote host bootstrap (T014).
-# Target: Ubuntu 22.04, run ONCE as root over SSH *after* key login works:
-#   ssh -i ~/.ssh/trustscf_aliyun root@<host> 'bash -s' < deploy/remote/bootstrap.sh
-# Optional env: REGISTRY_MIRROR=https://<id>.mirror.aliyuncs.com
+# Target: Ubuntu 22.04. Run as root (directly, or via sudo from the cloud's
+# default user) *after* key login works, e.g.
+#   AWS:    scp bootstrap.sh ubuntu@<host>: && ssh ubuntu@<host> 'sudo bash bootstrap.sh'
+#   Aliyun: scp bootstrap.sh root@<host>:   && ssh root@<host> 'DOCKER_APT_MIRROR=https://mirrors.aliyun.com/docker-ce bash bootstrap.sh'
+# The new app user gets the SSH keys of the user who ran the script
+# (SUDO_USER, else root).
+# Optional env:
+#   DOCKER_APT_MIRROR  default https://download.docker.com
+#   REGISTRY_MIRROR    Docker Hub registry mirror URL (mainland China only)
 # Idempotent: safe to re-run.
 set -euo pipefail
 
 APP_USER=trustscf
 SWAP_SIZE=2G
 REGISTRY_MIRROR="${REGISTRY_MIRROR:-}"
+DOCKER_APT_MIRROR="${DOCKER_APT_MIRROR:-https://download.docker.com}"
+KEY_OWNER="${SUDO_USER:-root}"
+KEY_FILE="$(getent passwd "$KEY_OWNER" | cut -d: -f6)/.ssh/authorized_keys"
 
 log() { printf '\n==> %s\n' "$*"; }
 
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 
-# Safety: refuse to disable password login unless root already has a key.
-if [[ ! -s /root/.ssh/authorized_keys ]]; then
-  echo "/root/.ssh/authorized_keys is empty; set up key login first" >&2
+# Safety: refuse to disable password login unless the caller already has a key.
+# Skip lines with options (e.g. AWS puts a forced "login as ubuntu" command in root's file).
+if ! grep -qE '^(ssh-|ecdsa-)' "$KEY_FILE" 2>/dev/null; then
+  echo "$KEY_FILE has no usable key; set up key login first" >&2
   exit 1
 fi
 
@@ -36,13 +46,13 @@ fi
 sysctl -w vm.swappiness=10 >/dev/null
 echo 'vm.swappiness=10' > /etc/sysctl.d/99-trustscf.conf
 
-log "3/7 docker (Aliyun mirror of docker-ce)"
+log "3/7 docker (${DOCKER_APT_MIRROR})"
 if ! command -v docker >/dev/null; then
   install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL https://mirrors.aliyun.com/docker-ce/linux/ubuntu/gpg \
+  curl -fsSL "${DOCKER_APT_MIRROR}/linux/ubuntu/gpg" \
     | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
   chmod a+r /etc/apt/keyrings/docker.gpg
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://mirrors.aliyun.com/docker-ce/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] ${DOCKER_APT_MIRROR}/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
     > /etc/apt/sources.list.d/docker.list
   apt-get update -y
   apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
@@ -67,7 +77,9 @@ log "4/7 app user ${APP_USER} (docker group, no sudo)"
 id "$APP_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$APP_USER"
 usermod -aG docker "$APP_USER"
 install -d -m 700 -o "$APP_USER" -g "$APP_USER" "/home/$APP_USER/.ssh"
-install -m 600 -o "$APP_USER" -g "$APP_USER" /root/.ssh/authorized_keys "/home/$APP_USER/.ssh/authorized_keys"
+grep -E '^(ssh-|ecdsa-)' "$KEY_FILE" > "/home/$APP_USER/.ssh/authorized_keys"
+chown "$APP_USER:$APP_USER" "/home/$APP_USER/.ssh/authorized_keys"
+chmod 600 "/home/$APP_USER/.ssh/authorized_keys"
 install -d -o "$APP_USER" -g "$APP_USER" /opt/trustscf /opt/trustscf/data /opt/trustscf/backup
 
 log "5/7 sshd: key only"
