@@ -1,6 +1,6 @@
 # ADR-0004 IoT 时序库：ClickHouse 与 TimescaleDB
 
-- 状态：待定（实测与补测已完成；按事先写定的规则 5，结论由人决定，推荐见「决策」）
+- 状态：已决定（2026-12-08，人选择「ClickHouse + 默认 LZ4」）
 - 日期：2026-12-07（2026-12-08 回填实测与补测）
 - 关联任务：T008
 
@@ -140,9 +140,9 @@
 | 4 改选 TimescaleDB | 不触发：ClickHouse 可用，规则 3 只有一项不满足，且 Q4 ClickHouse 更快（6 ms 对 9.4 ms） |
 | 5 | 适用：交给人决定 |
 
-### 推荐（待人确认）
+### 结论
 
-推荐维持 ClickHouse，并采用 lz4 配置：列不指定编码，用默认 LZ4；线程保持默认；不加时间跳数索引；保留小内存服务端配置。理由按对本项目的影响排序：
+2026-12-08 人确认采用推荐方案。维持 ClickHouse，并采用 lz4 配置：列不指定编码，用默认 LZ4；线程保持默认；不加时间跳数索引；保留小内存服务端配置。理由按对本项目的影响排序：
 
 1. 内存：dev-aws 只有 4 GB，base 组上限约 2.6 GB，FISCO 节点约 0.5 GB。ClickHouse 导入与查询峰值为 326 MiB 与 158 MiB，TimescaleDB 为 804 MiB 与 613 MiB（行存查询 818 MiB）。在这台机器上，只有 ClickHouse 有可能与其他组件同时运行。
 2. 写入：Flink 本来就会攒批写入，这正是 ClickHouse 快约 10 倍的场景；小批量写入慢的问题可以靠攒批或 `async_insert` 解决。
@@ -152,6 +152,9 @@
 什么情况下改选 TimescaleDB：写入以高频小批量为主（快约 2.8 倍），且“每台设备最新值”这类走索引的点查是主要访问（行存 25.7 ms 对 89 ms）；或者更看重少学一种 SQL 方言、直接用 PostgreSQL 与 MyBatis-Plus。代价是内存占用高 2 到 4 倍，要维护压缩策略，并接受 TSL 许可。若选它，并行度保持 1，必须开压缩。
 
 ## 后果
+
+已决定：ClickHouse 26.8 LTS，列使用默认 LZ4 编码，线程默认，不加时间跳数索引，保留小内存服务端配置（含 merge_tree 线程池阈值修复）。
+
 
 - 选 ClickHouse：正式表结构用默认 LZ4（实验中的 `schema.sql` 保留 ZSTD 版本作为基线，不改）；Flink sink 必须攒批，写入链路要处理“攒批与幂等”（同一批重复写入需要去重，可用 `ReplacingMergeTree` 或在 Flink 侧保证 exactly-once，留给 T007 与 P1）；查询服务要单独维护一套 ClickHouse SQL；小内存配置要随 T005 进入正式 compose。
 - 选 TimescaleDB：可复用 PostgreSQL 生态与 MyBatis；需要配置压缩策略与保留策略，并接受 TSL 许可。
