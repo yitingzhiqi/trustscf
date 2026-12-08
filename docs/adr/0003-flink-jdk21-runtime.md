@@ -49,6 +49,7 @@
 
 - 好处：两个运行时互不影响；Flink 作业的依赖冲突由自己的 enforcer 发现（已经发现 Kafka 连接器的 Jackson 2.22 与自选版本不一致并修正）。
 - 代价：Jenkins 需要 JDK 21 与 JDK 25 两个构建环境（T009 用两个容器 agent 解决）；版本矩阵分成两处维护（根 POM 与 Flink POM）。
+- 恢复（2026-12-08 实测，见 `deploy/flink/README.md`）：TaskManager 故障后从文件检查点恢复；整个集群停机再启动时没有 HA，作业以新 Job 启动，只从 Kafka 已提交偏移继续，不恢复算子状态。当前作业无状态，数据不丢不重（ReplacingMergeTree 去重）；P1 有状态作业需要 JobManager HA 或停机前做 savepoint。
 - 风险：官方 ClickHouse 连接器只声明在 Flink 2.0.x 上测试（本项目已在 2.2.1 上实测通过）；`FINAL` 查询有开销，P1 聚合表改用物化视图。
 - 重新评估：Flink 发布 JDK 25 镜像时；ClickHouse 连接器声明支持 2.2+ 时；Flink 2.3.x 镜像与 JDBC 连接器齐全时。
 

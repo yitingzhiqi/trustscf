@@ -17,6 +17,9 @@ COPY spikes/flink-job/src spikes/flink-job/src
 RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -f spikes/flink-job/pom.xml package -DskipTests
 
 FROM ${FLINK_IMAGE}
+# The checkpoint volume (compose.flink.yml) is initialised from this directory: without it the volume
+# is created root-owned and the flink user cannot write checkpoints, so the job never starts.
+RUN mkdir -p /opt/flink/checkpoints && chown flink:flink /opt/flink/checkpoints
 # Application mode: Flink picks up job jars from usrlib. The flink user from the base image runs it.
 COPY --from=build --chown=flink:flink /src/spikes/flink-job/target/flink-job-spike-0.1.0-SNAPSHOT.jar \
      /opt/flink/usrlib/trustscf-telemetry.jar
