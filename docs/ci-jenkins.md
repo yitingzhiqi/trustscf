@@ -32,7 +32,7 @@ GitHub（公开仓库） ←每 5 分钟扫描─ Jenkins 控制器（远程交�
    - `JENKINS_ADMIN_PASSWORD`：管理员密码（强口令）
    - `NVD_API_KEY`：在 NVD 官网免费申请的 API Key（没有它首次下载漏洞库要数小时）
    - `DOCKER_GID`：`getent group docker | cut -d: -f3`
-   - `REGISTRY_MIRROR`（可选）：ACR 镜像前缀，例如 `registry.cn-guangzhou.aliyuncs.com/trustscf/`
+   - `REGISTRY_MIRROR`（可选）：镜像仓库前缀，以 `/` 结尾；留空表示直接用 Docker Hub
 2. 一次性初始化 Maven 缓存卷（agent 以 uid 1000 运行）：
    ```bash
    docker volume create trustscf-maven
@@ -43,7 +43,7 @@ GitHub（公开仓库） ←每 5 分钟扫描─ Jenkins 控制器（远程交�
 5. 锁定插件版本：首次构建成功后执行
    `docker run --rm trustscf/jenkins-controller:dev jenkins-plugin-cli --list --output txt`，把结果写回 `deploy/jenkins/plugins.txt` 并提交。
 
-国内主机拉不到 Docker Hub：`controller.Dockerfile`、`agent.Dockerfile` 的基础镜像都可以用 `--build-arg` 换成 ACR 地址，需要加入 T005 的镜像同步清单：`jenkins/jenkins:2.580.3-lts-jdk21`、`eclipse-temurin:25.0.5.1_2-jdk-noble`、`eclipse-temurin:25.0.5.1_2-jre-noble`、`eclipse-temurin:21.0.13.1_2-jdk-noble`、`docker:29.10-cli`、`maven:3.9.11-eclipse-temurin-21`、`flink:2.2.1-java21`，以及集成测试用到的 `mysql:8.4`、`redis:7.4`、`apache/kafka:4.1.1`、`clickhouse/clickhouse-server:25.8`、Nacos 镜像。
+基础镜像默认从 Docker Hub 拉取（dev-aws 可以直连）。换到拉不到 Docker Hub 的主机时，用 `--build-arg` 或 `REGISTRY_MIRROR` 指向镜像源即可，用到的镜像有：`jenkins/jenkins:2.580.3-lts-jdk21`、`eclipse-temurin:25.0.5.1_2-jdk-noble`、`eclipse-temurin:25.0.5.1_2-jre-noble`、`eclipse-temurin:21.0.13.1_2-jdk-noble`、`docker:29.10-cli`、`maven:3.9.11-eclipse-temurin-21`、`flink:2.2.1-java21`。
 
 ## 3. 为什么这样设计
 
@@ -54,4 +54,4 @@ GitHub（公开仓库） ←每 5 分钟扫描─ Jenkins 控制器（远程交�
 
 ## 4. 资源
 
-Jenkins 控制器限制堆 512 MB，加上构建容器（Maven + 测试）峰值约 2 到 3 GB。2 核 2 GB 的试用服务器跑不动，需要放到环境文档里的“主机 B（交付）”或按量机器上。
+Jenkins 控制器限制堆 512 MB，加上构建容器（Maven + 测试）峰值约 2 到 3 GB。dev-aws（2 核 4 GB，常驻组件约 2.6 GB）放不下，需要另一台交付主机。

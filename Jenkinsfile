@@ -29,8 +29,8 @@ pipeline {
 
     environment {
         CI_AGENT_IMAGE = 'trustscf/ci-agent:dev'
-        // Docker Hub is not reachable from the Guangzhou host; images come from the project's ACR
-        // mirror. Set REGISTRY_MIRROR as a global environment variable in Jenkins (empty = Docker Hub).
+        // Base images come from Docker Hub by default. Where it is not reachable, set REGISTRY_MIRROR
+        // (a registry prefix ending in '/') as a global environment variable in Jenkins.
         RUNTIME_IMAGE = "${env.REGISTRY_MIRROR ?: ''}eclipse-temurin:25.0.5.1_2-jre-noble"
         FLINK_IMAGE = "${env.REGISTRY_MIRROR ?: ''}flink:2.2.1-java21"
         FLINK_BUILDER_IMAGE = "${env.REGISTRY_MIRROR ?: ''}maven:3.9.11-eclipse-temurin-21"
