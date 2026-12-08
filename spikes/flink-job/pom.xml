@@ -128,6 +128,17 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <!--
+        Test only. Flink pins commons-compress 1.26.0 (provided) and leaves out its commons-codec
+        dependency; Testcontainers needs both to copy files into containers (NoClassDefFoundError
+        org/apache/commons/codec/Charsets without this).
+      -->
+      <groupId>commons-codec</groupId>
+      <artifactId>commons-codec</artifactId>
+      <version>1.19.0</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>testcontainers-junit-jupiter</artifactId>
       <scope>test</scope>
