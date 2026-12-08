@@ -1,0 +1,57 @@
+# Benchmark-only stack for T008. Start ONE engine at a time with its profile,
+# so each gets the whole resource budget (mirrors the on-demand plan for the
+# 2 vCPU / 2 GB host). No ports are published: the runner uses `docker exec`.
+name: tsdb-compare
+
+x-limits: &limits
+  cpus: "${TSDB_CPUS:-2}"
+  mem_limit: "${TSDB_MEM:-2g}"
+  memswap_limit: "${TSDB_MEM:-2g}"
+
+services:
+  clickhouse:
+    profiles: ["clickhouse"]
+    image: clickhouse/clickhouse-server:26.8.58.3
+    <<: *limits
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"   # default user, localhost only; container is not exposed
+    volumes:
+      - ./clickhouse/config.d/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      - ${TSDB_CH_USERS:-./clickhouse/users.d/low-memory.xml}:/etc/clickhouse-server/users.d/profile.xml:ro
+      - ./clickhouse:/bench:ro
+      - ${TSDB_DATA_DIR:-./data}:/data:ro
+      - ch-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  timescale:
+    profiles: ["timescale"]
+    image: timescale/timescaledb:2.32.2-pg17
+    <<: *limits
+    shm_size: 256m
+    environment:
+      POSTGRES_PASSWORD: "${TSDB_PG_PASSWORD:-bench-only-not-a-secret}"
+      POSTGRES_DB: iot
+      # Without these, timescaledb-tune sizes PostgreSQL for the host, not the container.
+      TS_TUNE_MEMORY: "${TSDB_MEM_TUNE:-2GB}"
+      TS_TUNE_NUM_CPUS: "${TSDB_CPUS:-2}"
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - ./timescale:/bench:ro
+      - ${TSDB_DATA_DIR:-./data}:/data:ro
+      - ts-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "iot"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+volumes:
+  ch-data:
+  ts-data:
