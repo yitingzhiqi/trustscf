@@ -72,5 +72,6 @@
   "compress": {
     "chunks": 2,
     "seconds": 28.1
-  }
+  },
+  "valid": true
 }

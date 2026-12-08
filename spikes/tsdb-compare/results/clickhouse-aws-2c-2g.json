@@ -14,7 +14,8 @@
   "bulk_load": {
     "seconds": 14.5,
     "rows_per_s": 792796,
-    "peak_mem_bytes": 363855872
+    "peak_mem_bytes": 363855872,
+    "rows": 11520000
   },
   "settle": {
     "settle_seconds": 5.6,
@@ -71,5 +72,6 @@
       "result_rows": 576
     }
   },
-  "query_peak_mem_bytes": 190211686
+  "query_peak_mem_bytes": 190211686,
+  "valid": true
 }

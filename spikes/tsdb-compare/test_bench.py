@@ -3,7 +3,9 @@ Run: python3 -m unittest discover -s spikes/tsdb-compare"""
 import os
 import sys
 import tempfile
+import json
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -121,7 +123,7 @@ class SummaryTest(unittest.TestCase):
                 "bulk_load": {"seconds": 10.0, "rows_per_s": 10, "peak_mem_bytes": 1024 ** 3},
                 "storage": {"on_disk_bytes": 50 * 1024 ** 2},
                 "queries": {"Q1": {"first_ms": 9.0, "warm_median_ms": 3.0, "result_rows": q1_rows}},
-                "notes": []}
+                "notes": [], "valid": True}
 
     def test_report_has_one_column_per_result(self):
         md = bench.render_report([self._result("clickhouse"), self._result("timescale", "compressed")])
@@ -138,6 +140,132 @@ class SummaryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench.render_report([])
 
+    def test_report_refuses_invalid_or_unfinished_samples(self):
+        bad = dict(self._result("timescale"), valid=False, invalid_reason="timescale: loaded 1 rows, expected 2")
+        unfinished = {k: v for k, v in self._result("clickhouse").items() if k != "valid"}
+        for sample in (bad, unfinished):
+            with self.assertRaises(ValueError) as ctx:
+                bench.render_report([self._result("clickhouse"), sample])
+            self.assertIn("invalid samples", str(ctx.exception))
+
+
+class ProjectNameTest(unittest.TestCase):
+    def test_each_run_gets_its_own_project(self):
+        a = bench.project_name("clickhouse", "", "aws-2c-2g")
+        b = bench.project_name("clickhouse", "lz4", "aws-2c-2g")
+        c = bench.project_name("clickhouse", "", "other")
+        self.assertEqual(a, "tsdb-clickhouse-aws-2c-2g")
+        self.assertEqual(len({a, b, c}), 3)
+
+    def test_name_is_compose_safe(self):
+        self.assertEqual(bench.project_name("timescale", "", "My Label/2"), "tsdb-timescale-my-label-2")
+
+
+class _FakeDocker:
+    instances = []
+
+    def __init__(self, data_dir, profile, env, project):
+        self.project = project
+        self.calls = []
+        _FakeDocker.instances.append(self)
+
+    def compose(self, *args, check=True):
+        self.calls.append(args)
+
+    def mem_bytes(self):
+        return 1
+
+
+class _FakeEngine:
+    """Simulated ClickHouse whose import silently drops rows."""
+    name = "clickhouse"
+    loaded = 1
+
+    def __init__(self, docker, schema_file="schema.sql"):
+        self.docker = docker
+
+    def small_batch_table(self):
+        return "t", "p"
+
+    def version(self):
+        return "fake"
+
+    def schema(self):
+        pass
+
+    def settings(self):
+        return {}
+
+    def bulk_load(self):
+        pass
+
+    def settle(self):
+        return {}
+
+    def count(self):
+        return type(self).loaded
+
+    def storage(self):
+        return {}
+
+    def small_batch(self, f):
+        pass
+
+
+class InvalidRunTest(unittest.TestCase):
+    """Short import: the run must fail, exit non-zero and leave an invalid result behind."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self.tmp.name)
+        (tmp / "data").mkdir()
+        (tmp / "data" / bench.CSV_NAME).write_text(
+            "2026-12-01 00:00:00,B1,D1,4.0,90.0,0,0,0\n2026-12-01 00:00:01,B1,D1,4.1,90.0,0,0,0\n",
+            encoding="utf-8")
+        self.data_dir = tmp / "data"
+        self.patches = [mock.patch.object(bench, "HERE", tmp), mock.patch.object(bench, "Docker", _FakeDocker),
+                        mock.patch.object(bench, "ClickHouse", _FakeEngine),
+                        mock.patch.object(bench, "PeakMemory", _NoPeak),
+                        mock.patch.object(bench, "small_batch_sql", lambda *a, **k: ("", 0)),
+                        mock.patch.object(bench.time, "sleep", lambda s: None)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def _argv(self):
+        return ["run", "--engine", "clickhouse", "--data-dir", str(self.data_dir), "--label", "t",
+                "--idle-wait", "0"]
+
+    def test_short_read_exits_non_zero_and_marks_result_invalid(self):
+        _FakeEngine.loaded = 1   # expected 2
+        self.assertEqual(bench.main(self._argv()), 2)
+        result = json.loads((Path(self.tmp.name) / "results" / "clickhouse-t.json").read_text(encoding="utf-8"))
+        self.assertFalse(result["valid"])
+        self.assertIn("loaded 1 rows, expected 2", result["invalid_reason"])
+        self.assertEqual(result["bulk_load"]["rows"], 1)
+
+    def test_cleanup_only_touches_this_runs_project(self):
+        _FakeEngine.loaded = 1
+        bench.main(self._argv())
+        self.assertEqual(_FakeDocker.instances[-1].project, "tsdb-clickhouse-t")
+
+
+
+class _NoPeak:
+    def __init__(self, docker):
+        self.peak = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
 
 if __name__ == "__main__":
     unittest.main()
+

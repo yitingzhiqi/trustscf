@@ -199,6 +199,11 @@ def render_report(results: list[dict]) -> str:
     """Render a side-by-side Markdown report from one or more result files."""
     if not results:
         raise ValueError("no results")
+    invalid = [f"{r.get('engine')}{'-' + r['variant'] if r.get('variant') else ''}-{r.get('label')}"
+               f" ({r.get('invalid_reason', 'run did not finish')})"
+               for r in results if r.get("valid") is not True]
+    if invalid:
+        raise ValueError("invalid samples cannot be compared: " + "; ".join(invalid))
     cols = [r["engine"] + (f" ({r['variant']})" if r.get("variant") else "") for r in results]
     out = ["# T008 benchmark results", ""]
     env = results[0]["env"]
@@ -241,13 +246,27 @@ def render_report(results: list[dict]) -> str:
 
 # ------------------------------------------------------------- docker plumbing
 
+def project_name(engine: str, variant: str, label: str) -> str:
+    """One Compose project per run, so cleanup never touches another run's containers or volumes."""
+    raw = "-".join(p for p in ("tsdb", engine, variant, label) if p).lower()
+    name = re.sub(r"[^a-z0-9_-]+", "-", raw).strip("-_")
+    if not name:
+        raise ValueError("empty compose project name")
+    return name
+
+
 class Docker:
-    def __init__(self, data_dir: Path, profile: str, env: dict):
+    def __init__(self, data_dir: Path, profile: str, env: dict, project: str):
         self.profile = profile
+        self.project = project
         self.env = {**os.environ, **env, "TSDB_DATA_DIR": str(data_dir)}
 
+    def _base(self) -> list[str]:
+        return ["docker", "compose", "-p", self.project, "-f", str(HERE / "docker-compose.yml"),
+                "--profile", self.profile]
+
     def compose(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-        cmd = ["docker", "compose", "-f", str(HERE / "docker-compose.yml"), "--profile", self.profile, *args]
+        cmd = [*self._base(), *args]
         p = subprocess.run(cmd, env=self.env, text=True, capture_output=True)
         if check and p.returncode != 0:
             # Surface compose's own message; a bare CalledProcessError hides why a container died.
@@ -258,8 +277,7 @@ class Docker:
         return p
 
     def exec(self, *cmd: str, stdin: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
-        args = ["docker", "compose", "-f", str(HERE / "docker-compose.yml"), "--profile", self.profile,
-                "exec", "-T", self.profile, *cmd]
+        args = [*self._base(), "exec", "-T", self.profile, *cmd]
         p = subprocess.run(args, env=self.env, input=stdin, text=True, capture_output=True)
         if check and p.returncode != 0:
             raise RuntimeError(f"command failed ({p.returncode}): {' '.join(cmd)[:200]}\n{p.stderr[-2000:]}")
@@ -440,6 +458,15 @@ def run_queries(engine, repeats: int) -> tuple[dict, int]:
     return out, pm.peak
 
 
+class InvalidBenchmark(Exception):
+    """The run cannot be used as evidence, e.g. the import lost rows."""
+
+
+def check_complete(engine: str, loaded: int, expected: int):
+    if loaded != expected:
+        raise InvalidBenchmark(f"{engine}: loaded {loaded} rows, expected {expected}")
+
+
 def run(args) -> dict:
     data_dir = Path(args.data_dir).resolve()
     csv = data_dir / CSV_NAME
@@ -450,24 +477,29 @@ def run(args) -> dict:
     variants = VARIANTS[args.engine]
     if args.variant not in variants:
         raise SystemExit(f"unknown variant {args.variant!r} for {args.engine}: {sorted(variants)}")
+    project = project_name(args.engine, args.variant, args.label)
     if args.engine == "clickhouse":
         users_file, schema_file = variants[args.variant]
         env["TSDB_CH_USERS"] = f"./clickhouse/users.d/{users_file}"
-        docker = Docker(data_dir, args.engine, env)
+        docker = Docker(data_dir, args.engine, env, project)
         engine = ClickHouse(docker, schema_file)
     else:
-        docker = Docker(data_dir, args.engine, env)
+        docker = Docker(data_dir, args.engine, env, project)
         engine = Timescale(docker, variants[args.variant])
-    expected_rows = sum(1 for _ in csv.open(encoding="utf-8"))
+    with csv.open(encoding="utf-8") as f:
+        expected_rows = sum(1 for _ in f)
 
     table, prefix = engine.small_batch_table()
     sql_text, small_rows = small_batch_sql(csv, table, SMALL_BATCH_ROWS, SMALL_BATCH_COUNT, prefix)
-    small_file = f"small_batches_{engine.name}.sql"
+    small_file = f"small_batches_{project}.sql"
     (data_dir / small_file).write_text(sql_text, encoding="utf-8")
 
     result = {"engine": engine.name, "variant": args.variant, "label": args.label,
               "started_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-              "env": {"cpus": args.cpus, "mem": args.mem}, "rows": expected_rows, "notes": []}
+              "env": {"cpus": args.cpus, "mem": args.mem}, "rows": expected_rows, "notes": [],
+              "compose_project": project,
+              # Only a run that finishes with the full data set is a valid sample (ADR-004).
+              "valid": False}
     log(f"starting {engine.name} with {args.cpus} vCPU / {args.mem}")
     docker.compose("down", "-v", check=False)
     docker.compose("up", "-d", "--wait")
@@ -483,12 +515,12 @@ def run(args) -> dict:
             t0 = time.monotonic()
             engine.bulk_load()
             secs = time.monotonic() - t0
-        result["bulk_load"] = {"seconds": round(secs, 1), "rows_per_s": round(expected_rows / secs),
-                               "peak_mem_bytes": pm.peak}
         result["settle"] = engine.settle()
         loaded = engine.count()
-        if loaded != expected_rows:
-            result["notes"].append(f"{engine.name}: loaded {loaded} rows, expected {expected_rows}")
+        # Throughput from the rows actually loaded, never from the expected count.
+        result["bulk_load"] = {"seconds": round(secs, 1), "rows": loaded,
+                               "rows_per_s": round(loaded / secs), "peak_mem_bytes": pm.peak}
+        check_complete(engine.name, loaded, expected_rows)
         result["storage"] = engine.storage()
         log(f"loaded {loaded} rows in {secs:.1f}s, storage {result['storage']}")
 
@@ -510,7 +542,12 @@ def run(args) -> dict:
             comp.pop("bulk_load", None)
             comp.pop("small_batch", None)
             comp["queries"], comp["query_peak_mem_bytes"] = run_queries(engine, args.repeats)
+            comp["valid"] = True
             write(comp, args)
+        result["valid"] = True
+    except InvalidBenchmark as e:
+        result["invalid_reason"] = str(e)
+        raise
     finally:
         # Partial results are still written so a crash (for example OOM) is visible.
         write(result, args)
@@ -545,10 +582,18 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("files", nargs="+")
     args = p.parse_args(argv)
     if args.cmd == "run":
-        run(args)
+        try:
+            run(args)
+        except InvalidBenchmark as e:
+            log(f"INVALID RUN: {e}")
+            return 2
     else:
         results = [json.loads(Path(f).read_text(encoding="utf-8")) for f in args.files]
-        sys.stdout.write(render_report(results))
+        try:
+            sys.stdout.write(render_report(results))
+        except ValueError as e:
+            sys.stderr.write(f"report refused: {e}\n")
+            return 2
     return 0
 
 
