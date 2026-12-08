@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: vm-ai
+  threads:
+    virtual:
+      enabled: true
+  ai:
+    openai:
+      # Any OpenAI-compatible endpoint. Real keys come from .env, never from this file.
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
+      api-key: ${OPENAI_API_KEY:not-set}
+      chat:
+        options:
+          model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

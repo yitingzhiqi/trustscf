@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: libs-compat
+  threads:
+    virtual:
+      enabled: true
+  # Connection details come from the environment (.env) or, in tests, from Testcontainers @ServiceConnection.
+  flyway:
+    locations: classpath:db/migration
+  kafka:
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        spring.json.value.default.type: io.github.yitingzhiqi.trustscf.spike.libs.messaging.ReceivableEvent
+        spring.json.trusted.packages: io.github.yitingzhiqi.trustscf.spike.libs.messaging
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0

@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: vm-cloud
+  config:
+    # "optional:" lets the app start when Nacos is unreachable; real services decide per ADR.
+    import: "optional:nacos:vm-cloud.yaml"
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+      username: ${NACOS_USERNAME:}
+      password: ${NACOS_PASSWORD:}
+      discovery:
+        enabled: ${NACOS_ENABLED:true}
+      config:
+        enabled: ${NACOS_ENABLED:true}
+        file-extension: yaml
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

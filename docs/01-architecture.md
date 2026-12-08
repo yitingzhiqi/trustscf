@@ -10,7 +10,7 @@
 | scf-core | 订单、收货、应收账款、融资申请与状态机 | Spring Boot、MyBatis-Plus | MySQL、Redis | P1 |
 | reconcile | 四方对账、差异清单 | Spring Boot | MySQL | P1 |
 | ledger | LedgerService 实现，链交互，本地消息表重试补偿 | FISCO BCOS Java SDK | MySQL（消息表）、链 | P1 |
-| knowledge | 文档导入、切片、向量化、混合检索、问答 | Spring AI | Milvus、Elasticsearch、MinIO | P2 |
+| knowledge | 文档导入、切片、向量化、混合检索、问答 | Spring AI | Milvus、Elasticsearch、SeaweedFS（S3） | P2 |
 | risk-agent | 风控 Agent、工具调用、人工确认、审计 | Spring AI、MCP | MySQL | P3 |
 | llm-gateway | 多模型路由、限流、熔断、缓存、脱敏、计费 | Spring Cloud Gateway、Spring AI | Redis、MySQL | P4 |
 
@@ -45,7 +45,7 @@ flowchart LR
 | Elasticsearch | 文档与台账的关键词检索，与向量结果混合召回 |
 | ClickHouse | IoT 时序与聚合数据 |
 | Redis | 分布式锁、幂等键、设备状态缓存、限流计数 |
-| MinIO | 文档原文、IoT 原始批次文件 |
+| SeaweedFS（S3） | 文档原文、IoT 原始批次文件 |
 | FISCO BCOS | 哈希、状态、关键事件 |
 
 ## 4. LedgerService 草案（以 ADR-002 为准）
