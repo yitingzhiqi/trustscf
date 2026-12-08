@@ -3,7 +3,7 @@
 #   crontab: 30 3 * * * /opt/trustscf/repo/deploy/remote/backup.sh >> /opt/trustscf/backup/backup.log 2>&1
 # Backs up DATA, not images: containers are rebuilt from compose.yml.
 #   - MySQL: logical dump of every database (consistent, InnoDB)
-#   - MinIO: tarball of the data volume
+#   - SeaweedFS: tarball of the data volume (object store)
 # Keeps KEEP_DAYS days. Copy /opt/trustscf/backup off the host before it expires.
 set -euo pipefail
 
@@ -26,15 +26,15 @@ else
   log "mysql not running, skipped"
 fi
 
-if docker volume inspect trustscf_minio-data >/dev/null 2>&1; then
-  log "minio volume"
-  docker run --rm -v trustscf_minio-data:/data:ro -v "$BACKUP_DIR":/backup \
-    busybox:1.37 tar czf "/backup/minio-$STAMP.tar.gz" -C /data .
+if docker volume inspect trustscf_seaweedfs-data >/dev/null 2>&1; then
+  log "seaweedfs volume"
+  docker run --rm -v trustscf_seaweedfs-data:/data:ro -v "$BACKUP_DIR":/backup \
+    busybox:1.37 tar czf "/backup/seaweedfs-$STAMP.tar.gz" -C /data .
 else
-  log "minio volume missing, skipped"
+  log "seaweedfs volume missing, skipped"
 fi
 
 log "prune older than ${KEEP_DAYS} days"
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'mysql-*.sql.gz' -o -name 'minio-*.tar.gz' \) \
+find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'mysql-*.sql.gz' -o -name 'seaweedfs-*.tar.gz' \) \
   -mtime +"$KEEP_DAYS" -delete
-log "done: $(ls -1 "$BACKUP_DIR" | grep -c -E '^(mysql|minio)-') files kept"
+log "done: $(ls -1 "$BACKUP_DIR" | grep -c -E '^(mysql|seaweedfs)-') files kept"

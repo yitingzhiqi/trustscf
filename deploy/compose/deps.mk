@@ -10,7 +10,7 @@ COMPOSE ?= docker compose --env-file .env -f deploy/compose/compose.yml
 env: ## Create .env with random secrets (remote host, once)
 	deploy/remote/gen-env.sh
 
-up-base: ## Start base dependencies: MySQL, Redis, MinIO, Kafka, Nacos, EMQX (waits for healthy)
+up-base: ## Start base dependencies: MySQL, Redis, SeaweedFS, Kafka, Nacos, EMQX (waits for healthy)
 	$(COMPOSE) --profile base up -d --wait --wait-timeout 300
 
 up-data: ## Start data dependencies: ClickHouse, Elasticsearch, Milvus (needs a bigger host)
@@ -28,5 +28,5 @@ logs: ## Tail logs, e.g. make logs S=kafka
 deps-config: ## Validate compose.yml against .env.example (no containers started)
 	docker compose --env-file .env.example -f deploy/compose/compose.yml --profile base --profile data config -q
 
-backup: ## Back up MySQL and MinIO data to /opt/trustscf/backup now
+backup: ## Back up MySQL and SeaweedFS data to /opt/trustscf/backup now
 	deploy/remote/backup.sh
