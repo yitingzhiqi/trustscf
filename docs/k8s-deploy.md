@@ -61,8 +61,14 @@ helm rollback vm-web -n trustscf-dev        # 需要时回滚到上一版本
 
 ## 5. 验证状态
 
-| 验收标准（T010） | 状态 |
-|---|---|
-| 远程 k3s 集群中通过 Helm 部署一个示例服务 | 未完成：需要远程 k3s。chart 已通过 `helm lint --strict`（Helm 4.3.2）与 `helm template`（Kubernetes 1.33） |
-| Pod 就绪、可滚动更新 | 未完成：同上。探针端点、只读根文件系统、非 root、优雅停机已在 Docker 中用同一镜像验证 |
-| 部署步骤写入 docs | 完成：本文 |
+2026-12-08 按用户决定先在云端临时容器里验收：单节点 k3s v1.33.6+k3s1（containerd 设 `restrict_oom_score_adj = true`，因为沙箱不允许降低 oom_score_adj），Helm 4.3.2，命名空间清单 `deploy/k8s/namespace-dev.yaml`（`restricted` 安全基线 + 配额）。部署命令直接取自 `Jenkinsfile` 的 Deploy (dev) 阶段（去掉推送镜像那几行），所以验证的就是流水线实际执行的脚本。
+
+| 验收标准（T010） | 状态 | 证据 |
+|---|---|---|
+| k3s 集群中通过 Helm 部署一个示例服务 | 完成（云端 k3s） | 首次安装 vm-web v1：2 个 Pod 在 `restricted` 命名空间里 Ready，`helm test` 返回 `{"status":"UP"}`，约 9 秒 |
+| Pod 就绪、可滚动更新 | 完成（云端 k3s） | 集群内一个 Pod 每 0.1 秒请求一次 Service：升级到 v2 期间 297 次请求全部成功，0 失败；之后的回滚、私有镜像升级期间也都是 0 失败 |
+| 冒烟失败自动回滚 | 完成（云端 k3s） | 部署 v3 时故意让测试镜像不可用：`helm test` 失败，脚本回滚到 revision 2（`Rollback to 2`），状态 deployed、镜像回到 v2，构建以退出码 1 失败 |
+| 私有镜像拉取凭据 | 完成（云端 k3s） | 带认证的本地镜像仓库：没有凭据时拉取被拒（ImagePullBackOff），设 `IMAGE_PULL_SECRET=registry-pull` 后 v4 正常拉取，Pod 带 `imagePullSecrets` |
+| 部署步骤写入 docs | 完成 | 本文 |
+
+还没做：在长期运行的远程 k3s 主机上部署（需要一台交付主机，见第 2 节），以及 Jenkins 自动触发这一步（T009 的远程实跑）。
