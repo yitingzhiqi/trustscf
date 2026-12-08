@@ -48,4 +48,19 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <!-- Spring Cloud Alibaba keeps the Nacos ConfigService in static state, so a
+               second Nacos IT in the same JVM would talk to the first test's server.
+               One JVM per IT class keeps each round trip against its own container. -->
+          <reuseForks>false</reuseForks>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
 </project>
