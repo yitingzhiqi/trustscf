@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Daily backup of dev data (T005). Run on the remote host as the trustscf user.
-#   crontab: 30 3 * * * /opt/trustscf/repo/deploy/remote/backup.sh >> /opt/trustscf/backup/backup.log 2>&1
+# Daily backup of dev data (T005). Run on the remote host as root via
+#   sudo trustscf-deps backup   (daily from /etc/cron.d/trustscf-backup, 03:30 UTC)
 # Backs up DATA, not images: containers are rebuilt from compose.yml.
 #   - MySQL: logical dump of every database (consistent, InnoDB)
 #   - SeaweedFS: tarball of the data volume (object store)

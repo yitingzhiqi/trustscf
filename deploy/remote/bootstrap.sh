@@ -73,14 +73,46 @@ JSON
 systemctl enable --now docker
 systemctl restart docker
 
-log "4/7 app user ${APP_USER} (docker group, no sudo)"
+log "4/7 app user ${APP_USER} (no docker group; restricted sudo entry only)"
 id "$APP_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$APP_USER"
-usermod -aG docker "$APP_USER"
+# Membership of the docker group equals root on the host, so the agent account
+# must not have it. Remove it if an older bootstrap added it.
+if id -nG "$APP_USER" | tr ' ' '\n' | grep -qx docker; then
+  gpasswd -d "$APP_USER" docker
+fi
 install -d -m 700 -o "$APP_USER" -g "$APP_USER" "/home/$APP_USER/.ssh"
-grep -E '^(ssh-|ecdsa-)' "$KEY_FILE" > "/home/$APP_USER/.ssh/authorized_keys"
-chown "$APP_USER:$APP_USER" "/home/$APP_USER/.ssh/authorized_keys"
-chmod 600 "/home/$APP_USER/.ssh/authorized_keys"
-install -d -o "$APP_USER" -g "$APP_USER" /opt/trustscf /opt/trustscf/data /opt/trustscf/backup
+# Merge, never overwrite: keys added later (e.g. for an agent or another
+# developer) must survive a re-run. Only the operator's keys are managed here.
+APP_KEYS="/home/$APP_USER/.ssh/authorized_keys"
+touch "$APP_KEYS"
+mapfile -t EXISTING_KEYS < "$APP_KEYS"
+while IFS= read -r key; do
+  grep -qxF -- "$key" "$APP_KEYS" || printf '%s\n' "$key" >> "$APP_KEYS"
+done < <(grep -E '^(ssh-|ecdsa-)' "$KEY_FILE")
+# Re-run check: every line that was there before must still be there.
+for line in "${EXISTING_KEYS[@]}"; do
+  grep -qxF -- "$line" "$APP_KEYS" || { echo "lost an existing key in $APP_KEYS" >&2; exit 1; }
+done
+chown "$APP_USER:$APP_USER" "$APP_KEYS"
+chmod 600 "$APP_KEYS"
+install -d -o "$APP_USER" -g "$APP_USER" /opt/trustscf /opt/trustscf/data
+install -d -m 700 -o "$APP_USER" -g "$APP_USER" /opt/trustscf/backup
+
+# Restricted entry: trustscf may run exactly one root-owned script through sudo.
+# The script only runs allow-listed make targets from a root-owned checkout of
+# main (/opt/trustscf/deploy), so the agent cannot change what root executes.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+install -m 0755 -o root -g root "$SCRIPT_DIR/trustscf-deps" /usr/local/sbin/trustscf-deps
+SUDOERS_TMP="$(mktemp)"
+printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/trustscf-deps\n' "$APP_USER" > "$SUDOERS_TMP"
+visudo -cf "$SUDOERS_TMP" >/dev/null
+install -m 0440 -o root -g root "$SUDOERS_TMP" /etc/sudoers.d/trustscf-deps
+rm -f -- "$SUDOERS_TMP"
+cat > /etc/cron.d/trustscf-backup <<'CRON'
+# Daily dev data backup (T005), 03:30 UTC
+30 3 * * * root /usr/local/sbin/trustscf-deps backup >> /opt/trustscf/backup/backup.log 2>&1
+CRON
+chmod 644 /etc/cron.d/trustscf-backup
 
 log "5/7 sshd: key only"
 # sshd keeps the FIRST value it reads, and drop-ins load in lexical order.

@@ -1,17 +1,115 @@
 # TrustSCF
 
-**Trusted supply-chain finance platform with AI.** A Java microservices project that combines IoT data ingestion, consortium-chain anchoring, and AI applications (RAG, Agent, LLM gateway).
+**Trusted supply-chain finance platform with AI.** A Java microservices project that combines IoT data ingestion, consortium-chain anchoring, and AI applications (RAG, risk Agent, LLM gateway). Built as a portfolio project with synthetic data only.
 
-> Status: skeleton. Replace this README in task T001 and keep an English main version plus a Chinese version.
+> Status: **P0 – foundation**. No runnable service yet. Build tooling is decided in ADR-001 (task T003).
+
+[中文说明](#中文说明)
+
+## Demo story
+
+A batch of cold-chain fruit goes from shipment to financing settlement:
+
+1. IoT devices report temperature and location; each batch is hashed into a Merkle root and anchored on chain.
+2. On receipt, an accounts receivable is created and confirmed on chain.
+3. Four parties reconcile their records.
+4. A risk Agent recommends a financing decision; a human confirms before funds are released.
+5. Contracts and policies are searchable with RAG, and any document can be checked for tampering.
+
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `services/` | Microservices: gateway-edge, iot-ingest, scf-core, reconcile, ledger, knowledge, risk-agent, llm-gateway |
+| `flink-jobs/` | Stream jobs (JDK 21) |
+| `contracts/` | Solidity contracts and interface notes |
+| `spikes/` | One-off compatibility experiments; never depended on by `services/` |
+| `deploy/` | Compose, Helm, Kubernetes and Jenkins configuration |
+| `tools/` | Synthetic data generators, load-test scripts |
+| `docs/` | Overview, architecture, ADRs, tasks, workflow, performance reports |
+
+Start with [`docs/00-overview.md`](docs/00-overview.md) and [`docs/01-architecture.md`](docs/01-architecture.md). AI coding agents start with [`AGENTS.md`](AGENTS.md).
+
+## Conventions
+
+- Java base package / Maven groupId: `io.github.yitingzhiqi.trustscf`
+- Code, comments, commit messages and API docs in English; `docs/` in Chinese.
+- `main` is protected: every change goes through a pull request (see [`docs/branch-protection.md`](docs/branch-protection.md)).
+- Branches: `feature/Txxx-short-desc`, fixes `fix/Txxx-short-desc`.
+
+### Commit messages
+
+We follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
+
+```
+<type>(<scope>): <summary in imperative mood, lower case, no period>
+
+[optional body: what and why]
+
+[optional footer: BREAKING CHANGE: ..., Refs: T003]
+```
+
+| Type | Use for |
+|---|---|
+| `feat` | A new feature |
+| `fix` | A bug fix |
+| `docs` | Documentation only |
+| `test` | Adding or fixing tests |
+| `refactor` | Code change that neither fixes a bug nor adds a feature |
+| `perf` | Performance improvement |
+| `build` | Build system or dependencies |
+| `ci` | Jenkins / CI configuration |
+| `chore` | Other maintenance (repo hygiene, tooling) |
+
+Scope is a service or area name: `scf-core`, `ledger`, `iot-ingest`, `knowledge`, `risk-agent`, `llm-gateway`, `flink-jobs`, `contracts`, `deploy`, `docs`, `repo`.
+
+Examples:
+
+```
+feat(scf-core): add receivable state machine
+fix(ledger): retry anchoring when chain node times out
+docs(adr): record ADR-001 version matrix
+```
 
 ## Quick start
 
-To be filled after T005 (local dependencies) and T003 (build).
+To be filled after T003 (build), T005 (remote dependencies) and T014 (remote environment). All middleware runs on a remote host, never on the developer machine.
+
+## Security
+
+Never commit secrets. Connection settings live in `.env` (ignored by Git); only `.env.example` is committed.
 
 ---
 
-## 中文简介
+## 中文说明
 
-TrustSCF 是一个可信供应链金融智能平台：IoT 数据采集、联盟链存证，加上 RAG、风控 Agent 与 LLM 网关。
+TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 IoT 数据采集、联盟链存证，以及 RAG、风控 Agent 与 LLM 网关等 AI 应用。本项目为求职作品集，全部使用合成数据。
 
-当前为仓库骨架。开发协作规则见 `AGENTS.md`，设计文档见 `docs/`。
+当前阶段：**P0 地基**，尚无可运行的服务，构建工具在 T003（ADR-001）确定。
+
+### 演示故事
+
+一批冷链水果从发货到融资结清：IoT 设备上报数据，按批次生成 Merkle Root 上链；收货后生成应收账款并确权上链；四方对账；风控 Agent 给出融资建议，人工确认后放款；全程可用 RAG 查询合同与制度，并校验文档是否被篡改。
+
+### 目录
+
+见上方英文表格。设计文档在 `docs/`，AI 编码代理的规则在 `AGENTS.md`。
+
+### 约定
+
+- Java 包名与 Maven groupId：`io.github.yitingzhiqi.trustscf`
+- 代码、注释、提交信息、API 文档用英文；`docs/` 用中文。
+- `main` 受保护，所有改动经 PR 合并，设置步骤见 `docs/branch-protection.md`。
+- 分支名：`feature/Txxx-短描述`，修复用 `fix/Txxx-短描述`。
+
+### 提交规范
+
+使用 [Conventional Commits 1.0.0](https://www.conventionalcommits.org/zh-hans/v1.0.0/)，格式为 `<类型>(<范围>): <英文祈使句摘要>`。类型与范围的取值见上方英文表格。例如：
+
+```
+feat(scf-core): add receivable state machine
+```
+
+### 安全
+
+不提交任何密钥。连接信息放 `.env`（已被 Git 忽略），仓库只提交 `.env.example`。

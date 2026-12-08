@@ -47,14 +47,14 @@
 
 ```bash
 ssh trustscf-dev
-cd /opt/trustscf/repo        # git checkout，按需 git pull
-make env                     # 首次：生成 .env（随机密钥，权限 600）
-make up-base                 # 启动并等待全部健康
-make ps / make logs S=kafka  # 查看状态与日志
-make down                    # 停止（保留数据卷）
+sudo trustscf-deps sync                  # 把 /opt/trustscf/deploy 更新到最新 main
+sudo trustscf-deps env                   # 首次：生成 .env（随机密钥，root 所有，600）
+sudo trustscf-deps up-base               # 启动并等待全部健康
+sudo trustscf-deps ps / logs kafka       # 查看状态与日志
+sudo trustscf-deps down                  # 停止（保留数据卷）
 ```
 
-`make` 在服务器上执行而不是本机：compose 按相对路径挂载配置文件，文件必须与 Docker 守护进程在同一台机器上；Windows 本机通常也没有 `make`。
+这些命令由 `trustscf-deps` 转成对应的 make 目标（`make up-base` 等），在 root 所有的 main 检出里执行，见第 5 节。make 在服务器上执行而不是本机：compose 按相对路径挂载配置文件，文件必须与 Docker 守护进程在同一台机器上；Windows 本机通常也没有 `make`。
 
 ## 3. 初始化（已执行）
 
@@ -62,12 +62,13 @@ make down                    # 停止（保留数据卷）
 
 - 2 GB swap，`vm.swappiness=10`
 - 从阿里云镜像源安装 Docker 与 Compose 插件，日志轮转 20 MB × 3
-- 用户 `trustscf`：docker 组、无 sudo，日常与代理操作都用它；目录 `/opt/trustscf/{data,backup}`
+- 用户 `trustscf`：**不在 docker 组**，只能用 sudo 执行一个白名单脚本 `/usr/local/sbin/trustscf-deps`（见第 5 节），日常与代理操作都用它；目录 `/opt/trustscf/{data,backup}`
+- `/etc/cron.d/trustscf-backup`：每天 03:30 UTC 以 root 执行 `trustscf-deps backup`
 - sshd：关闭密码登录，root 仅允许密钥。配置文件名为 `00-0-trustscf.conf`：sshd 对同一参数取**第一个**读到的值，drop-in 按文件名排序，AWS 镜像自带 `00-enable-password.conf`，必须排在它前面；脚本最后用 `sshd -T` 校验
 - ufw：入站只放行 22
 - fail2ban：sshd 5 次失败封 1 小时
 
-注意：`docker` 组成员事实上等同 root（可挂载宿主机目录）。这是单人开发机上可接受的取舍；生产环境应改用 rootless Docker 或受控的部署账号。
+为什么不进 docker 组：docker 组成员能让守护进程挂载宿主机任意目录，事实上等同 root，违反 AGENTS.md §5.1 的最小权限要求（2026-12-08 评审阻塞，用户选择受限入口方案）。
 
 ## 4. 接入方式
 
@@ -81,7 +82,7 @@ Host trustscf-dev
     ServerAliveInterval 60
 ```
 
-- **操作远程 Docker**：`docker context create trustscf-dev --docker "host=ssh://trustscf-dev"`，之后 `docker --context trustscf-dev ps`。
+- **操作远程依赖**：`ssh trustscf-dev sudo trustscf-deps ps`（其他命令见第 5 节）。trustscf 不能直接用 `docker`，因此 `docker context` 方式不再适用；需要直接操作 Docker 时用管理员账号 `ubuntu`。
 - **调试时连依赖**（T005 后可用）：SSH 隧道把远程端口映射到本机：
 
   ```
@@ -89,23 +90,35 @@ Host trustscf-dev
         -L 8848:127.0.0.1:8848 -L 9848:127.0.0.1:9848 -L 8333:127.0.0.1:8333 trustscf-dev
   ```
 
-  本机服务连接 `localhost:<端口>`。Kafka 对外通告的地址就是 `localhost:9092`，所以必须用同号端口转发；容器之间用 `kafka:19092`。密码在服务器的 `/opt/trustscf/repo/.env`，需要时在你自己的终端里 `ssh trustscf-dev cat /opt/trustscf/repo/.env` 查看，不要贴进聊天或提交。
+  本机服务连接 `localhost:<端口>`。Kafka 对外通告的地址就是 `localhost:9092`，所以必须用同号端口转发；容器之间用 `kafka:19092`。密码在服务器的 `/opt/trustscf/deploy/.env`（root 所有），需要时在你自己的终端里用管理员账号 `ssh ubuntu@<dev-aws> sudo cat /opt/trustscf/deploy/.env` 查看，不要贴进聊天或提交。
 
 - **端口规则**：compose 中所有端口写成 `127.0.0.1:宿主端口:容器端口`。Docker 发布的端口会绕过 ufw，不写 `127.0.0.1` 就等于对公网开放。
 - **安全组**：入站只保留 22，并限制为你的出口 IP（AWS 选「My IP」）。
 
 ## 5. 账号与权限
 
-- 代理使用 `trustscf` 账号，不使用 root 做日常操作。
+- 代理使用 `trustscf` 账号，不使用 root 做日常操作；管理员账号 `ubuntu`（sudo）只由人使用。
+- trustscf 操作 Docker 的唯一入口是 `sudo trustscf-deps <命令>`（sudoers 只放行这一个脚本）：
+
+  | 命令 | 作用 |
+  |---|---|
+  | `sync` | 把 `/opt/trustscf/deploy` 更新到最新的 main |
+  | `env` | 首次生成 `.env`（root 所有，600） |
+  | `up-base` / `up-data` / `down` / `ps` / `deps-config` | 对应 make 目标 |
+  | `logs [服务名]` | 查看日志，服务名只允许小写字母、数字、连字符 |
+  | `backup` | 立即备份，产物归 trustscf 所有，可 scp 拉回 |
+
+- 脚本只运行 `/opt/trustscf/deploy` 里的配置。这是 root 所有的 main 分支检出，trustscf 不能修改；每次 `sync` 都丢弃本地改动。要改 compose 或 Makefile，必须先合并 PR，再 `sync`。参数逐一校验，多余参数直接拒绝。
+- 已验证（云端临时环境模拟）：trustscf 直接 `docker ps` 被拒、`sudo id` 需要密码、不能写入检出目录；`sync`、`env`、`up-base`（六项 healthy）、`ps`、`backup`、`down` 都能完成；非法服务名、多余参数、未知命令返回 2。
 - MySQL：初始化时为每个服务建库（`trustscf_scf_core`、`trustscf_reconcile`、`trustscf_ledger`、`trustscf_risk_agent`、`trustscf_llm_gateway`），应用账号 `trustscf_app` 只能访问 `trustscf_*` 库。开发期共用一个应用账号是取舍：服务间不跨库访问靠代码评审保证，上线前再拆成每服务一个账号。
 - 开发与 CI 用不同库名、主题前缀、索引前缀。
 
 ## 6. 备份、到期与成本
 
-- 备份对象是**数据**，不是镜像：`deploy/remote/backup.sh` 每天 03:30 UTC（trustscf 用户的 crontab）导出全部 MySQL 库并打包 SeaweedFS 数据卷，写入 `/opt/trustscf/backup`（权限 600），保留 7 天。请定期拉回本机：`scp trustscf-dev:/opt/trustscf/backup/*.gz <本机目录>`。
+- 备份对象是**数据**，不是镜像：`deploy/remote/backup.sh` 每天 03:30 UTC（`/etc/cron.d/trustscf-backup` 以 root 调 `trustscf-deps backup`）导出全部 MySQL 库并打包 SeaweedFS 数据卷，写入 `/opt/trustscf/backup`（权限 600），保留 7 天。请定期拉回本机：`scp trustscf-dev:/opt/trustscf/backup/*.gz <本机目录>`。
 - SeaweedFS 备份时先停容器（约 20–30 秒）再打包，保证对象与元数据一致，打包后自动重启；MySQL 用 `--single-transaction` 不停服。
 - 恢复 SeaweedFS：`docker volume create <新卷>` → `cat seaweedfs-*.tar.gz | docker run --rm -i -v <新卷>:/data busybox:1.37 tar xzf - -C /data` → 用同样的 `weed server` 命令挂新卷启动，经 S3 读回对象核对。2026-12-08 已在临时环境演练：写入对象 → backup.sh → 恢复到独立卷 → 读回内容一致。
-- dev-aws 额度约用到 2027-03 初，dev-aliyun 试用 2027-03-07 到期，都早于项目预计结束时间（约 2027 年 4 月）。2027-02 底前决定续费或迁移；迁移步骤：新机执行 bootstrap.sh → 拷贝备份 → `make up-base` → 恢复数据。
+- dev-aws 额度约用到 2027-03 初，dev-aliyun 试用 2027-03-07 到期，都早于项目预计结束时间（约 2027 年 4 月）。2027-02 底前决定续费或迁移；迁移步骤：新机执行 bootstrap.sh → 拷贝备份 → `sudo trustscf-deps sync`、`env`、`up-base` → 恢复数据。
 - AWS 按小时计费：在 AWS Billing 设置预算告警（如 $20/月）；长时间不用可停止实例（EBS 磁盘仍计费）。
 - 按量主机不用时关机或释放；每月核对账单。
 - 私钥丢失只能经阿里云控制台 VNC 登录恢复，请把私钥另存一份到离线安全位置（如密码管理器）。

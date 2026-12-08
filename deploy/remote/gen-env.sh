@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create .env from .env.example with random secrets. Run on the remote host:
-#   cd /opt/trustscf/repo && deploy/remote/gen-env.sh
+#   sudo trustscf-deps env   (runs it in the root-owned checkout /opt/trustscf/deploy)
 # Refuses to overwrite an existing .env (that would orphan existing data volumes,
 # whose passwords were set on first start). Prints no secret values.
 # Safe under failure and concurrency: secrets are written to a private temp file

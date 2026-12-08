@@ -1,5 +1,6 @@
 # Remote dev dependencies (T005). Included from the root Makefile.
-# Run these ON the dev host, inside the repo checkout (/opt/trustscf/repo):
+# On the dev host these run as root through `sudo trustscf-deps <target>`, inside
+# the root-owned checkout of main (/opt/trustscf/deploy):
 # compose.yml bind-mounts config files by relative path, so the files must be
 # on the same machine as the Docker daemon.
 
