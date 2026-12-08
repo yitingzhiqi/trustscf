@@ -102,13 +102,15 @@ services:
     # Only the authenticated S3 gateway listens beyond the container. Master (9333),
     # volume (8080) and filer (8888) have no auth of their own, so they bind to the
     # container's loopback and are reachable neither from the trustscf network nor
-    # from the host. For their UIs: docker exec trustscf-seaweedfs wget -qO- localhost:9333/...
+    # from the host. For their UIs: docker exec trustscf-seaweedfs wget -qO- 127.0.0.1:9333/...
     ports:
       - "127.0.0.1:8333:8333"   # S3 API (credentials from .env)
     volumes:
       - seaweedfs-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:9333/cluster/healthz >/dev/null && nc -z localhost 8333"]
+      # 127.0.0.1, not localhost: busybox resolves localhost to ::1 first, and the
+      # master listens on IPv4 loopback only, so "localhost" fails the check.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/healthz >/dev/null && nc -z 127.0.0.1 8333"]
       interval: 15s
       timeout: 5s
       retries: 10
