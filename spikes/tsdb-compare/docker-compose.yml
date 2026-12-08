@@ -19,7 +19,7 @@ services:
       CLICKHOUSE_SKIP_USER_SETUP: "1"   # default user, localhost only; container is not exposed
     volumes:
       - ./clickhouse/config.d/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
-      - ./clickhouse/users.d/low-memory.xml:/etc/clickhouse-server/users.d/low-memory.xml:ro
+      - ${TSDB_CH_USERS:-./clickhouse/users.d/low-memory.xml}:/etc/clickhouse-server/users.d/profile.xml:ro
       - ./clickhouse:/bench:ro
       - ${TSDB_DATA_DIR:-./data}:/data:ro
       - ch-data:/var/lib/clickhouse

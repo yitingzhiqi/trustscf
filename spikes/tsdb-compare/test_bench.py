@@ -74,6 +74,33 @@ class SqlTest(unittest.TestCase):
             self.assertNotIn("iot.", q["timescale"])
 
 
+class VariantTest(unittest.TestCase):
+    def test_baseline_exists_for_each_engine(self):
+        self.assertEqual(set(bench.VARIANTS), {"clickhouse", "timescale"})
+        for engine in bench.VARIANTS.values():
+            self.assertIn("", engine)
+
+    def test_clickhouse_variant_files_exist(self):
+        root = Path(bench.__file__).resolve().parent / "clickhouse"
+        for name, (users, schema) in bench.VARIANTS["clickhouse"].items():
+            with self.subTest(variant=name):
+                self.assertTrue((root / "users.d" / users).is_file(), users)
+                self.assertTrue((root / schema).is_file(), schema)
+
+    def test_clickhouse_variant_schemas_define_same_table(self):
+        root = Path(bench.__file__).resolve().parent / "clickhouse"
+        for _, schema in bench.VARIANTS["clickhouse"].values():
+            text = (root / schema).read_text()
+            self.assertIn("ORDER BY (batch_id, device_id, ts)", text)
+            self.assertIn("PARTITION BY toYYYYMMDD(ts)", text)
+
+    def test_timescale_overrides_are_plain_settings(self):
+        for overrides in bench.VARIANTS["timescale"].values():
+            for name, value in overrides.items():
+                self.assertRegex(name, r"^[a-z_]+$")
+                self.assertRegex(value, r"^[0-9A-Za-z]+$")
+
+
 class SummaryTest(unittest.TestCase):
     def test_first_run_separate_from_warm(self):
         s = bench.summarise([100.0, 10.0, 30.0, 20.0])

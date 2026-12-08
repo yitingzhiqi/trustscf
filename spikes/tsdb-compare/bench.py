@@ -95,6 +95,22 @@ QUERIES = [
     },
 ]
 
+# Variants change one thing at a time against the baseline so each effect can be read on its own.
+# ClickHouse: (users.d profile file, schema file). TimescaleDB: settings applied with ALTER SYSTEM.
+VARIANTS = {
+    "clickhouse": {
+        "": ("low-memory.xml", "schema.sql"),                 # baseline: max_threads=2, ZSTD codecs
+        "threads": ("threads-auto.xml", "schema.sql"),        # thread and memory caps removed
+        "threads4": ("threads-4.xml", "schema.sql"),          # oversubscribe: 4 threads on 2 vCPU
+        "lz4": ("threads-auto.xml", "schema-lz4.sql"),        # + default LZ4 instead of Gorilla/Delta+ZSTD
+        "lz4-skipidx": ("threads-auto.xml", "schema-lz4-skipidx.sql"),  # + minmax skip index on ts
+    },
+    "timescale": {
+        "": {},
+        "parallel": {"max_parallel_workers_per_gather": "2"},
+    },
+}
+
 SMALL_BATCH_ROWS = 1000
 SMALL_BATCH_COUNT = 200
 
@@ -290,17 +306,22 @@ class PeakMemory:
 class ClickHouse:
     name = "clickhouse"
 
-    def __init__(self, docker: Docker):
+    def __init__(self, docker: Docker, schema_file: str = "schema.sql"):
         self.d = docker
+        self.schema_file = schema_file
 
     def sql(self, query: str) -> str:
         return self.d.exec("clickhouse-client", "--query", query).stdout
+
+    def settings(self) -> dict:
+        names = ("max_threads", "max_memory_usage", "input_format_parallel_parsing")
+        return {n: self.sql(f"SELECT getSetting('{n}')").strip() for n in names}
 
     def version(self) -> str:
         return self.sql("SELECT version()").strip()
 
     def schema(self):
-        self.d.exec("clickhouse-client", "--queries-file", "/bench/schema.sql")
+        self.d.exec("clickhouse-client", "--queries-file", f"/bench/{self.schema_file}")
 
     def bulk_load(self):
         self.d.exec("bash", "-c", f"clickhouse-client --query 'INSERT INTO iot.readings FORMAT CSV' "
@@ -342,8 +363,9 @@ class Timescale:
     name = "timescale"
     psql = ("psql", "-U", "postgres", "-d", "iot", "-X", "-q", "-v", "ON_ERROR_STOP=1")
 
-    def __init__(self, docker: Docker):
+    def __init__(self, docker: Docker, overrides: dict | None = None):
         self.d = docker
+        self.overrides = overrides or {}
 
     def sql(self, query: str) -> str:
         return self.d.exec(*self.psql, "-A", "-t", "-c", query).stdout
@@ -355,6 +377,10 @@ class Timescale:
 
     def schema(self):
         self.d.exec(*self.psql, "-f", "/bench/schema.sql")
+        for name, value in self.overrides.items():
+            self.sql(f"ALTER SYSTEM SET {name} = '{value}'")
+        if self.overrides:
+            self.sql("SELECT pg_reload_conf()")
 
     def bulk_load(self):
         self.sql(f"COPY readings FROM '/data/{CSV_NAME}' WITH (FORMAT csv)")
@@ -421,8 +447,17 @@ def run(args) -> dict:
         raise SystemExit(f"{csv} not found: generate it with tools/iot-datagen first")
     env = {"TSDB_CPUS": args.cpus, "TSDB_MEM": args.mem,
            "TSDB_MEM_TUNE": args.mem.upper().rstrip("B") + "B"}
-    docker = Docker(data_dir, args.engine, env)
-    engine = ClickHouse(docker) if args.engine == "clickhouse" else Timescale(docker)
+    variants = VARIANTS[args.engine]
+    if args.variant not in variants:
+        raise SystemExit(f"unknown variant {args.variant!r} for {args.engine}: {sorted(variants)}")
+    if args.engine == "clickhouse":
+        users_file, schema_file = variants[args.variant]
+        env["TSDB_CH_USERS"] = f"./clickhouse/users.d/{users_file}"
+        docker = Docker(data_dir, args.engine, env)
+        engine = ClickHouse(docker, schema_file)
+    else:
+        docker = Docker(data_dir, args.engine, env)
+        engine = Timescale(docker, variants[args.variant])
     expected_rows = sum(1 for _ in csv.open(encoding="utf-8"))
 
     table, prefix = engine.small_batch_table()
@@ -430,7 +465,7 @@ def run(args) -> dict:
     small_file = f"small_batches_{engine.name}.sql"
     (data_dir / small_file).write_text(sql_text, encoding="utf-8")
 
-    result = {"engine": engine.name, "variant": "", "label": args.label,
+    result = {"engine": engine.name, "variant": args.variant, "label": args.label,
               "started_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
               "env": {"cpus": args.cpus, "mem": args.mem}, "rows": expected_rows, "notes": []}
     log(f"starting {engine.name} with {args.cpus} vCPU / {args.mem}")
@@ -441,8 +476,7 @@ def run(args) -> dict:
         time.sleep(args.idle_wait)
         result["idle_mem_bytes"] = docker.mem_bytes()
         engine.schema()
-        if isinstance(engine, Timescale):
-            result["pg_settings"] = engine.settings()
+        result["engine_settings"] = engine.settings()
 
         log("bulk load")
         with PeakMemory(docker) as pm:
@@ -470,7 +504,7 @@ def run(args) -> dict:
         # TimescaleDB is measured twice: row store (above) and columnstore (compressed chunks).
         if isinstance(engine, Timescale):
             log("compress chunks")
-            comp = dict(result, variant="compressed", notes=[])
+            comp = dict(result, variant="-".join(v for v in (args.variant, "compressed") if v), notes=[])
             comp["compress"] = engine.compress()
             comp["storage"] = engine.storage()
             comp.pop("bulk_load", None)
@@ -501,6 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--engine", choices=("clickhouse", "timescale"), required=True)
     r.add_argument("--data-dir", required=True)
     r.add_argument("--label", required=True, help="environment label used in result file names")
+    r.add_argument("--variant", default="", help="configuration variant, see VARIANTS (default: baseline)")
     r.add_argument("--cpus", default="2")
     r.add_argument("--mem", default="2g")
     r.add_argument("--repeats", type=int, default=5, help="warm runs per query after the first")
