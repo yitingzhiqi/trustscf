@@ -47,6 +47,7 @@ desktop.ini
 # ---- Local tooling ----
 .claude/settings.local.json
 *.tmp
+tools/perf/results/
 
 # tools/device-sim state: private keys of synthetic devices (T103)
 device-sim-state*.properties
