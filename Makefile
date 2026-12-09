@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run verify-flink test-integration-flink clean
+.PHONY: help verify test-integration dev-run device-sim verify-flink test-integration-flink clean
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -21,9 +21,16 @@ test-integration: ## Unit + integration tests (*IT, Testcontainers). Run in the 
 # remote host only, never a laptop (AGENTS.md 5.1). See docs/cloud-debugging.md.
 S ?= demo-service
 
-dev-run: ## Run services/$(S) with throwaway MySQL/Redis containers (cloud session or remote host only)
+dev-run: ## Run services/$(S) with its throwaway dependency containers (cloud session or remote host only)
 	$(MVN) $(MVN_FLAGS) -q install -DskipTests -pl services/$(S) -am
 	$(MVN) $(MVN_FLAGS) -pl services/$(S) spring-boot:test-run
+
+# Synthetic cold-chain devices publishing signed telemetry over MQTT (T103). Build it first:
+#   ./mvnw -B -ntp -q install -DskipTests -pl tools/device-sim -am
+ARGS ?=
+
+device-sim: ## Run the MQTT device simulator, e.g. ARGS="--devices 20 --interval 1s" (see tools/device-sim/README.md)
+	java -jar tools/device-sim/target/device-sim-0.1.0-SNAPSHOT.jar $(ARGS)
 
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)
