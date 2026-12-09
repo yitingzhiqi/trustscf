@@ -139,6 +139,10 @@ ADR-005 写的是“ledger 消费上链请求事件”。T102 先提供 HTTP 受
 - 运行模式 `TRUSTSCF_LEDGER_CHAIN_MODE` 必填（`FISCO` / `IN_MEMORY`），没有默认值，防止部署时悄悄落到内存账本。
 - jar 清单带 `Enable-Native-Access: ALL-UNNAMED`，`java -jar` 不需要额外参数。
 
+### 部署注意：链上账号必须固定
+
+合约只认部署者（owner）写入。SDK `config.toml` 的 `[account]` 若只写 `keyStoreDir`、不写 `accountFilePath`/`accountAddress`，SDK 每次启动都随机生成一把新私钥：服务重启后、或部署合约与调用合约的不是同一个进程时，所有写交易都会被合约拒绝（`status 16: TL: caller is not the owner`），消息表里表现为一直重试的 `LEDGER.UNEXPECTED`。dev-aws 真链测试第一次就是这样失败的。部署时必须用 `accountFilePath` 指向固定私钥，私钥文件为 PKCS#8 PEM（`-----BEGIN PRIVATE KEY-----`，如 `openssl ecparam -name secp256k1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt`）；SEC1 格式（`BEGIN EC PRIVATE KEY`）SDK 3.8.0 读不了。私钥不进仓库。
+
 ### 验证（T102）
 
 | 内容 | 测试 | 环境 |
@@ -149,4 +153,4 @@ ADR-005 写的是“ledger 消费上链请求事件”。T102 先提供 HTTP 受
 | 契约测试（内存实现）、FISCO 适配器映射、JDK 25 兼容 | `InMemoryLedgerServiceTest`、`FiscoLedgerServiceTest`、`FiscoSdkJdkCompatTest` | `make verify` |
 | 真实 MySQL 8.4：重复与并发提交只上链一次、链故障时 202 且恢复后补上、退避翻倍、死信与重放、就绪不依赖链 | `LedgerServiceIT`（11 项） | 云端临时容器，2026-12-09 通过 |
 | 后台调度器自动补链（真实时钟） | `LedgerAutoRecoveryIT` | 云端临时容器，2026-12-09 通过 |
-| 真实链：契约测试 + 服务端到端 | `FiscoLedgerServiceIT`、`LedgerServiceFiscoIT`（需 `FISCO_CONFIG`） | dev-aws，待经 Remote Control 执行 |
+| 真实链：契约测试 + 服务端到端 | `FiscoLedgerServiceIT`、`LedgerServiceFiscoIT`（需 `FISCO_CONFIG`） | dev-aws FISCO BCOS 3.12.1，2026-12-09 通过（契约 15 项 + 端到端 1 项） |
