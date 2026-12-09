@@ -52,7 +52,7 @@ T103 要求：冷链设备经 EMQX（MQTT，QoS 1）上报温湿度与位置，i
 3. 处理顺序：从主题取设备 ID → 查公钥 → 验签（先验签后解析，不解析未认证的数据）→ 解析并校验正文设备 ID 与主题一致、时间戳在窗口内 → `IdempotencyGuard`（common-idempotency，键 `deviceId:seq`）占位 → 写 Kafka 并等 broker 确认 → 标记 DONE → **最后才发 PUBACK**。
 4. 去重窗口 = DONE 记录的存活时间（默认 24 小时）。设备时间戳早于窗口的读数一律拒收（STALE），否则一条超过窗口的重放会被当成新数据；时间戳超前超过 5 分钟拒收（FUTURE）。
 5. 占位中（IN_PROGRESS）的消息不确认、退避重试，直到占位方完成（→ 重复）或占位过期（→ 由本实例处理），保证“占位后崩溃”不会丢数据。
-6. 订阅用共享订阅 `$share/iot-ingest/...` + 持久会话（cleanStart=false，会话保留 1 小时），客户端 ID 每个实例唯一且重启不变（默认取 `HOSTNAME`）。
+6. 订阅用共享订阅 `$share/iot-ingest/...` + 持久会话（cleanStart=false，会话保留 1 小时），客户端 ID 每个实例唯一且重启不变（默认 `<env>-<HOSTNAME>`，共用 EMQX 的环境互不顶掉会话）。
 
 ## 后果
 

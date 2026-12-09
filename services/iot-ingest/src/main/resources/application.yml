@@ -28,7 +28,9 @@ trustscf:
   iot:
     env: ${TRUSTSCF_ENV:dev}
     mqtt:
-      client-id: ${HOSTNAME:iot-ingest-local}
+      # MQTT client ids are broker-wide: env prefix so dev and CI sharing one EMQX (even on one
+      # host) never take over each other's session; the host part stays stable per instance.
+      client-id: ${trustscf.iot.env}-${HOSTNAME:iot-ingest-local}
 
 management:
   endpoint:

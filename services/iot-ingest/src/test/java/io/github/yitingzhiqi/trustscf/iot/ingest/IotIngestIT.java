@@ -104,6 +104,9 @@ class IotIngestIT {
     @Autowired
     MeterRegistry meters;
 
+    @Autowired
+    IotIngestProperties properties;
+
     private final JsonMapper json = JsonMapper.builder().build();
     private final HttpClient http = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
     private final List<TelemetryEvent> received = new ArrayList<>();
@@ -176,6 +179,11 @@ class IotIngestIT {
     @Test
     void topicIsCreatedWithTheEnvironmentPrefix() {
         assertThat(kafkaAdmin.describeTopics(TOPIC)).containsKey("it.trustscf.iot.telemetry");
+    }
+
+    @Test
+    void mqttClientIdCarriesTheEnvironment() {
+        assertThat(properties.mqtt().clientId()).startsWith("it-").hasSizeGreaterThan("it-".length());
     }
 
     @Test
