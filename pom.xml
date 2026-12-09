@@ -30,6 +30,7 @@
     <module>services</module>
     <module>tools/device-sim</module>
     <module>tools/recon-datagen</module>
+    <module>tools/demo</module>
   </modules>
 
   <properties>
