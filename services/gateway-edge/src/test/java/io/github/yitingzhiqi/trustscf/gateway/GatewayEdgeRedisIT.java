@@ -66,9 +66,11 @@ class GatewayEdgeRedisIT {
             assertThat(ok.headers().firstValue("X-RateLimit-Burst-Capacity")).hasValue("3");
         }
         var before = SCF.hits();
-        var limited = client.getAs(token, "/api/scf/x");
+        var limited = client.getAs(token, "/api/scf/x", "X-Request-Id", "req-redis-429");
         assertThat(limited.statusCode()).isEqualTo(429);
         assertThat(limited.headers().firstValue("X-RateLimit-Remaining")).hasValue("0");
+        assertThat(limited.headers().firstValue("X-RateLimit-Burst-Capacity")).hasValue("3");
+        assertThat(limited.body()).contains("\"code\":\"COMMON.TOO_MANY_REQUESTS\"", "\"requestId\":\"req-redis-429\"");
         assertThat(SCF.hits()).isEqualTo(before);
 
         // One bucket per route and verified caller, under the configured prefix.

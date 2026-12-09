@@ -218,7 +218,12 @@ class GatewayEdgeTest {
             assertThat(client.getAs(a, "/api/scf/x").statusCode()).isEqualTo(200);
         }
         var before = SCF.hits();
-        assertThat(client.getAs(a, "/api/scf/x").statusCode()).isEqualTo(429);
+        var limited = client.getAs(a, "/api/scf/x", "X-Request-Id", "req-429");
+        assertThat(limited.statusCode()).isEqualTo(429);
+        assertThat(limited.headers().firstValue("Content-Type")).hasValue("application/problem+json");
+        assertThat(limited.headers().firstValue("X-Request-Id")).hasValue("req-429");
+        assertThat(limited.body()).contains("\"status\":429", "\"code\":\"COMMON.TOO_MANY_REQUESTS\"",
+                "\"requestId\":\"req-429\"");
         assertThat(SCF.hits()).isEqualTo(before);
         // Another caller has its own budget.
         assertThat(client.getAs(TestTokens.valid("partner-b"), "/api/scf/x").statusCode()).isEqualTo(200);

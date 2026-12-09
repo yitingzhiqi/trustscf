@@ -44,7 +44,7 @@
   - 以后有 IdP 时切换到 RS256 + JWKS：只换 `ReactiveJwtDecoder` 的构建方式（`issuer-uri` 或 `jwk-set-uri`），路由、限流、下游不变。
   - P1 的令牌由运维用 `services/gateway-edge/scripts/dev-token.sh` 签发（短有效期，默认 15 分钟），这不是 IdP，只用于开发和演示。
 - 授权（P1 粗粒度）：`/api/**` 需要合法令牌；`/api/*/internal/**`（服务间接口）一律 403，不转发；`/livez`、`/readyz`、`/actuator/health/**`、`/actuator/info` 开放；其他路径一律拒绝。按角色或 scope 的细粒度授权留给有前端或多租户需求时再加。
-- 限流：`RedisRateLimiter` 令牌桶，键为 `<前缀>:caller:<sub>`，Spring Cloud Gateway 会再加上路由 id，所以**每个调用方对每个上游服务各有一个桶**。默认每秒补 20 个、桶容量 40，可用 `GATEWAY_RATE_LIMIT_PER_SECOND`、`GATEWAY_RATE_LIMIT_BURST` 调整；键前缀 `GATEWAY_RATE_LIMIT_KEY_PREFIX` 用于开发与 CI 共用 Redis 时区分（AGENTS.md 5.1）。超限返回 429 并带 `X-RateLimit-*` 头，请求不到达上游。未认证的请求在限流之前就被拒绝，不消耗任何桶。
+- 限流：`RedisRateLimiter` 令牌桶，键为 `<前缀>:caller:<sub>`，Spring Cloud Gateway 会再加上路由 id，所以**每个调用方对每个上游服务各有一个桶**。默认每秒补 20 个、桶容量 40，可用 `GATEWAY_RATE_LIMIT_PER_SECOND`、`GATEWAY_RATE_LIMIT_BURST` 调整；键前缀 `GATEWAY_RATE_LIMIT_KEY_PREFIX` 用于开发与 CI 共用 Redis 时区分（AGENTS.md 5.1）。超限返回 429，带 `X-RateLimit-*` 头和统一错误格式（`COMMON.TOO_MANY_REQUESTS`、`requestId`），请求不到达上游。未认证的请求在限流之前就被拒绝，不消耗任何桶。
 - Redis 故障时**放行**：Redis 超时设为 500 ms，避免拖慢所有请求；Redis 健康检查不参与网关的 health/readiness，免得 Redis 故障把唯一入口摘掉。Redis 由自己的监控告警。
 - 下游信任边界：网关转发前删除 `Authorization`、`Cookie`，删除客户端自带的 `X-Caller-Id`，再写入验证过的 `sub`。下游服务不对公网开放（ADR-005），信任 `X-Caller-Id`。
 - 日志：网关自己的访问日志只记白名单字段（方法、不含查询串的路径、状态码、路由、调用方、请求 id、耗时），不记任何头、查询串和请求体。Spring Cloud Gateway 的 `ObservedRequestHttpHeadersFilter` 在 DEBUG 级别会打印所有转发头（T108 测试中发现），在 `application.yml` 把它固定为 INFO，开 `org.springframework.cloud.gateway=DEBUG` 也不会泄露；reactor-netty 的 wiretap 不得在非一次性环境开启。common-core 的 JSON 脱敏是第二道防线。
