@@ -106,8 +106,17 @@ class LedgerControllerTest {
 
     @Test
     void messageListNeedsAKnownStatus() throws Exception {
-        mvc.perform(get("/api/ledger/messages").param("status", "LOST"))
+        mvc.perform(get("/api/ledger/internal/messages").param("status", "LOST"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void operatorEndpointsLiveOnlyUnderTheInternalPrefixTheGatewayDenies() throws Exception {
+        // gateway-edge answers 403 for /api/*/internal/** (ADR-0010); nothing operator-only may sit outside it.
+        mvc.perform(post("/api/ledger/messages/1/replay")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/ledger/messages").param("status", "DEAD")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/ledger/messages/1")).andExpect(status().isNotFound());
+        verifyNoInteractions(commands);
     }
 
     @Test

@@ -256,7 +256,7 @@ class LedgerServiceIT {
         clock.advance(Duration.ofSeconds(1));
         assertThat(dispatcher.dispatchDue(10)).isEqualTo(2);
 
-        var message = get("/api/ledger/messages/" + messageId(accepted));
+        var message = get("/api/ledger/internal/messages/" + messageId(accepted));
         assertThat(message.body()).contains("\"status\":\"SUCCEEDED\"", "\"attempts\":2", "\"applied\":true");
         assertThat(get("/api/ledger/anchors/" + key + "/verification?hash=" + hash).body())
                 .contains("\"status\":\"MATCH\"");
@@ -281,8 +281,8 @@ class LedgerServiceIT {
         assertThat(dispatcher.dispatchDue(10)).as("only the predecessor is due").isEqualTo(1);
         assertThat(dispatcher.dispatchDue(10)).as("then the successor").isEqualTo(1);
 
-        assertThat(get("/api/ledger/messages/" + messageId(created)).body()).contains("\"status\":\"SUCCEEDED\"");
-        assertThat(get("/api/ledger/messages/" + messageId(confirmed)).body()).contains("\"status\":\"SUCCEEDED\"");
+        assertThat(get("/api/ledger/internal/messages/" + messageId(created)).body()).contains("\"status\":\"SUCCEEDED\"");
+        assertThat(get("/api/ledger/internal/messages/" + messageId(confirmed)).body()).contains("\"status\":\"SUCCEEDED\"");
         assertThat(get("/api/ledger/history/" + key).body()).contains("\"to\":\"CREATED\"", "\"to\":\"CONFIRMED\"");
     }
 
@@ -357,16 +357,16 @@ class LedgerServiceIT {
         clock.advance(Duration.ofSeconds(1));
         assertThat(dispatcher.dispatchDue(10)).isEqualTo(1);        // attempt 3 = max: dead
 
-        assertThat(get("/api/ledger/messages/" + id).body()).contains("\"status\":\"DEAD\"", "\"attempts\":3");
-        assertThat(get("/api/ledger/messages?status=DEAD&limit=500").body()).contains("\"messageId\":" + id + ",");
+        assertThat(get("/api/ledger/internal/messages/" + id).body()).contains("\"status\":\"DEAD\"", "\"attempts\":3");
+        assertThat(get("/api/ledger/internal/messages?status=DEAD&limit=500").body()).contains("\"messageId\":" + id + ",");
         clock.advance(Duration.ofHours(1));
         assertThat(dispatcher.dispatchDue(10)).as("dead messages are never retried on their own").isZero();
 
         chain.setAvailable(true);
-        var replay = post("/api/ledger/messages/" + id + "/replay", "");
+        var replay = post("/api/ledger/internal/messages/" + id + "/replay", "");
         assertThat(replay.statusCode()).isEqualTo(200);
         assertThat(replay.body()).contains("\"status\":\"SUCCEEDED\"", "\"attempts\":1");
-        assertThat(post("/api/ledger/messages/" + id + "/replay", "").statusCode())
+        assertThat(post("/api/ledger/internal/messages/" + id + "/replay", "").statusCode())
                 .as("only DEAD can be replayed").isEqualTo(409);
     }
 
@@ -410,7 +410,7 @@ class LedgerServiceIT {
         assertThat(zeroHash.body()).contains("\"code\":\"COMMON.VALIDATION_FAILED\"");
         assertThat(shortHash.statusCode()).isEqualTo(400);
         assertThat(personalData.statusCode()).isEqualTo(400);
-        assertThat(get("/api/ledger/messages/999999999").statusCode()).isEqualTo(404);
+        assertThat(get("/api/ledger/internal/messages/999999999").statusCode()).isEqualTo(404);
     }
 
     @Test
