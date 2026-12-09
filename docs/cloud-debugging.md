@@ -37,6 +37,8 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/scf/x   # 转发；
 
 新服务照抄 demo-service 的 `src/test/java/.../TestContainersConfig.java` 与 `Test*Application.java`，按需增删容器（Kafka 用 `org.testcontainers.kafka.KafkaContainer`，镜像与 `deploy/compose/compose.yml` 保持一致）。
 
+iot-ingest（T103）同样可以 `make dev-run S=iot-ingest`，临时起 EMQX、Kafka、Redis。EMQX 的端口是随机映射的，日志里 `Subscribed to ... on <host>:<port>` 一行给出地址，模拟器用 `make device-sim ARGS="--mqtt-port <port>"` 连上去。
+
 ## 2. 跑测试
 
 | 命令 | 内容 | 需要 Docker |
