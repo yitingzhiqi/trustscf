@@ -7,7 +7,7 @@
 ENV_FILE ?= .env
 COMPOSE ?= docker compose --env-file $(ENV_FILE) -f deploy/compose/compose.yml
 
-.PHONY: env up-base up-data down ps logs deps-config backup
+.PHONY: env up-base up-data down ps logs deps-config backup mysql-accounts
 
 env: ## Create .env with random secrets (remote host, once)
 	deploy/remote/gen-env.sh
@@ -29,6 +29,9 @@ logs: ## Tail logs, e.g. make logs S=kafka
 
 deps-config: ## Validate compose.yml (ENV_FILE=.env by default; CI uses ENV_FILE=.env.example)
 	$(COMPOSE) --profile base --profile data config -q
+
+mysql-accounts: ## Create or update the per-service MySQL accounts on the running MySQL (idempotent)
+	$(COMPOSE) --profile base exec -T mysql bash /docker-entrypoint-initdb.d/02-service-accounts.sh
 
 backup: ## Back up MySQL and SeaweedFS data to /opt/trustscf/backup now
 	deploy/remote/backup.sh

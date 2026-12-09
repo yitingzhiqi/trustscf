@@ -60,7 +60,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make verify-flink` | Flink 作业（JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21 | T007 落地 |
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse 集成测试（Testcontainers，远程或 CI） | T007 落地 |
 | `make clean` | 清理构建产物 | 已落地（T003） |
-| `make up-base` / `make up-data` / `make down` / `make ps` / `make logs` / `make backup` | 启停远程依赖（分组）。在 dev-aws 上由 `sudo trustscf-deps <目标>` 调用，见 `docs/environments.md` | 已落地（T005） |
+| `make up-base` / `make up-data` / `make down` / `make ps` / `make logs` / `make backup` / `make mysql-accounts` | 启停远程依赖（分组）。在 dev-aws 上由 `sudo trustscf-deps <目标>` 调用，见 `docs/environments.md` | 已落地（T005） |
 
 ## 5.1 运行环境（重要）
 
