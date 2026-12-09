@@ -259,6 +259,49 @@ class LedgerServiceIT {
     }
 
     @Test
+    void stateChangesOfOneKeyReachTheChainInAcceptanceOrderAfterAnOutage() throws Exception {
+        String key = key("rcv");
+        chain.setAvailable(false);
+        var created = stateChange(key, "req-1", "NONE", "CREATED");      // in backoff for 1 s
+        assertThat(created.statusCode()).isEqualTo(202);
+
+        chain.setAvailable(true);
+        // Accepted while its predecessor is still pending: must wait, not race ahead and fail the CAS.
+        var confirmed = stateChange(key, "req-2", "CREATED", "CONFIRMED");
+        assertThat(confirmed.statusCode()).isEqualTo(202);
+        assertThat(confirmed.body()).contains("\"status\":\"PENDING\"", "\"attempts\":0");
+        assertThat(chain.writes()).as("successor not sent before its predecessor").isZero();
+
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(dispatcher.dispatchDue(10)).as("only the predecessor is due").isEqualTo(1);
+        assertThat(dispatcher.dispatchDue(10)).as("then the successor").isEqualTo(1);
+
+        assertThat(get("/api/ledger/messages/" + messageId(created)).body()).contains("\"status\":\"SUCCEEDED\"");
+        assertThat(get("/api/ledger/messages/" + messageId(confirmed)).body()).contains("\"status\":\"SUCCEEDED\"");
+        assertThat(get("/api/ledger/history/" + key).body()).contains("\"to\":\"CREATED\"", "\"to\":\"CONFIRMED\"");
+    }
+
+    @Test
+    void identifiersAreCaseSensitiveLikeOnChain() throws Exception {
+        String upper = key("DOC-A");
+        String lower = upper.toLowerCase();
+        String hash = sha("same content");
+
+        var first = anchor(upper, hash);
+        var second = anchor(lower, hash);
+        var reqUpper = stateChange(key("rcv"), "REQ-A", "NONE", "CREATED");
+        var reqLower = stateChange(key("rcv"), "req-a", "CREATED", "CONFIRMED");
+
+        assertThat(first.statusCode()).isEqualTo(200);
+        assertThat(second.statusCode()).isEqualTo(200);
+        assertThat(second.body()).as("a different key, not a duplicate").contains("\"duplicate\":false");
+        assertThat(messageId(second)).isNotEqualTo(messageId(first));
+        assertThat(reqLower.statusCode()).as(reqLower.body()).isEqualTo(200);
+        assertThat(messageId(reqLower)).isNotEqualTo(messageId(reqUpper));
+        assertThat(chain.writes()).isEqualTo(4);
+    }
+
+    @Test
     void backoffDoublesThenTheMessageIsDeadLetteredAndCanBeReplayed() throws Exception {
         String key = key("doc");
         chain.setAvailable(false);

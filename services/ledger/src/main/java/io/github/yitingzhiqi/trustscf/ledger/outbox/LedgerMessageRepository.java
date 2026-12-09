@@ -96,12 +96,22 @@ public class LedgerMessageRepository {
                 .optional();
     }
 
-    /** Ids of PENDING messages whose due time has come, oldest due first. */
+    /**
+     * A state change waits while an earlier state change of the same business key is still PENDING or
+     * DEAD: the chain applies them as compare-and-set, so sending a successor first would fail it for
+     * good. FAILED and SUCCEEDED predecessors no longer block. Anchors are independent of each other.
+     */
+    private static final String NOT_BLOCKED = """
+            (m.kind <> 'STATE_CHANGE' OR NOT EXISTS (
+                SELECT 1 FROM ledger_message p
+                 WHERE p.business_key = m.business_key AND p.kind = 'STATE_CHANGE' AND p.id < m.id
+                   AND p.status IN ('PENDING', 'DEAD')))""";
+
+    /** Ids of PENDING messages whose due time has come and that are not blocked, oldest due first. */
     public List<Long> findDueIds(Instant now, int limit) {
-        return jdbc.sql("""
-                SELECT id FROM ledger_message
-                 WHERE status = 'PENDING' AND next_attempt_at <= :now
-                 ORDER BY next_attempt_at, id LIMIT :limit""")
+        return jdbc.sql("SELECT m.id FROM ledger_message m"
+                + " WHERE m.status = 'PENDING' AND m.next_attempt_at <= :now AND " + NOT_BLOCKED
+                + " ORDER BY m.next_attempt_at, m.id LIMIT :limit")
                 .param("now", ts(now))
                 .param("limit", limit)
                 .query(Long.class)
@@ -114,6 +124,18 @@ public class LedgerMessageRepository {
                 .param("limit", limit)
                 .query(LedgerMessageRepository::map)
                 .list();
+    }
+
+    /**
+     * True when an earlier state change of the same key must reach the chain first (see
+     * {@link #NOT_BLOCKED}). Safe to check before {@link #claim}: rows with a lower id already exist,
+     * so the set of blockers can only shrink, never grow, between the check and the claim.
+     */
+    public boolean isBlocked(long id) {
+        return jdbc.sql("SELECT COUNT(*) FROM ledger_message m WHERE m.id = :id AND NOT " + NOT_BLOCKED)
+                .param("id", id)
+                .query(Integer.class)
+                .single() > 0;
     }
 
     /**

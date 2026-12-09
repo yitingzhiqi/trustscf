@@ -27,4 +27,8 @@ CREATE TABLE ledger_message (
     UNIQUE KEY uk_ledger_message_dedup (dedup_key),
     KEY idx_ledger_message_due (status, next_attempt_at),
     KEY idx_ledger_message_business_key (business_key, kind)
-);
+)
+-- Binary collation: business keys, request ids and dedup keys are case-sensitive, exactly like the
+-- Java value types and the contract. The server default (utf8mb4_0900_ai_ci) would treat DOC-A and
+-- doc-a as the same key and silently swallow the second anchor as a duplicate.
+DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_bin;

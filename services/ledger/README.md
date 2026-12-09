@@ -86,5 +86,13 @@ again; a request the chain rejected answers with the same error every time.
    │     attempts = max ──────────► DEAD
 ```
 
+State changes of one business key reach the chain in the order they were accepted: a state
+change is not sent while an earlier one of the same key is `PENDING` or `DEAD` (the contract
+applies them as compare-and-set, so a successor sent first would fail for good). A `DEAD`
+predecessor therefore holds its successors until it is replayed. Anchors are independent.
+
+Business keys, request ids and hashes are compared case-sensitively (the table uses `utf8mb4_bin`),
+like the contract: `DOC-A` and `doc-a` are two keys.
+
 Health: readiness includes the database only. The chain is deliberately not a readiness
 dependency, because the service must keep accepting writes while it is down.

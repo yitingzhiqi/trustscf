@@ -105,6 +105,16 @@ class LedgerMessageDispatcherTest {
     }
 
     @Test
+    void blockedByAnEarlierStateChangeOfTheSameKeyIsNeitherClaimedNorSent() {
+        when(messages.isBlocked(3)).thenReturn(true);
+
+        assertThat(dispatcher.dispatch(3)).isEmpty();
+
+        verify(messages, never()).claim(anyLong(), any(), any());
+        verifyNoInteractions(ledger);
+    }
+
+    @Test
     void ruleViolationsAreFinal() {
         BusinessKey key = BusinessKey.of("RCV-1");
         List<LedgerException> rejections = List.of(

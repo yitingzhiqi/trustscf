@@ -61,12 +61,14 @@ public class LedgerMessageDispatcher {
     }
 
     /**
-     * Attempts one message if it is due and nobody else holds it. Returns the message as stored
+     * Attempts one message if it is due, not blocked by an earlier state change of the same key,
+     * and nobody else holds it. Returns the message as stored
      * after the attempt, or empty when this worker did not get the lease.
      */
     public Optional<LedgerMessage> dispatch(long id) {
         Instant now = clock.instant();
-        if (!messages.claim(id, now, now.plus(lease))) {
+        // Per-key order of state changes: wait for earlier ones (they may be in backoff after an outage).
+        if (messages.isBlocked(id) || !messages.claim(id, now, now.plus(lease))) {
             return Optional.empty();
         }
         LedgerMessage message = messages.findById(id).orElseThrow();
