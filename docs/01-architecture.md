@@ -68,7 +68,7 @@ public interface LedgerService {
 }
 ```
 
-业务服务只依赖该接口，不感知底层链。FISCO BCOS 为首个实现，Besu 为可选适配。业务键不得含个人信息；写操作全部幂等，暂时故障抛 `LedgerUnavailableException` 由本地消息表重试。合约见 `contracts/ledger/`，参考实现与契约测试见 `spikes/ledger-fisco/`。
+业务服务只依赖该接口，不感知底层链。FISCO BCOS 为首个实现，Besu 为可选适配。业务键不得含个人信息；写操作全部幂等，暂时故障抛 `LedgerUnavailableException` 由本地消息表重试。合约见 `contracts/ledger/`。契约类型在 `services/ledger-api`（调用方只依赖它），实现、本地消息表与契约测试在 `services/ledger`，HTTP 接口见 `services/ledger/README.md`（T102）。
 
 ## 5. 关键机制
 

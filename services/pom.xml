@@ -24,6 +24,8 @@
     <module>common-core</module>
     <module>common-web</module>
     <module>common-idempotency</module>
+    <module>ledger-api</module>
+    <module>ledger</module>
     <module>demo-service</module>
     <module>iot-ingest-api</module>
     <module>iot-ingest</module>
@@ -45,6 +47,11 @@
       <dependency>
         <groupId>io.github.yitingzhiqi.trustscf</groupId>
         <artifactId>common-idempotency</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.yitingzhiqi.trustscf</groupId>
+        <artifactId>ledger-api</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

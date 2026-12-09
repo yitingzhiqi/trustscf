@@ -23,6 +23,8 @@ curl -s -XPOST localhost:8080/api/demo/orders \
 
 日志一律是 ECS JSON（任何 profile 都不切回纯文本，因为脱敏在 JSON 写出阶段做，纯文本会绕过它）。想读得舒服，把输出接到 `jq`：`make dev-run S=demo-service 2>&1 | jq -R "fromjson? | .message"`。
 
+ledger 服务同样可用：`make dev-run S=ledger`（临时 MySQL + 内存账本，接口见 `services/ledger/README.md`）。
+
 gateway-edge 需要签名密钥和令牌（ADR-0010）：
 
 ```bash

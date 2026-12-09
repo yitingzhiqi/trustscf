@@ -29,6 +29,7 @@ usage: sudo trustscf-deps <command> [service]
   logs [svc]   follow logs, optionally of one service (e.g. kafka)
   deps-config  validate compose.yml
   backup       back up MySQL and SeaweedFS to /opt/trustscf/backup
+  mysql-accounts  create or update the per-service MySQL accounts
 EOF
 }
 
@@ -79,7 +80,7 @@ case "$cmd" in
     [[ $# -eq 0 ]] || die "env takes no arguments"
     need_checkout
     "$DEPLOY_DIR/deploy/remote/gen-env.sh" ;;
-  up-base|up-data|down|ps|deps-config)
+  up-base|up-data|down|ps|deps-config|mysql-accounts)
     [[ $# -eq 0 ]] || die "$cmd takes no arguments"
     need_checkout
     make --no-print-directory -C "$DEPLOY_DIR" "$cmd" ;;

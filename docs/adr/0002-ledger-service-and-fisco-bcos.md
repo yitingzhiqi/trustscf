@@ -103,3 +103,50 @@ CREATED/CONFIRMED → CANCELLED
 | Solidity 存证合约可部署 | 完成 | solc 0.8.11 编译；`FiscoLedgerServiceIT` 每次在链上部署新合约（权限模式下部署未被拒）；另在 ganache 上跑过 12 项行为检查 |
 | Java SDK 完成写入哈希与校验读取 | 完成 | JDK 25 容器内 `./mvnw -pl spikes/ledger-fisco -am verify`：单测 44 项、`FiscoLedgerServiceIT` 11 项全部通过（0 失败 0 跳过，IT 16 s），2026-12-08 |
 | JDK 兼容性结论与 LedgerService 接口草案写入 ADR-002 | 完成 | 本文 |
+
+## 补充：P1 ledger 服务实现（T102，2026-12-09）
+
+接口与合约没有改动。spike 里的契约类型原样移到 `services/ledger-api`（包名 `io.github.yitingzhiqi.trustscf.ledger.api`，无第三方依赖），这回答了“LedgerService 接口放哪个模块”这个留到 P1 的问题：调用方（scf-core、flink-jobs 的调用端）只依赖 `ledger-api`，不依赖 ledger 服务本身，`services/pom.xml` 的 enforcer 规则允许 `*-api`。FISCO 适配器、内存参考实现、共享契约测试 `LedgerServiceContract` 移到 `services/ledger`；`spikes/ledger-fisco` 保持原样作为 T006 的记录，不被任何服务依赖。
+
+### 写请求怎么走
+
+1. `POST /api/ledger/anchors`、`POST /api/ledger/state-changes` 先校验，再在**一个数据库事务**里做去重检查并插入 `ledger_message` 一行（`PENDING`）。
+2. 提交后立刻试一次上链（`dispatch-on-accept`，默认开）：链正常时调用方直接拿到回执（200）；链不可用时返回 202“已受理”，不报错。
+3. 后台调度器每 2 秒扫描到期的 `PENDING` 消息重试，指数退避（2 秒起翻倍，上限 10 分钟），第 10 次仍失败转 `DEAD`（死信），由运维 `POST /api/ledger/internal/messages/{id}/replay` 人工重放。
+4. 合约规则拒绝（哈希冲突、状态不符、非法迁移、request id 被另一迁移占用）是业务结果，记 `FAILED`，不重试；同一请求再来返回同一个错误码。
+
+### 取舍
+
+| 问题 | 选择 | 备选与放弃原因 |
+|---|---|---|
+| 幂等键 | 自然键：锚定用（业务键，哈希），状态变更用（业务键，request id），与合约的幂等规则一致；`dedup_key` 唯一索引兜底并发 | `Idempotency-Key` 请求头 + Redis（common-idempotency）：多一个依赖，且调用方重试时可能换键，自然键更可靠 |
+| 多个 worker 不重复发送 | “租约”：`UPDATE ... SET attempts=attempts+1, next_attempt_at=now+60s WHERE status='PENDING' AND next_attempt_at<=now`，改到 1 行才算拿到；记录结果时再带上 `attempts` 条件，过期 worker 的结果被忽略 | `SELECT ... FOR UPDATE SKIP LOCKED`：要在链调用期间持有事务和行锁，链慢时占满连接池 |
+| 链调用与数据库事务 | 链调用在事务之外；即使“超时但其实已上链”，重试拿到 `applied=false`，不会重复记录 | 把链调用放进事务：不可能真正原子，还会拉长事务 |
+| 链不可用时服务能否启动 | 第一次用到时才连链（`LazyContractGateway`），连不上抛 `LedgerUnavailableException`，下次再连；就绪探针只看数据库 | 启动时连链：链挂了服务也起不来，正好违背“已受理、恢复后补上” |
+| 冲突哈希 | 同一业务键已有另一哈希的未失败消息时直接 409，不占一次链调用 | 全交给合约判：多一次注定失败的交易 |
+| 同一业务键的状态变更顺序 | 按受理顺序（消息 id）串行：更早的同键状态变更仍是 `PENDING` 或 `DEAD` 时，后来的不发送（扫描 SQL 与单条发送前都检查）；`DEAD` 的前驱会挡住后继，直到人工重放（Codex 评审 P1） | 只按到期时间排序：链恢复时后继可能先到链上，CAS 失败被记为 `FAILED`，再也补不上 |
+| 标识符大小写 | 表用 `utf8mb4_bin`，业务键、request id、去重键区分大小写，与合约一致（Codex 评审 P1） | 默认 `utf8mb4_0900_ai_ci`：`DOC-A` 与 `doc-a` 被当成同一键，第二个锚定被误判为重复 |
+| 运维接口放哪 | 消息查询、死信列表、重放都放在 `/api/ledger/internal/` 下；gateway-edge 对 `/api/*/internal/**` 一律 403（ADR-0010），外部持令牌的调用方够不到，运维在内网或经 SSH 隧道调用（Codex 评审 P1） | 放在普通 `/api/ledger/` 下靠网关加角色校验：P1 网关只有粗粒度授权，任何合法令牌都能重放死信 |
+| 退避抖动 | 暂不加随机抖动 | 单实例够用；多实例同时恢复时可能扎堆，P2 扩容时再加 |
+
+### 与 ADR-005 的关系
+
+ADR-005 写的是“ledger 消费上链请求事件”。T102 先提供 HTTP 受理接口（验收标准只要求 API）；调用方在自己的业务事务里写本地消息表、再调本接口（T105），或由 Kafka 消费者调用同一个 `LedgerCommandService`（需要时在 T104/T105 加，消费者天然幂等，因为受理按自然键去重）。
+
+### 部署
+
+- 库 `trustscf_ledger`、账号 `trustscf_ledger`（只对本库有权限，`deploy/compose/mysql/init/02-service-accounts.sh`，密码 `MYSQL_LEDGER_PASSWORD`）。
+- 运行模式 `TRUSTSCF_LEDGER_CHAIN_MODE` 必填（`FISCO` / `IN_MEMORY`），没有默认值，防止部署时悄悄落到内存账本。
+- jar 清单带 `Enable-Native-Access: ALL-UNNAMED`，`java -jar` 不需要额外参数。
+
+### 验证（T102）
+
+| 内容 | 测试 | 环境 |
+|---|---|---|
+| 重试退避、死信、规则拒绝不重试、未知错误不泄露消息 | `RetryPolicyTest`、`LedgerMessageDispatcherTest` | `make verify` |
+| 去重、并发插入竞争、request id 复用、非法迁移不落库、重放 | `LedgerCommandServiceTest` | `make verify` |
+| HTTP 状态码与输入校验 | `LedgerControllerTest` | `make verify` |
+| 契约测试（内存实现）、FISCO 适配器映射、JDK 25 兼容 | `InMemoryLedgerServiceTest`、`FiscoLedgerServiceTest`、`FiscoSdkJdkCompatTest` | `make verify` |
+| 真实 MySQL 8.4：重复与并发提交只上链一次、链故障时 202 且恢复后补上、退避翻倍、死信与重放、就绪不依赖链 | `LedgerServiceIT`（11 项） | 云端临时容器，2026-12-09 通过 |
+| 后台调度器自动补链（真实时钟） | `LedgerAutoRecoveryIT` | 云端临时容器，2026-12-09 通过 |
+| 真实链：契约测试 + 服务端到端 | `FiscoLedgerServiceIT`、`LedgerServiceFiscoIT`（需 `FISCO_CONFIG`） | dev-aws，待经 Remote Control 执行 |
