@@ -135,7 +135,7 @@ class TelemetryProcessorTest {
         var payload = payload(reading(1, NOW));
         var guard = new IdempotencyGuard(new InMemoryIdempotencyStore(clock), "idem:iot-ingest:");
         // Another instance claimed the key and died before writing to Kafka.
-        guard.begin("DEV-000001:1", properties.processingTtl());
+        guard.begin("dev:DEV-000001:1", properties.processingTtl());
         processor = new TelemetryProcessor(properties, keys, guard, kafka, json, clock, meters);
 
         var busy = send(payload);
@@ -144,6 +144,24 @@ class TelemetryProcessorTest {
         clock.advance(properties.processingTtl().plusSeconds(1));
         assertThat(send(payload)).isEqualTo(IngestOutcome.ACCEPTED);
         assertThat(kafka.events).hasSize(1);
+    }
+
+    @Test
+    void environmentsSharingOneRedisDoNotSeeEachOthersKeys() {
+        var store = new InMemoryIdempotencyStore(clock);
+        var ci = new IotIngestProperties("ci-1", properties.dedupeWindow(), properties.maxClockSkew(),
+                properties.processingTtl(), properties.maxPayloadBytes(), 3, properties.kafkaSendTimeout(), properties.mqtt());
+        var devProcessor = new TelemetryProcessor(properties, keys, new IdempotencyGuard(store, "idem:iot-ingest:"),
+                kafka, json, clock, meters);
+        var ciProcessor = new TelemetryProcessor(ci, keys, new IdempotencyGuard(store, "idem:iot-ingest:"),
+                kafka, json, clock, new SimpleMeterRegistry());
+        var payload = payload(reading(1, NOW));
+        var signature = DeviceSignatures.sign(device.getPrivate(), payload);
+
+        assertThat(ciProcessor.process(IotTopics.telemetry("ci-1", DEVICE), payload, signature)).isEqualTo(IngestOutcome.ACCEPTED);
+        assertThat(devProcessor.process(IotTopics.telemetry("dev", DEVICE), payload, signature)).isEqualTo(IngestOutcome.ACCEPTED);
+        assertThat(devProcessor.process(IotTopics.telemetry("dev", DEVICE), payload, signature)).isEqualTo(IngestOutcome.DUPLICATE);
+        assertThat(kafka.events).hasSize(2);
     }
 
     @Test
@@ -203,6 +221,7 @@ class TelemetryProcessorTest {
         assertThat(send("not json".getBytes(StandardCharsets.UTF_8))).isEqualTo(IngestOutcome.MALFORMED);
         assertThat(send("{\"deviceId\":\"DEV-000001\",\"seq\":1}".getBytes(StandardCharsets.UTF_8)))
                 .as("missing ts").isEqualTo(IngestOutcome.MALFORMED);
+        assertThat(send("null".getBytes(StandardCharsets.UTF_8))).as("signed JSON null").isEqualTo(IngestOutcome.MALFORMED);
         assertThat(send(payload(reading(0, NOW)))).as("seq must start at 1").isEqualTo(IngestOutcome.MALFORMED);
         assertThat(send(payload(reading(-3, NOW)))).isEqualTo(IngestOutcome.MALFORMED);
         assertThat(kafka.events).isEmpty();

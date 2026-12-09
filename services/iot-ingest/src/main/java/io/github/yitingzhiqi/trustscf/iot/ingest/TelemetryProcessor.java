@@ -23,7 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>size limit, then device id from the topic (never trust the body for routing);</li>
  *   <li>Ed25519 signature over the raw bytes with the registered key, before parsing anything;</li>
  *   <li>parse; body device id must equal the topic's; timestamp must be inside the dedupe window;</li>
- *   <li>idempotency on {@code deviceId:seq} (Redis two-phase claim), then one Kafka write.</li>
+ *   <li>idempotency on {@code <env>:deviceId:seq} (Redis two-phase claim), then one Kafka write.</li>
  * </ol>
  *
  * Every outcome is counted ({@code iot.ingest.messages{result,outcome}}) and returned. The caller
@@ -91,7 +91,8 @@ public class TelemetryProcessor {
         } catch (JacksonException e) {
             return IngestOutcome.MALFORMED;
         }
-        if (reading.ts() == null || reading.seq() <= 0) {
+        // A signed JSON "null" deserialises to null without an exception.
+        if (reading == null || reading.ts() == null || reading.seq() <= 0) {
             return IngestOutcome.MALFORMED;
         }
         if (!deviceId.equals(reading.deviceId())) {
@@ -110,7 +111,9 @@ public class TelemetryProcessor {
 
     private IngestOutcome forward(TelemetryReading reading, byte[] payload, String signature) {
         var eventId = reading.eventId();
-        var attempt = guard.begin(eventId, properties.processingTtl());
+        // Environments may share one Redis (AGENTS.md 5.1): the key carries the env like the topics do.
+        var key = properties.env() + ":" + eventId;
+        var attempt = guard.begin(key, properties.processingTtl());
         switch (attempt.claim()) {
             case DONE -> {
                 return IngestOutcome.DUPLICATE;
@@ -127,11 +130,11 @@ public class TelemetryProcessor {
         try {
             publisher.publish(event);
         } catch (RuntimeException e) {
-            guard.abort(eventId, attempt.token());
+            guard.abort(key, attempt.token());
             throw e;
         }
         // Keep DONE a little longer than the window, so a reading at the edge cannot sneak back in.
-        guard.complete(eventId, attempt.token(), properties.dedupeWindow().plus(properties.maxClockSkew()));
+        guard.complete(key, attempt.token(), properties.dedupeWindow().plus(properties.maxClockSkew()));
         return IngestOutcome.ACCEPTED;
     }
 }

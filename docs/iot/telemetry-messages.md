@@ -37,7 +37,7 @@ Kafka 主题名在 ADR-005 的 `trustscf.<领域>.<事件>` 前加环境前缀�
 |---|---|---|
 | `deviceId` | string | 与主题中的设备 ID 必须相同；`[A-Za-z0-9_-]{1,64}` |
 | `batchId` | string | 设备随车所属的发货批次 |
-| `seq` | long | 每台设备从 1 开始，每条加 1；`deviceId:seq` 是幂等键 |
+| `seq` | long | 每台设备从 1 开始，每条加 1；`deviceId:seq` 是幂等键（Redis 里的键再加环境前缀 `<env>:`，共用 Redis 的环境互不影响） |
 | `ts` | ISO-8601 UTC | 设备测量时间；早于去重窗口（默认 24 小时）拒收，超前 5 分钟以上拒收 |
 | `temperature` | double | 摄氏度；冷链水果目标 2–8 ℃ |
 | `humidity` | double | 相对湿度 % |
