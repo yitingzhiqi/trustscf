@@ -17,7 +17,7 @@ Configuration (environment variables, nothing is hard-coded):
 |---|---|
 | `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` | database `trustscf_ledger`, account `trustscf_ledger` (see `deploy/compose/mysql/init/02-service-accounts.sh`) |
 | `TRUSTSCF_LEDGER_CHAIN_MODE` | `FISCO` or `IN_MEMORY`; required, no default |
-| `FISCO_CONFIG`, `FISCO_GROUP` | SDK `config.toml` (its `[account]` owns the contract) and group, default `group0` |
+| `FISCO_CONFIG`, `FISCO_GROUP` | SDK `config.toml` (its `[account]` owns the contract and must name a fixed key with `accountFilePath`, a PKCS#8 PEM; without it the SDK makes a random key per start and every write is rejected as "caller is not the owner", see ADR-0002) and group, default `group0` |
 | `TRUSTSCF_LEDGER_CONTRACT_ADDRESS` | deployed `TrustLedger` contract |
 | `TRUSTSCF_LEDGER_DISPATCH_*` | retry settings, see `LedgerProperties.Dispatch` (defaults: 10 attempts, 2 s doubling to 10 min, 60 s lease) |
 
