@@ -89,7 +89,12 @@ public class GlobalExceptionHandler {
         if (e instanceof ErrorResponse springError) {
             var status = springError.getStatusCode();
             var code = mapStatus(status);
-            return respond(code, code.defaultMessage(), request, null, status);
+            // Keep Spring's headers, e.g. Allow on 405 and Accept on 415.
+            var response = respond(code, code.defaultMessage(), request, null, status);
+            return ResponseEntity.status(status)
+                    .headers(springError.getHeaders())
+                    .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                    .body(response.getBody());
         }
         log.error("Unhandled exception on {} {}", request.getMethod(), request.getRequestURI(), e);
         return respond(CommonErrorCode.INTERNAL_ERROR, CommonErrorCode.INTERNAL_ERROR.defaultMessage(), request, null);

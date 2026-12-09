@@ -112,7 +112,13 @@ class GlobalExceptionHandlerTest {
     void springMvcErrorsKeepTheirStatus() throws Exception {
         mvc.perform(post("/business"))
                 .andExpect(status().isMethodNotAllowed())
+                .andExpect(header().string("Allow", containsString("GET")))
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("COMMON.METHOD_NOT_ALLOWED"));
+        mvc.perform(post("/things").contentType(MediaType.TEXT_PLAIN).content("x"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(header().exists("Accept"))
+                .andExpect(jsonPath("$.code").value("COMMON.BAD_REQUEST"));
     }
 
     @Test

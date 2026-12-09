@@ -39,6 +39,20 @@ class SensitiveDataMaskerTest {
     }
 
     @Test
+    void masksQuotedKeysInJsonText() {
+        var masked = SensitiveDataMasker.maskText("body {\"sku\":\"A\",\"password\":\"synthetic-secret\",\"apiKey\": \"k-1\"}");
+
+        assertThat(masked).contains("\"sku\":\"A\"").doesNotContain("synthetic-secret", "k-1");
+    }
+
+    @Test
+    void masksEscapedJsonAndSingleQuotes() {
+        var masked = SensitiveDataMasker.maskText("raw {\\\"token\\\":\\\"t-123\\\"} and {'secret': 'abc'}");
+
+        assertThat(masked).doesNotContain("t-123", "abc");
+    }
+
+    @Test
     void masksBearerTokens() {
         assertThat(SensitiveDataMasker.maskText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig"))
                 .isEqualTo("Authorization: Bearer ******");

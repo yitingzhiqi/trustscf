@@ -24,7 +24,11 @@ public final class SensitiveDataMasker {
 
     private static final Pattern KEY_VALUE = Pattern.compile(
             "(?i)\\b(password|passwd|pwd|secret|token|access_?token|refresh_?token|api_?key|"
-                    + "access_?key|secret_?key|private_?key|credentials?)(\\s*[=:]\\s*)(\"[^\"]*\"|[^\\s,;&}\"]+)");
+                    + "access_?key|secret_?key|private_?key|credentials?)"
+                    // Separator, allowing the key's closing quote: password=, password: and "password": (also JSON escaped as \").
+                    + "(\\\\?[\"']?\\s*[=:]\\s*)"
+                    // Value: "quoted", \"escaped-quoted\", 'single-quoted' or bare.
+                    + "(\\\\\"[^\\\\]*\\\\\"|\"[^\"]*\"|'[^']*'|[^\\s,;&}\"']+)");
 
     private static final Pattern BEARER = Pattern.compile("(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{8,}");
 
