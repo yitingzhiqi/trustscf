@@ -1,11 +1,13 @@
 package io.github.yitingzhiqi.trustscf.spike.vm.cloud;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.alibaba.nacos.api.NacosFactory;
 import com.alibaba.nacos.api.PropertyKeyConst;
 import com.alibaba.nacos.api.config.ConfigService;
+import com.alibaba.nacos.api.exception.NacosException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -148,6 +150,36 @@ class NacosAuthRoundTripIT {
         // instead of silently running without Nacos configuration.
         assertThatThrownBy(() -> startApp(APP_USER, "wrong-" + UUID.randomUUID()).close())
                 .isInstanceOf(Exception.class);
+    }
+
+    @Test
+    void rejectsAnonymousConfigurationRead() throws NacosException {
+        var client = NacosFactory.createConfigService(anonymousClientProperties());
+        try {
+            assertThatExceptionOfType(NacosException.class)
+                    .isThrownBy(() -> client.getConfig(DATA_ID, GROUP, 3000))
+                    .satisfies(error -> assertThat(error.getErrCode()).isEqualTo(NacosException.NO_RIGHT));
+        } finally {
+            client.shutDown();
+        }
+    }
+
+    @Test
+    void rejectsAnonymousServiceRegistration() throws NacosException {
+        var client = NacosFactory.createNamingService(anonymousClientProperties());
+        try {
+            assertThatExceptionOfType(NacosException.class)
+                    .isThrownBy(() -> client.registerInstance("anonymous-nacos-it", "127.0.0.1", 8087))
+                    .satisfies(error -> assertThat(error.getErrCode()).isEqualTo(NacosException.NO_RIGHT));
+        } finally {
+            client.shutDown();
+        }
+    }
+
+    private static Properties anonymousClientProperties() {
+        var properties = new Properties();
+        properties.setProperty(PropertyKeyConst.SERVER_ADDR, serverAddr);
+        return properties;
     }
 
     private static ConfigurableApplicationContext startApp(String username, String password) {
