@@ -23,18 +23,22 @@ public final class SensitiveDataMasker {
             "idcard", "idno", "mobile", "phone");
 
     private static final Pattern KEY_VALUE = Pattern.compile(
-            "(?i)\\b(password|passwd|pwd|secret|token|access_?token|refresh_?token|api_?key|access_?key|secret_?key|private_?key|credentials?|authorization|proxy-authorization)"
+            "(?i)\\b(password|passwd|pwd|secret|token|access_?token|refresh_?token|api_?key|access_?key|secret_?key|private_?key|credentials?)"
                     // Separator, allowing the key's closing quote: password=, password: and "password": (also JSON escaped as \").
                     + "(\\\\?[\"']?\\s*[=:]\\s*)"
                     // Value, escape-aware: \"escaped JSON\", "double", 'single' (an unterminated quote masks to the end), or bare.
-                    + "(" + "(?:bearer|basic|digest)\\s+[^\\s,;&}\"']+"
-                    + "|" + "\\\\\"(?:\\\\.|[^\\\\])*?(?:\\\\\"(?=[,}\\]\\s]|$)|$)"
+                    + "(" + "\\\\\"(?:\\\\.|[^\\\\])*?(?:\\\\\"(?=[,}\\]\\s]|$)|$)"
                     + "|" + "\"(?:[^\"\\\\]|\\\\.)*(?:\"|$)"
                     + "|" + "'(?:[^'\\\\]|\\\\.)*(?:'|$)"
                     + "|" + "[^\\s,;&}\"']+" + ")");
 
-    /** Any length: even a 4-character Basic credential is a full user:password pair. Over-masking "basic x" is acceptable. */
-    private static final Pattern BEARER = Pattern.compile("(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]+");
+    /**
+     * Authorization headers and scheme-led credentials: everything to the end of the line is
+     * hidden, because Digest and similar schemes carry quoted parameter lists that no value
+     * pattern can delimit reliably. Over-masking the rest of a line is the accepted cost.
+     */
+    private static final Pattern AUTHORIZATION = Pattern.compile(
+            "(?i)\\b((?:proxy-)?authorization\\\\?[\"']?\\s*[=:]\\s*|(?:bearer|basic|digest|negotiate)\\s+)[^\\r\\n]+");
 
     private static final Pattern MOBILE = Pattern.compile("(?<![0-9A-Za-z])(1[3-9][0-9])[0-9]{4}([0-9]{4})(?![0-9A-Za-z])");
 
@@ -62,7 +66,7 @@ public final class SensitiveDataMasker {
             return text;
         }
         var masked = KEY_VALUE.matcher(text).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + m.group(2) + MASK));
-        masked = BEARER.matcher(masked).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + " " + MASK));
+        masked = AUTHORIZATION.matcher(masked).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + MASK));
         masked = ID_CARD.matcher(masked).replaceAll("$1***********$2");
         return MOBILE.matcher(masked).replaceAll("$1****$2");
     }
