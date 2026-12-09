@@ -12,4 +12,4 @@ Key 从环境变量 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY` 
 
 每轮新建连接，所以 `total` 含 TLS 握手；服务里的客户端会复用连接，只有第一次付这笔开销。真实调用每次只要 8 个输出 token，10 轮的花费可以忽略。
 
-输出列：`http` 是各状态码出现次数；`connect`、`tls`、`ttfb`、`total` 是中位数（毫秒）；`first` 是第一轮总耗时；`max` 是最大值。经代理的环境（如云端会话）`connect` 接近 0，看 `tls` 与 `ttfb` 即可。
+输出列：`http` 是各状态码出现次数；`connect`、`tls`、`ttfb`、`total` 是中位数（毫秒）；`first` 是第一个成功轮次的总耗时；`max` 是最大值。连不上（`000`）的轮次只计入 `http` 列，不参与耗时统计；全部失败时耗时列显示 `-`。经代理的环境（如云端会话）`connect` 接近 0，看 `tls` 与 `ttfb` 即可。

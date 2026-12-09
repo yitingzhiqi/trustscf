@@ -44,19 +44,24 @@ probe() {
   local label="$1"; shift
   [[ "${1:-}" == "--" ]] && shift
   local config; config="$(cat)"
-  local out codes=""
+  local out row codes=""
   out="$(for ((i = 0; i < ROUNDS; i++)); do
-    printf '%s\n' "$config" | curl -sS -o /dev/null --max-time 30 -w "$FMT" -K - "$@" || echo "000 0 0 0 0"
+    # curl writes the -w row even when the transfer fails; add one only if it wrote nothing.
+    row="$(printf '%s\n' "$config" | curl -sS -o /dev/null --max-time 30 -w "$FMT" -K - "$@" 2>/dev/null || true)"
+    [[ -n "$row" ]] || row="000 0 0 0 0"
+    printf '%s\n' "$row"
   done)"
   codes="$(awk '{print $1}' <<<"$out" | sort | uniq -c | awk '{printf "%s%s×%s", sep, $2, $1; sep=","}')"
   awk -v label="$label" -v codes="$codes" '
-    { c[NR]=$2*1000; t[NR]=$3*1000; f[NR]=$4*1000; a[NR]=$5*1000 }
+    # Latency stats only over attempts that got an HTTP answer; failures show up in the http column.
+    $1 != "000" { n++; c[n]=$2*1000; t[n]=$3*1000; f[n]=$4*1000; a[n]=$5*1000 }
     function median(x, n,   i, j, tmp) {
       for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (x[j] < x[i]) { tmp = x[i]; x[i] = x[j]; x[j] = tmp }
       return (n % 2) ? x[(n + 1) / 2] : (x[n / 2] + x[n / 2 + 1]) / 2
     }
     END {
-      first = a[1]; n = NR; max = 0
+      if (n == 0) { printf "%-28s %-12s %8s %8s %8s %8s %8s %8s\n", label, codes, "-", "-", "-", "-", "-", "-"; exit }
+      first = a[1]; max = 0
       for (i = 1; i <= n; i++) if (a[i] > max) max = a[i]
       printf "%-28s %-12s %8.0f %8.0f %8.0f %8.0f %8.0f %8.0f\n", label, codes,
         median(c, n), median(t, n), median(f, n), median(a, n), first, max
