@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: iot-ingest
+  # No database: iot-ingest keeps device keys and idempotency keys in Redis only (ADR-005).
+  # common-idempotency brings JDBC for services that have one; switch its DataSource off here.
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  # Connection details come from the environment (SPRING_KAFKA_BOOTSTRAP_SERVERS,
+  # SPRING_DATA_REDIS_HOST, TRUSTSCF_IOT_MQTT_HOST, ...) or from Testcontainers @ServiceConnection.
+  kafka:
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # Written only when every in-sync replica has it; idempotent producer so an internal retry
+      # never creates a second copy of the same send.
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        delivery.timeout.ms: 9000
+        request.timeout.ms: 5000
+
+trustscf:
+  iot:
+    env: ${TRUSTSCF_ENV:dev}
+    mqtt:
+      client-id: ${HOSTNAME:iot-ingest-local}
+
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,redis
