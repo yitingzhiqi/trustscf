@@ -3,7 +3,6 @@ package io.github.yitingzhiqi.trustscf.flink.iot;
 import com.clickhouse.data.ClickHouseFormat;
 import java.time.Duration;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
-import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.connector.clickhouse.convertor.ClickHouseConvertor;
 import org.apache.flink.connector.clickhouse.sink.ClickHouseAsyncSink;
@@ -30,8 +29,8 @@ import org.slf4j.LoggerFactory;
  *
  * <pre>
  * Kafka &lt;env&gt;.trustscf.iot.telemetry
- *   -> parse envelope, read the signed payload            (invalid: dropped, counted)
- *   -> event time = device timestamp, bounded out-of-orderness watermark
+ *   -> parse envelope in the source, read the signed payload (invalid: dropped, counted)
+ *   -> event time = device timestamp; watermarks per Kafka partition, the source emits their minimum
  *   -+-> ClickHouse iot_telemetry_raw                     (every reading)
  *    +-> keyBy batchId -> tumbling event-time window      (late readings: counted, not anchored)
  *         -> dedupe, sort, Merkle root, batch file        (BatchAssembler)
@@ -68,17 +67,19 @@ public final class IotBatchAnchorJob {
             ClientFactory<LedgerClient> ledger, boolean verifyConnectivity) {
         env.enableCheckpointing(config.checkpointIntervalMs(), CheckpointingMode.AT_LEAST_ONCE);
 
-        KafkaSource<String> source = KafkaSource.<String>builder()
+        Settings settings = Settings.of(config);
+        KafkaSource<TelemetryRecord> source = KafkaSource.<TelemetryRecord>builder()
                 .setBootstrapServers(config.kafkaBootstrapServers())
                 .setTopics(config.kafkaTopic())
                 .setGroupId(config.kafkaGroupId())
                 .setStartingOffsets(OffsetsInitializer.committedOffsets(OffsetResetStrategy.EARLIEST))
-                .setValueOnlyDeserializer(new SimpleStringSchema())
+                .setValueOnlyDeserializer(new TelemetryDeserializationSchema())
                 .build();
-        DataStream<String> raw = env.fromSource(source, WatermarkStrategy.noWatermarks(), "kafka-telemetry")
+        // Watermarks in the source: one generator per Kafka partition (split), idleness per split.
+        DataStream<TelemetryRecord> readings = env.fromSource(source, watermarks(settings), "kafka-telemetry")
                 .uid("kafka-telemetry");
 
-        Streams streams = pipeline(raw, Settings.of(config), store, ledger);
+        Streams streams = pipeline(readings, settings, store, ledger);
         streams.readings().map(ClickHouseRows::raw).name("raw-to-jsoneachrow").uid("raw-to-jsoneachrow")
                 .sinkTo(clickHouseSink(config, config.clickhouseRawTable(), verifyConnectivity))
                 .name("clickhouse-raw").uid("clickhouse-raw");
@@ -87,17 +88,20 @@ public final class IotBatchAnchorJob {
                 .name("clickhouse-batch").uid("clickhouse-batch");
     }
 
-    /** Source- and sink-independent part of the job; runs on a local MiniCluster in the tests. */
-    public static Streams pipeline(DataStream<String> raw, Settings settings, ClientFactory<ObjectStore> store,
-            ClientFactory<LedgerClient> ledger) {
-        DataStream<TelemetryRecord> readings = raw
-                .flatMap(new TelemetryEnvelopeParser()).name("parse-envelope").uid("parse-envelope")
-                .assignTimestampsAndWatermarks(WatermarkStrategy
-                        .<TelemetryRecord>forBoundedOutOfOrderness(settings.outOfOrderness())
-                        .withTimestampAssigner((r, previous) -> r.eventTime())
-                        .withIdleness(settings.idleness()))
-                .name("event-time").uid("event-time");
+    /** Event time = device timestamp, bounded out-of-orderness; given to the source so it runs per partition. */
+    public static WatermarkStrategy<TelemetryRecord> watermarks(Settings settings) {
+        return WatermarkStrategy.<TelemetryRecord>forBoundedOutOfOrderness(settings.outOfOrderness())
+                .withTimestampAssigner((r, previous) -> r.eventTime())
+                .withIdleness(settings.idleness());
+    }
 
+    /**
+     * Source- and sink-independent part of the job; runs on a local MiniCluster in the tests.
+     *
+     * @param readings parsed readings that already carry event time and watermarks
+     */
+    public static Streams pipeline(DataStream<TelemetryRecord> readings, Settings settings,
+            ClientFactory<ObjectStore> store, ClientFactory<LedgerClient> ledger) {
         SingleOutputStreamOperator<MerkleBatch> batches = readings
                 .keyBy(TelemetryRecord::batchId)
                 .window(TumblingEventTimeWindows.of(settings.window()))

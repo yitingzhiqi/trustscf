@@ -6,8 +6,9 @@
 
 ```
 Kafka <env>.trustscf.iot.telemetry（iot-ingest 写入，格式见 telemetry-messages.md 第 3 节）
-  → 解析信封，从 rawPayload（设备签名的原始字节）读出读数           无效记录：丢弃并计数 invalidRecords
-  → 事件时间 = 设备 ts；水位线 = 已见最大 ts − 2 分钟；分片空闲 1 分钟后不再拖住水位线
+  → 在 Kafka source 内解析信封，从 rawPayload（设备签名的原始字节）读出读数   无效记录：丢弃并计数 invalidRecords
+  → 事件时间 = 设备 ts；每个 Kafka 分区各自的水位线 = 该分区已见最大 ts − 2 分钟，source 取各分区最小值；
+    某分区空闲 1 分钟后不再拖住水位线
   ├→ ClickHouse iot_telemetry_raw（每条读数，T007 表结构）
   └→ 按 batchId 分组 → 10 分钟滚动事件时间窗口（迟到数据：计数 lateReadings，不进入任何批次）
        → 去重、排序、算 Merkle Root、生成批次文件（BatchAssembler）
@@ -16,6 +17,8 @@ Kafka <env>.trustscf.iot.telemetry（iot-ingest 写入，格式见 telemetry-mes
 ```
 
 窗口长度 `ANCHOR_WINDOW`（默认 `PT10M`，须为整分钟且能整除一天）、乱序容忍 `WATERMARK_OUT_OF_ORDERNESS`（默认 `PT2M`）、空闲 `SOURCE_IDLENESS`（默认 `PT1M`）都来自环境变量。窗口按 UTC 整点对齐。
+
+水位线必须在 source 里按分区生成：若在 source 之后统一生成，各分区会合成一个“已见最大时间”，追积压时跑得快的分区会提前关闭窗口，慢分区里本属于该窗口的读数就变成迟到数据。`IotBatchAnchorIT` 用 3 个分区复现了这一点：先只给两个分区数据，窗口不会触发，第三个分区的数据到了才触发。
 
 ## 2. 固定规则（改动会让链上已有的根全部失效）
 
@@ -101,7 +104,7 @@ make iot-batch-verify ARGS="--batch BATCH-00000 --window 20261209T0800Z"
 | `BatchVerifierTest` | **验收**：33 条读数逐条篡改都报 `MISMATCH`；换签名、删一条、加一条、坏行、跨批次/窗口的行；调换行序仍 `MATCH`；缺原文、未上链 |
 | `HttpLedgerClientTest` | 200/202/409/4xx/5xx/连不上的映射、重试与放弃 |
 | `PipelineMiniClusterTest` | 真实作业图在 MiniCluster（JDK 21）上跑：每个批次窗口一个根、与 `BatchAssembler` 一致、打乱顺序整体重放不重复写、不重复上链 |
-| `IotBatchAnchorIT` | **验收**（Testcontainers：Kafka 4.3.2、ClickHouse 26.8、SeaweedFS 4.57）：90 条读数 + 1 条重投 + 1 条坏消息 → 1 个根上链、原文进 S3、聚合进 ClickHouse；换消费组无状态重放得到同一个根；迟到读数只进原始表；篡改 S3 中一条读数后校验报 `MISMATCH` |
+| `IotBatchAnchorIT` | **验收**（Testcontainers：Kafka 4.3.2、ClickHouse 26.8、SeaweedFS 4.57）：3 个分区、按分区生成水位线（慢分区不会被快分区甩下）；90 条读数 + 1 条重投 + 1 条坏消息 → 1 个根上链、原文进 S3、聚合进 ClickHouse；换消费组无状态重放得到同一个根；迟到读数只进原始表；篡改 S3 中一条读数后校验报 `MISMATCH` |
 
 `IotBatchAnchorIT` 默认用进程内的 ledger 替身（按 ledger README 的语义实现）。对真实 ledger 服务跑同一个测试：
 

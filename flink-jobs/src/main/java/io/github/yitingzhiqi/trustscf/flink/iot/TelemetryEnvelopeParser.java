@@ -15,6 +15,8 @@ import org.apache.flink.util.Collector;
  * docs/iot/telemetry-messages.md section 3). The reading is taken from {@code rawPayload}, the bytes the
  * device signed; the decoded {@code reading} copy is ignored. Invalid records are dropped and counted
  * (metric {@code invalidRecords}) instead of failing the job: one bad record must not stop the stream.
+ * The job parses inside the Kafka source ({@link TelemetryDeserializationSchema}); this operator form is
+ * for streams that do not come from Kafka, such as the MiniCluster test.
  */
 public class TelemetryEnvelopeParser extends RichFlatMapFunction<String, TelemetryRecord> {
 

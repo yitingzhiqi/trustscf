@@ -109,32 +109,36 @@ class IotBatchAnchorIT {
         query(Files.readString(Path.of("src/main/resources/clickhouse/iot_telemetry_raw.sql")));
         query(Files.readString(Path.of("src/main/resources/clickhouse/iot_batch_anchor.sql")));
         try (Admin admin = admin()) {
-            admin.createTopics(List.of(new NewTopic(TOPIC, 1, (short) 1))).all().get();
+            admin.createTopics(List.of(new NewTopic(TOPIC, 3, (short) 1))).all().get();
         }
 
         // Window 08:00-08:10: 3 devices x 30 readings, one of them re-delivered, one poisoned record.
         // A late reading is sent only once the window has fired: lateness depends on when the watermark
         // moves, so a reading read in the same burst as the window's last ones may still count (ADR-0012).
+        // Device n sits on partition n - 1. Partitions 0 and 1 first, each followed by a reading 20 minutes
+        // later; partition 2 arrives only after the job has read them.
         try (var producer = producer()) {
-            for (int seq = 1; seq <= 30; seq++) {
-                for (int d = 1; d <= 3; d++) {
-                    send(producer, Readings.payload("DEV-00000" + d, BATCH, seq,
-                            T0.plusSeconds(seq * 15L + d), seq == 30 && d == 1 ? 9.5 : 4.0 + d));
-                }
+            for (int d = 1; d <= 2; d++) {
+                sendWindow(producer, d);
             }
             send(producer, Readings.payload("DEV-000001", BATCH, 5, T0.plusSeconds(5 * 15L + 1), 5.0));
             producer.send(new ProducerRecord<>(TOPIC, 0, "DEV-000001", "not json"));
-            // A reading 20 minutes later moves the watermark past 08:12, so the first window fires.
-            send(producer, Readings.payload("DEV-000001", BATCH, 31, T0.plusSeconds(20 * 60), 4.0));
             producer.flush();
         }
 
         JobClient job = start("it-group-1");
         String root;
         try {
+            // Partitions 0 and 1 are at 08:20, partition 2 has nothing yet: per-partition watermarks keep the
+            // window open. A single watermark over all partitions would have closed it without device 3.
+            Thread.sleep(5_000);
+            assertThat(count("SELECT count() FROM iot_batch_anchor")).isZero();
+            try (var producer = producer()) {
+                sendWindow(producer, 3);
+            }
             await(() -> count("SELECT count() FROM iot_batch_anchor") >= 1);
             root = query("SELECT merkle_root FROM iot_batch_anchor FINAL WHERE batch_id = '" + BATCH + "'").strip();
-            await(() -> count("SELECT count() FROM iot_telemetry_raw FINAL") == 91);
+            await(() -> count("SELECT count() FROM iot_telemetry_raw FINAL") == 93);
             assertThat(job.getJobStatus().get()).isEqualTo(JobStatus.RUNNING);
         } finally {
             job.cancel().get();
@@ -186,6 +190,16 @@ class IotBatchAnchorIT {
         }
     }
 
+    /** 30 readings of device {@code d} in 08:00-08:10, then one at 08:20 that moves its partition's watermark. */
+    private static void sendWindow(KafkaProducer<String, String> producer, int d) {
+        for (int seq = 1; seq <= 30; seq++) {
+            send(producer, Readings.payload("DEV-00000" + d, BATCH, seq, T0.plusSeconds(seq * 15L + d),
+                    seq == 30 && d == 1 ? 9.5 : 4.0 + d));
+        }
+        send(producer, Readings.payload("DEV-00000" + d, BATCH, 31, T0.plusSeconds(20 * 60), 4.0));
+        producer.flush();
+    }
+
     private JobClient start(String group) throws Exception {
         Map<String, String> env = new HashMap<>();
         env.put("TRUSTSCF_ENV", ENV);
@@ -219,10 +233,11 @@ class IotBatchAnchorIT {
         return new KafkaProducer<>(props);
     }
 
+    /** Key = deviceId as iot-ingest writes it; DEV-00000n goes to partition n - 1 (mod 3). */
     private static void send(KafkaProducer<String, String> producer, String payload) {
         String deviceId = payload.substring(13, payload.indexOf('"', 13));
-        // Key = deviceId, one partition, as iot-ingest writes it.
-        producer.send(new ProducerRecord<>(TOPIC, 0, deviceId, Readings.envelope(payload)));
+        int partition = (Integer.parseInt(deviceId.substring(deviceId.length() - 1)) - 1) % 3;
+        producer.send(new ProducerRecord<>(TOPIC, partition, deviceId, Readings.envelope(payload)));
     }
 
     private static Admin admin() {

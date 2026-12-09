@@ -87,7 +87,9 @@ class PipelineMiniClusterTest {
 
     private static List<BatchAnchorResult> run(List<String> input, String name) throws Exception {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.createLocalEnvironment(2);
-        return IotBatchAnchorJob.pipeline(env.fromData(input), SETTINGS, InMemoryObjectStore.sharedFactory(name),
+        var readings = env.fromData(input).flatMap(new TelemetryEnvelopeParser())
+                .assignTimestampsAndWatermarks(IotBatchAnchorJob.watermarks(SETTINGS));
+        return IotBatchAnchorJob.pipeline(readings, SETTINGS, InMemoryObjectStore.sharedFactory(name),
                 InMemoryLedger.sharedFactory(name)).anchors().executeAndCollect(10);
     }
 }
