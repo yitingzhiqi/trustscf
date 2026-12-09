@@ -4,4 +4,27 @@
   not apply and when to re-check it; a suppression without a reason fails review.
 -->
 <suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+  <suppress>
+    <notes><![CDATA[
+      False positive: com.alibaba.nacos:logback-adapter is a client-side logging adapter with its own
+      version line (1.1.4). Dependency-Check maps it to the CPE of the Nacos server, so it inherits
+      CVEs of Nacos server 1.1.4 (auth bypass and similar, CVE-2021-29441, CVE-2021-29442,
+      CVE-2021-43116, CVE-2020-19676). The server we run is Nacos 3.1.1 (deploy/compose).
+      Re-check when the Nacos client (Spring Cloud Alibaba) is upgraded.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:maven/com\.alibaba\.nacos/logback-adapter@.*$</packageUrl>
+    <cpe>cpe:/a:alibaba:nacos</cpe>
+    <cpe>cpe:/a:alibaba:alibaba</cpe>
+  </suppress>
+  <suppress>
+    <notes><![CDATA[
+      Not applicable: CVE-2026-53914 is unsafe deserialization of build cache metadata in the Kotlin
+      toolchain (fixed in Kotlin 2.4.20). NVD matches every jetbrains:kotlin artifact before 2.4.20,
+      so it also flags the runtime libraries (kotlin-stdlib*, kotlin-reflect), which have no build
+      cache. We do not compile Kotlin; these jars only arrive through Spring AI. Re-check when Spring
+      Boot manages Kotlin 2.4.20 or later, then drop this entry.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:maven/org\.jetbrains\.kotlin/kotlin-(stdlib(-common|-jdk7|-jdk8)?|reflect)@.*$</packageUrl>
+    <cve>CVE-2026-53914</cve>
+  </suppress>
 </suppressions>
