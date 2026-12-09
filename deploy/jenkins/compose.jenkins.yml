@@ -1,6 +1,6 @@
 # Jenkins controller on the remote delivery host (never on a laptop, AGENTS.md 5.1).
 #   docker compose --env-file .env -f deploy/jenkins/compose.jenkins.yml up -d --build
-# Required in .env: JENKINS_ADMIN_PASSWORD, NVD_API_KEY, DOCKER_GID (getent group docker | cut -d: -f3).
+# Required in .env: JENKINS_ADMIN_PASSWORD, NVD_API_KEY, GITHUB_TOKEN, DOCKER_GID (getent group docker | cut -d: -f3).
 
 name: trustscf-jenkins
 
@@ -17,6 +17,7 @@ services:
     environment:
       JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:?set in .env}
       NVD_API_KEY: ${NVD_API_KEY:?set in .env}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:?set in .env}
       DOCKER_GID: ${DOCKER_GID:?set in .env}
       REGISTRY_MIRROR: ${REGISTRY_MIRROR:-}
     group_add:

@@ -1,5 +1,5 @@
 # Jenkins Configuration as Code. Secrets come from environment variables set by compose from .env
-# (never committed): JENKINS_ADMIN_PASSWORD, NVD_API_KEY, DOCKER_GID, REGISTRY_MIRROR (optional,
+# (never committed): JENKINS_ADMIN_PASSWORD, NVD_API_KEY, GITHUB_TOKEN, DOCKER_GID, REGISTRY_MIRROR (optional,
 # a registry prefix ending in "/"; empty means Docker Hub).
 jenkins:
   systemMessage: "TrustSCF CI (configured as code: deploy/jenkins)"
@@ -43,10 +43,18 @@ credentials:
               id: "nvd-api-key"
               description: "NVD API key for OWASP Dependency-Check"
               secret: "${NVD_API_KEY}"
+          # Read-only fine-grained token (public repositories): 5000 GitHub API calls an hour
+          # instead of 60 anonymous ones, which one branch scan already uses up.
+          - usernamePassword:
+              scope: GLOBAL
+              id: "github-readonly"
+              description: "GitHub read-only token for branch and PR scans"
+              username: "trustscf-jenkins"
+              password: "${GITHUB_TOKEN}"
 
 unclassified:
-  # Without a GitHub token the API allows 60 requests an hour. The default limiter spreads them
-  # evenly and makes a single scan sleep for minutes; only throttle when the quota is used up.
+  # The default limiter spreads API calls evenly and makes a scan sleep for minutes even with
+  # quota left; only throttle when the quota is actually used up.
   githubConfiguration:
     apiRateLimitChecker: ThrottleOnOver
   location:
@@ -62,6 +70,7 @@ jobs:
             source {
               github {
                 id('trustscf-github')
+                credentialsId('github-readonly')
                 repoOwner('yitingzhiqi')
                 repository('trustscf')
                 repositoryUrl('https://github.com/yitingzhiqi/trustscf')
