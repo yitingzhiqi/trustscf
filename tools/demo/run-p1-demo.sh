@@ -45,7 +45,13 @@ down_env() {
 }
 if [[ "${1:-}" == down ]]; then
   command -v docker >/dev/null || die "docker is required"
-  [[ -f "$WORK/pids" ]] && xargs -r kill < "$WORK/pids" 2>/dev/null || true
+  # Signal only processes that are still ours: a saved PID may have been reused by an unrelated process.
+  if [[ -f "$WORK/pids" ]]; then
+    while read -r pid; do
+      [[ "$pid" =~ ^[0-9]+$ ]] && tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$ROOT/" \
+        && kill "$pid" 2>/dev/null || true
+    done < "$WORK/pids"
+  fi
   rm -f "$WORK/pids"
   "${COMPOSE[@]}" --env-file "$(down_env)" down -v --remove-orphans
   rm -f "$WORK/secrets.env"
@@ -70,7 +76,7 @@ cleanup() {
   local status=$?
   if [[ "${KEEP:-0}" == 1 && $status == 0 ]]; then
     printf '\nKEEP=1: services and dependencies keep running (pids in %s/pids). Stop: make demo-p1-down\n' "$WORK"
-    printf '%s\n' "${PIDS[@]}" > "$WORK/pids"
+    for pid in "${PIDS[@]}"; do kill -0 "$pid" 2>/dev/null && echo "$pid"; done > "$WORK/pids"
     return
   fi
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
@@ -206,8 +212,11 @@ sed 's/^/       /' <<<"$VERIFY"
 info "[A4] iot-batch-verify: S3 original of $BATCH/$WINDOW recomputes to the on-chain root"
 
 # Needed no longer: free the memory before the business services start (按需启停).
-kill "$FLINK_PID" 2>/dev/null || true
-kill "$INGEST_PID" 2>/dev/null || true
+kill "$FLINK_PID" "$INGEST_PID" 2>/dev/null || true
+wait "$FLINK_PID" "$INGEST_PID" 2>/dev/null || true
+KEPT=()                                                  # no longer ours to signal
+for pid in "${PIDS[@]}"; do [[ "$pid" == "$FLINK_PID" || "$pid" == "$INGEST_PID" ]] || KEPT+=("$pid"); done
+PIDS=("${KEPT[@]}")
 "${COMPOSE[@]}" --env-file "$WORK/secrets.env" stop emqx >/dev/null 2>&1
 info "stopped the Flink job, iot-ingest and EMQX"
 
