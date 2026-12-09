@@ -7,6 +7,7 @@ import io.github.yitingzhiqi.trustscf.iot.api.DeviceSignatures;
 import io.github.yitingzhiqi.trustscf.iot.api.IotTopics;
 import io.github.yitingzhiqi.trustscf.iot.api.TelemetryReading;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -78,7 +79,8 @@ public final class DeviceSimulator implements AutoCloseable {
             var id = config.deviceId(i);
             var keys = state.keysFor(id);
             var client = MqttClient.builder().useMqttVersion5()
-                    .identifier(id)
+                    // Client ids are broker-wide: prefix the env so dev and CI simulators never kick each other off.
+                    .identifier(config.env() + "-" + id)
                     .serverHost(config.mqttHost())
                     .serverPort(config.mqttPort())
                     .automaticReconnectWithDefaultConfig()
@@ -131,18 +133,28 @@ public final class DeviceSimulator implements AutoCloseable {
         return new Summary(published.get(), failed.get());
     }
 
-    /** One reading per device; returns when the broker acknowledged (PUBACK) all of them. */
+    /**
+     * One reading per device; returns when the broker acknowledged (PUBACK) all of them. The
+     * sequence numbers are reserved and saved <em>before</em> publishing, so an interrupted run can
+     * skip numbers but never reuse one that may already have reached iot-ingest.
+     */
     public void publishRound() {
-        var futures = new ArrayList<CompletableFuture<?>>();
+        var readings = new ArrayList<TelemetryReading>(devices.size());
         for (var device : devices) {
             long seq = device.nextSeq().getAndIncrement();
-            var reading = device.generator().next(seq, clock.instant());
-            futures.add(publish(device, reading));
-        }
-        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).exceptionally(e -> null).join();
-        for (var device : devices) {
+            readings.add(device.generator().next(seq, clock.instant()));
             state.setNextSeq(device.id(), device.nextSeq().get());
         }
+        try {
+            state.save();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not reserve sequence numbers in " + config.stateFile(), e);
+        }
+        var futures = new ArrayList<CompletableFuture<?>>();
+        for (int i = 0; i < devices.size(); i++) {
+            futures.add(publish(devices.get(i), readings.get(i)));
+        }
+        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).exceptionally(e -> null).join();
     }
 
     private CompletableFuture<?> publish(SimulatedDevice device, TelemetryReading reading) {

@@ -59,6 +59,8 @@ class DeviceSimulatorIT {
             simulator.start();
             first = simulator.run();
         }
+        // Sequence numbers were reserved on disk before each round was sent.
+        assertThat(new DeviceStateStore(dir.resolve("state.properties")).nextSeq("DEV-000000")).isEqualTo(5);
         DeviceSimulator.Summary second;
         try (var simulator = new DeviceSimulator(config(3, 2), Clock.systemUTC())) {
             simulator.start();
@@ -86,6 +88,20 @@ class DeviceSimulatorIT {
         assertThat(ids).doesNotHaveDuplicates().containsAll(List.of(
                 "DEV-000000:1@BATCH-00000", "DEV-000000:6@BATCH-00000", "DEV-000002:6@BATCH-00001"));
         assertThat(state.nextSeq("DEV-000001")).isEqualTo(7);
+    }
+
+    @Test
+    void simulatorsOfDifferentEnvironmentsWithTheSameDeviceIdsDoNotKickEachOtherOff() throws Exception {
+        var other = SimulatorConfig.parse(new String[] {"--devices", "1", "--readings", "3", "--interval", "50ms",
+                "--env", "otherenv", "--mqtt-host", EMQX.getHost(), "--mqtt-port", String.valueOf(EMQX.getMappedPort(1883)),
+                "--ingest-url", "none", "--state-file", dir.resolve("other.properties").toString()});
+        try (var a = new DeviceSimulator(config(1, 3), Clock.systemUTC());
+                var b = new DeviceSimulator(other, Clock.systemUTC())) {
+            a.start();
+            b.start();
+            assertThat(a.run()).isEqualTo(new DeviceSimulator.Summary(3, 0));
+            assertThat(b.run()).isEqualTo(new DeviceSimulator.Summary(3, 0));
+        }
     }
 
     private static void awaitSize(List<?> list, int size) throws InterruptedException {
