@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim verify-flink test-integration-flink iot-batch-verify clean perf-jar perf-image perf-baseline
+.PHONY: help verify test-integration dev-run device-sim recon-datagen verify-flink test-integration-flink iot-batch-verify clean perf-jar perf-image perf-baseline
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -31,6 +31,11 @@ ARGS ?=
 
 device-sim: ## Run the MQTT device simulator, e.g. ARGS="--devices 20 --interval 1s" (see tools/device-sim/README.md)
 	java -jar tools/device-sim/target/device-sim-0.1.0-SNAPSHOT.jar $(ARGS)
+
+# Synthetic reconciliation documents (T107): generate, anchor the originals, inject differences, submit.
+# Build it first: ./mvnw -B -ntp -q install -DskipTests -pl tools/recon-datagen -am
+recon-datagen: ## Generate, anchor and submit synthetic reconciliation documents, e.g. ARGS="--orders 12 --run" (see tools/recon-datagen/README.md)
+	java -jar tools/recon-datagen/target/recon-datagen-0.1.0-SNAPSHOT.jar $(ARGS)
 
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)

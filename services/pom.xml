@@ -26,11 +26,13 @@
     <module>common-idempotency</module>
     <module>ledger-api</module>
     <module>ledger</module>
+    <module>reconcile-api</module>
     <module>demo-service</module>
     <module>iot-ingest-api</module>
     <module>iot-ingest</module>
     <module>gateway-edge</module>
     <module>scf-core</module>
+    <module>reconcile</module>
   </modules>
 
   <dependencyManagement>
@@ -58,6 +60,11 @@
       <dependency>
         <groupId>io.github.yitingzhiqi.trustscf</groupId>
         <artifactId>iot-ingest-api</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.yitingzhiqi.trustscf</groupId>
+        <artifactId>reconcile-api</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

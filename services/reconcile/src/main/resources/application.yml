@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: reconcile
+  # SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD come from the environment (deploy: database
+  # trustscf_reconcile, account trustscf_reconcile, see deploy/compose/mysql/init), or from Testcontainers
+  # @ServiceConnection under `make dev-run S=reconcile`. Nothing is hard-coded.
+  flyway:
+    locations: classpath:db/migration
+
+trustscf:
+  reconcile:
+    ledger:
+      # Base URL of the ledger service, e.g. http://ledger:8080 (TRUSTSCF_RECONCILE_LEDGER_BASE_URL). Required.
+      base-url: ${TRUSTSCF_RECONCILE_LEDGER_BASE_URL:}
+
+management:
+  endpoint:
+    health:
+      group:
+        # Ready when its own database answers. Only arbitration needs the ledger; it answers 503 while
+        # the ledger is down, everything else keeps working.
+        readiness:
+          include: readinessState,db

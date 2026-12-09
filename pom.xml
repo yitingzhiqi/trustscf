@@ -29,6 +29,7 @@
     <module>spikes/ledger-fisco</module>
     <module>services</module>
     <module>tools/device-sim</module>
+    <module>tools/recon-datagen</module>
   </modules>
 
   <properties>
