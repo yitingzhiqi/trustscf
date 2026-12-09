@@ -6,7 +6,17 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /** Settings under {@code trustscf.scf}. Nothing secret lives here. */
 @ConfigurationProperties("trustscf.scf")
-public record ScfProperties(@DefaultValue Ledger ledger, @DefaultValue Outbox outbox) {
+public record ScfProperties(@DefaultValue Ledger ledger, @DefaultValue Outbox outbox,
+        @DefaultValue Financing financing) {
+
+    public record Financing(@DefaultValue("5m") Duration confirmationTtl) {
+
+        public Financing {
+            if (confirmationTtl.compareTo(Duration.ofMillis(1)) < 0) {
+                throw new IllegalArgumentException("trustscf.scf.financing.confirmation-ttl must be at least 1 ms");
+            }
+        }
+    }
 
     /**
      * @param baseUrl ledger service base URL, e.g. {@code http://ledger:8080}; required

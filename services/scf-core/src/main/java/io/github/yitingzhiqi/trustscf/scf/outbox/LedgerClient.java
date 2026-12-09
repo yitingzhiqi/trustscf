@@ -1,10 +1,11 @@
 package io.github.yitingzhiqi.trustscf.scf.outbox;
 
+import io.github.yitingzhiqi.trustscf.ledger.api.AnchorRequest;
 import io.github.yitingzhiqi.trustscf.ledger.api.LedgerUnavailableException;
 import io.github.yitingzhiqi.trustscf.ledger.api.StateChangeRequest;
 
 /**
- * Hands a state change to the ledger service's accept API (T102). The ledger stores it in its own
+ * Hands an event to the ledger service's accept API (T102). The ledger stores it in its own
  * message table and takes it to the chain, so "accepted" does not mean "on chain yet".
  */
 public interface LedgerClient {
@@ -15,4 +16,7 @@ public interface LedgerClient {
      * @throws LedgerUnavailableException the ledger could not be reached or failed; retry later
      */
     long submitStateChange(StateChangeRequest request);
+
+    /** Same acceptance and error handling as {@link #submitStateChange}, deduplicated by business key and hash. */
+    long submitAnchor(AnchorRequest request);
 }

@@ -1,6 +1,6 @@
 # scf-core
 
-Orders, goods receipts and receivables with their state machines (T105); financing follows in T106.
+Orders, goods receipts, receivables and financing with their state machines (T105, T106).
 Every receivable state change is written to a local outbox in the same transaction and delivered to
 the ledger service afterwards, so a ledger outage never fails a business request
 ([ADR-0006](../../docs/adr/0006-scf-core-idempotency-and-concurrency.md)).
@@ -17,6 +17,8 @@ the ledger service afterwards, so a ledger outage never fails a business request
 | `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` | database `trustscf_scf_core`, account `trustscf_scf_core` (`deploy/compose/mysql/init/02-service-accounts.sh`, password `MYSQL_SCF_CORE_PASSWORD`) |
 | `TRUSTSCF_SCF_LEDGER_BASE_URL` | ledger service base URL; required, startup fails without it |
 | `TRUSTSCF_SCF_OUTBOX_*` | delivery settings, see `ScfProperties.Outbox` (defaults: poll 1 s, 2 s doubling to 5 min, no attempt limit, 60 s lease) |
+| `TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN` | Dedicated operator secret of at least 32 bytes. An empty value disables confirmation. Keep it with human operators and supply it over a private HTTPS connection or SSH tunnel. |
+| `trustscf.scf.financing.confirmation-ttl` | Time to confirm a prepared disbursement (default 5 minutes) |
 
 ## HTTP API
 
@@ -50,6 +52,35 @@ nothing; the same key for another command or payload is `409 SCF.REQUEST_ID_CONF
 | `SCF.ORDER_NOT_FOUND`, `SCF.RECEIVABLE_NOT_FOUND` | 404 | |
 | `COMMON.IDEMPOTENCY_KEY_MISSING` | 400 | request id malformed (`COMMON.BAD_REQUEST` when the header is absent) |
 
+### Financing
+
+Use `F = /api/scf/receivables/{receivableId}/financings` in the paths below. The application reference
+identifies one business application per receivable. Reuse its original idempotency key for retries.
+Amounts use the receivable currency. Each successful application reserves credit, and rejection releases
+the reservation. Settled principal still counts toward the receivable's lifetime limit. A receivable
+closes once at least one financing has been disbursed and all financings have settled or been rejected.
+
+| Method and path | Does | Success |
+|---|---|---|
+| `POST F` | Submit `{"applicationRef","amount"}` for a confirmed receivable with available credit | 201 financing (200 on replay) |
+| `GET F/{id}` | Read the financing, including its amount and status | 200 financing |
+| `POST F/{id}/approval` | REQUESTED → APPROVED | 200 financing |
+| `POST F/{id}/rejection` | Reject a requested, approved or pending financing and release its reservation | 200 financing |
+| `POST F/{id}/disbursement-preparation` | Prepare an approved financing for confirmation, or replace an expired preparation with a new idempotency key | 201 preparation (200 on replay), with `id`, `financingId` and `expiresAt` |
+| `POST /api/scf/internal/receivables/{receivableId}/financings/{id}/disbursement-confirmation` | An operator verifies the financing and submits `{"confirmationId":"<preparation id>"}` with the operator token as a Bearer credential before the deadline | 200 financing (DISBURSED) |
+| `POST F/{id}/settlement` | DISBURSED → SETTLED | 200 financing |
+
+| Error code | Status | Meaning |
+|---|---|---|
+| `SCF.FINANCING_NOT_FOUND` | 404 | Financing does not belong to the given receivable or does not exist |
+| `SCF.INVALID_FINANCING_AMOUNT` | 400 | Amount must be positive and within the supported precision |
+| `SCF.INSUFFICIENT_FINANCING_CREDIT` | 409 | Amount exceeds the receivable's remaining credit |
+| `SCF.DUPLICATE_FINANCING_APPLICATION` | 409 | Application reference already used on this receivable with another request key |
+| `SCF.DISBURSEMENT_CONFIRMATION_REQUIRED` | 409 | A pending preparation must exist and match the submitted confirmation id |
+| `SCF.DISBURSEMENT_CONFIRMATION_PENDING` | 409 | Current preparation has time remaining |
+| `SCF.DISBURSEMENT_CONFIRMATION_EXPIRED` | 409 | Deadline reached. Prepare again with a fresh idempotency key or reject to release credit. |
+| `COMMON.FORBIDDEN` | 403 | Operator credential is missing or invalid, or confirmation is disabled |
+
 ## To the ledger
 
 Each receivable state change becomes a `ledger_outbox` row (`business_key` = receivable number
@@ -58,3 +89,9 @@ Each receivable state change becomes a `ledger_outbox` row (`business_key` = rec
 order. `DELIVERED` means the ledger stored it (the ledger then takes it to the chain); `FAILED` means
 the ledger refused it for a business reason and needs a person; anything else stays `PENDING` and is
 retried with backoff until the ledger takes it.
+
+The financing API returns `FIN-<id>` as `financingNo`. Disbursement and settlement enqueue distinct
+anchors under `FIN-<id>:DISBURSED` and `FIN-<id>:SETTLED`. The dispatcher sends the business key and
+SHA-256 to `POST /api/ledger/anchors`, retrying each event independently by key and hash. The outbox
+retains the canonical event in `anchor_payload` for digest verification. ADR-0006 specifies the
+canonical format.

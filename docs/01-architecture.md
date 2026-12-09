@@ -7,7 +7,7 @@
 | gateway-edge | 对外入口、鉴权、限流 | Spring Cloud Gateway | Redis | P1 |
 | iot-ingest | MQTT 接入、设备签名校验、写入 Kafka、WebSocket 推送 | Spring Boot | Redis（设备状态） | P1 |
 | flink-jobs | 窗口聚合、异常检测、Merkle 批次生成 | Flink（JDK 21） | Kafka、ClickHouse | P1 |
-| scf-core | 订单、收货、应收账款、融资申请与状态机 | Spring Boot、MyBatis-Plus | MySQL、Redis | P1 |
+| scf-core | 订单、收货、应收账款、融资申请与状态机 | Spring Boot、MyBatis-Plus | MySQL | P1 |
 | reconcile | 四方对账、差异清单 | Spring Boot | MySQL | P1 |
 | ledger | LedgerService 实现，链交互，本地消息表重试补偿 | FISCO BCOS Java SDK | MySQL（消息表）、链 | P1 |
 | knowledge | 文档导入、切片、向量化、混合检索、问答 | Spring AI | Milvus、Elasticsearch、SeaweedFS（S3） | P2 |
@@ -79,6 +79,7 @@ public interface LedgerService {
 - 最终一致：链上写入不与数据库事务强绑定，采用本地消息表加重试与补偿。
 - 并发安全：同一笔应收账款、订单的状态变更用乐观锁（`version` 列，MyBatis-Plus 插件）；跨行不变量（T106 融资额度）优先用条件更新，分布式锁只在无法写成条件更新时用，且要有数据库兜底（ADR-0006）。
 - scf-core 命令幂等：`Idempotency-Key` 头即 request id，`command_log` 主键与业务更新同事务提交，重放返回原结果；应收账款状态变更写本地 `ledger_outbox`，后台任务在事务外投递 ledger 受理接口，requestId 为 `scf-core-outbox-<行 id>`，ledger 不可用或进程退出后都能补链（ADR-0006，接口见 `services/scf-core/README.md`）。
+- 融资（T106）：在 `/api/scf/receivables/{id}/financings` 下申请、审批、准备放款及结清。一个应收账款可关联多笔融资，共用 MySQL 条件更新控制的额度。运营人员核对待放款记录后，从内网提交限时确认，确认路径在 `/api/scf/internal/**` 下，需要运营专用凭据。放款和结清经 outbox 存证到 `FIN-<id>:DISBURSED` 与 `FIN-<id>:SETTLED`，原文保留在 scf-core，账本保存 SHA-256。应收账款的 `RCV-<id>` 键记录聚合状态（ADR-0006）。
 - 网关（ADR-0010）：gateway-edge 用 Spring Cloud Gateway（WebFlux）验证 HS256 JWT（`iss`、`aud`、`exp`、`sub`），`sub` 为调用方 id；按“调用方 × 上游服务”在 Redis 令牌桶限流，超限 429，Redis 故障时放行；转发前删除 `Authorization`、`Cookie`，写入 `X-Caller-Id`；`/api/*/internal/**` 不对外。
 - 降级：网关与核心链路配置限流、熔断、降级；LLM 上游故障时可切换模型或返回降级结果。
 - Agent 安全：工具白名单；高风险操作必须人工确认；工具调用幂等且全程审计；对文档内容做提示词注入防护。

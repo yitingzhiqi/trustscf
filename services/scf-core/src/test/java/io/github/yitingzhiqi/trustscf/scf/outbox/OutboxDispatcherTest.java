@@ -7,14 +7,19 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.github.yitingzhiqi.trustscf.ledger.api.AnchorRequest;
+import io.github.yitingzhiqi.trustscf.ledger.api.BusinessKey;
+import io.github.yitingzhiqi.trustscf.ledger.api.Digest;
 import io.github.yitingzhiqi.trustscf.ledger.api.LedgerUnavailableException;
 import io.github.yitingzhiqi.trustscf.ledger.api.ReceivableState;
 import io.github.yitingzhiqi.trustscf.ledger.api.StateChangeRequest;
 import io.github.yitingzhiqi.trustscf.scf.MutableClock;
+import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxMessage.DeliveryType;
 import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxMessage.Status;
 import java.time.Duration;
 import java.time.Instant;
@@ -33,8 +38,32 @@ class OutboxDispatcherTest {
             new OutboxBackoff(Duration.ofSeconds(2), Duration.ofMinutes(5)), LEASE, clock);
 
     private static OutboxMessage row(long id, int attempts, long generation) {
-        return new OutboxMessage(id, "RCV-1", ReceivableState.CREATED, ReceivableState.CONFIRMED, Status.PENDING,
-                attempts, generation, Instant.EPOCH, null, null, Instant.EPOCH);
+        return new OutboxMessage(id, "RCV-1", DeliveryType.STATE_CHANGE, ReceivableState.CREATED,
+                ReceivableState.CONFIRMED, null, Status.PENDING, attempts, generation, Instant.EPOCH, null, null,
+                Instant.EPOCH);
+    }
+
+    @Test
+    void retriesAnAnchorWithTheSameKeyAndHashAndRecordsDelivery() {
+        Instant now = clock.instant();
+        String key = "FIN-1:DISBURSED";
+        var hash = Digest.ofHex("ab".repeat(32));
+        var pending = new OutboxMessage(7, key, DeliveryType.ANCHOR, null, null, hash, Status.PENDING,
+                0, 2, now, null, null, now);
+        var retried = new OutboxMessage(7, key, DeliveryType.ANCHOR, null, null, hash, Status.PENDING,
+                1, 3, now.plusSeconds(2), "LEDGER_UNAVAILABLE", null, now);
+        when(outbox.claim(anyLong(), anyLong(), any(), any())).thenReturn(true);
+        when(ledger.submitAnchor(any())).thenThrow(new LedgerUnavailableException("down", null)).thenReturn(42L);
+
+        assertThat(dispatcher.dispatch(pending)).isFalse();
+        verify(outbox).reschedule(7, 3, now.plusSeconds(2), "LEDGER_UNAVAILABLE", "down", now);
+        clock.advance(Duration.ofSeconds(2));
+        when(outbox.markDelivered(7, 4, 42, clock.instant())).thenReturn(true);
+        assertThat(dispatcher.dispatch(retried)).isTrue();
+
+        verify(ledger, times(2)).submitAnchor(new AnchorRequest(BusinessKey.of(key), hash));
+        verify(ledger, never()).submitStateChange(any());
+        verify(outbox).markDelivered(7, 4, 42, clock.instant());
     }
 
     @Test

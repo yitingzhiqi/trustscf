@@ -18,8 +18,8 @@ import org.slf4j.LoggerFactory;
  * </ol>
  *
  * If the process dies anywhere in between, the row is still PENDING: either never claimed, or its
- * lease runs out. The next run sends it again with the same request id, which the ledger and the
- * contract deduplicate. So a state change is delivered at least once and applied at most once.
+ * lease runs out. The next run sends it again with its original deduplication key. The ledger and
+ * the contract apply each state change or anchor at most once.
  */
 public class OutboxDispatcher {
 
@@ -58,19 +58,22 @@ public class OutboxDispatcher {
         long generation = message.leaseGeneration() + 1;
         int attempts = message.attempts() + 1;
         try {
-            long ledgerMessageId = ledger.submitStateChange(message.toRequest());
+            long ledgerMessageId = switch (message.deliveryType()) {
+                case STATE_CHANGE -> ledger.submitStateChange(message.toRequest());
+                case ANCHOR -> ledger.submitAnchor(message.toAnchorRequest());
+            };
             if (!outbox.markDelivered(message.id(), generation, ledgerMessageId, clock.instant())) {
                 log.warn("Outbox row {} lost its lease before recording delivery; the ledger deduplicates the resend",
                         message.id());
             }
-            log.info("Outbox row {} ({} {} -> {}) delivered to ledger as message {}", message.id(),
-                    message.businessKey(), message.fromState(), message.toState(), ledgerMessageId);
+            log.info("Outbox row {} ({} {}) delivered to ledger as message {}", message.id(),
+                    message.deliveryType(), message.businessKey(), ledgerMessageId);
             return true;
         } catch (LedgerRejectedException e) {
             outbox.markFailed(message.id(), generation, e.errorCode(), e.getMessage(), clock.instant());
             // Needs a person: scf-core and the chain disagree. Never retried.
-            log.error("Outbox row {} ({} {} -> {}) rejected by ledger: {}", message.id(), message.businessKey(),
-                    message.fromState(), message.toState(), e.errorCode());
+            log.error("Outbox row {} ({} {}) rejected by ledger: {}", message.id(), message.deliveryType(),
+                    message.businessKey(), e.errorCode());
             return false;
         } catch (RuntimeException e) {
             // LedgerUnavailableException, or anything unexpected: keep the row and try again later.

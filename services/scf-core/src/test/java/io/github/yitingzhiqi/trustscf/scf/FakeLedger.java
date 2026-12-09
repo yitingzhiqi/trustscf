@@ -16,10 +16,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Stand-in for the ledger service's accept API ({@code POST /api/ledger/state-changes}, T102), on the
- * JDK's built-in HTTP server: scf-core may not depend on the ledger implementation (ADR-005). Like the
- * real one it deduplicates by (business key, request id) and answers 202 with a message id; it can be
- * switched "down" (503) to simulate an outage.
+ * Stand-in for the ledger service's accept API (T102), on the JDK's built-in HTTP server.
+ * State changes deduplicate by key and request id, anchors by key and hash. The server can be
+ * switched to 503 to simulate an outage.
  */
 public final class FakeLedger implements AutoCloseable {
 
@@ -27,11 +26,15 @@ public final class FakeLedger implements AutoCloseable {
     public record Received(String businessKey, String requestId, String from, String to) {
     }
 
-    private static final Pattern FIELD = Pattern.compile("\"(businessKey|requestId|from|to)\"\\s*:\\s*\"([^\"]*)\"");
+    public record ReceivedAnchor(String businessKey, String hash) {
+    }
+
+    private static final Pattern FIELD = Pattern.compile("\"(businessKey|requestId|from|to|hash)\"\\s*:\\s*\"([^\"]*)\"");
 
     private final HttpServer server;
     private final Map<String, Long> messageIds = new HashMap<>();
     private final List<Received> accepted = new ArrayList<>();
+    private final List<ReceivedAnchor> anchors = new ArrayList<>();
     private final AtomicInteger calls = new AtomicInteger();
     private volatile boolean down;
 
@@ -41,7 +44,8 @@ public final class FakeLedger implements AutoCloseable {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        server.createContext("/api/ledger/state-changes", this::handle);
+        server.createContext("/api/ledger/state-changes", exchange -> handle(exchange, false));
+        server.createContext("/api/ledger/anchors", exchange -> handle(exchange, true));
         server.start();
     }
 
@@ -61,14 +65,19 @@ public final class FakeLedger implements AutoCloseable {
         return List.copyOf(accepted);
     }
 
+    public synchronized List<ReceivedAnchor> anchors() {
+        return List.copyOf(anchors);
+    }
+
     public synchronized void reset() {
         messageIds.clear();
         accepted.clear();
+        anchors.clear();
         calls.set(0);
         down = false;
     }
 
-    private void handle(HttpExchange exchange) throws IOException {
+    private void handle(HttpExchange exchange, boolean anchor) throws IOException {
         calls.incrementAndGet();
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         if (down) {
@@ -83,12 +92,18 @@ public final class FakeLedger implements AutoCloseable {
         long id;
         boolean duplicate;
         synchronized (this) {
-            String key = fields.get("businessKey") + "|" + fields.get("requestId");
+            String businessKey = fields.get("businessKey");
+            String key = anchor ? "anchor|" + businessKey + "|" + fields.get("hash")
+                    : "state|" + businessKey + "|" + fields.get("requestId");
             duplicate = messageIds.containsKey(key);
             if (!duplicate) {
                 messageIds.put(key, (long) messageIds.size() + 1);
-                accepted.add(new Received(fields.get("businessKey"), fields.get("requestId"), fields.get("from"),
-                        fields.get("to")));
+                if (anchor) {
+                    anchors.add(new ReceivedAnchor(businessKey, fields.get("hash")));
+                } else {
+                    accepted.add(new Received(businessKey, fields.get("requestId"), fields.get("from"),
+                            fields.get("to")));
+                }
             }
             id = messageIds.get(key);
         }

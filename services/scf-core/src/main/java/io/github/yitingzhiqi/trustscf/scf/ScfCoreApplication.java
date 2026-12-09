@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 
 /**
- * scf-core: orders, goods receipts and receivables (T105); financing follows in T106.
+ * scf-core: orders, goods receipts, receivables and financing.
  * Receivable state changes reach the ledger through a local outbox (ADR-0006).
  */
 @SpringBootApplication
