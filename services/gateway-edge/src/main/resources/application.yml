@@ -1,0 +1,67 @@
+spring:
+  application:
+    name: gateway-edge
+  # Redis address comes from the environment (SPRING_DATA_REDIS_HOST, ...) or, with
+  # `make dev-run S=gateway-edge`, from Testcontainers @ServiceConnection.
+  data:
+    redis:
+      # Fail fast: a slow Redis must not stall every API call (the limiter then fails open, ADR-010).
+      timeout: ${GATEWAY_REDIS_TIMEOUT:500ms}
+      connect-timeout: ${GATEWAY_REDIS_CONNECT_TIMEOUT:500ms}
+
+server:
+  error:
+    include-stacktrace: never
+    include-message: never
+
+trustscf:
+  gateway:
+    jwt:
+      # Base64, >= 256 bits. Required; there is deliberately no default (ADR-010).
+      secret: ${GATEWAY_JWT_SECRET:}
+      issuer: ${GATEWAY_JWT_ISSUER:trustscf-dev}
+      audience: ${GATEWAY_JWT_AUDIENCE:trustscf-api}
+    rate-limit:
+      replenish-rate: ${GATEWAY_RATE_LIMIT_PER_SECOND:20}
+      burst-capacity: ${GATEWAY_RATE_LIMIT_BURST:40}
+      key-prefix: ${GATEWAY_RATE_LIMIT_KEY_PREFIX:trustscf:gateway-edge}
+    # Public APIs only. Upstream addresses come from the environment; the defaults are the
+    # service names used by compose and Kubernetes DNS.
+    routes:
+      scf-core:
+        path: /api/scf/**
+        uri: ${SCF_CORE_URI:http://scf-core:8080}
+      reconcile:
+        path: /api/reconcile/**
+        uri: ${RECONCILE_URI:http://reconcile:8080}
+      ledger:
+        path: /api/ledger/**
+        uri: ${LEDGER_URI:http://ledger:8080}
+
+management:
+  # Same conventions as common-web (ADR-005), which this reactive service cannot use directly.
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
+        add-additional-paths: true
+  health:
+    # The rate limiter fails open when Redis is down (ADR-010), so Redis must not take the only
+    # public entry point out of rotation. Redis is monitored on its own.
+    redis:
+      enabled: false
+
+logging:
+  level:
+    # At DEBUG this logger prints every forwarded header (Cookie, API keys, ...). Pinned to INFO
+    # so that turning on DEBUG for org.springframework.cloud.gateway while debugging cannot leak
+    # them; a more specific logger level always wins (T108: sensitive headers stay out of logs).
+    org.springframework.cloud.gateway.filter.headers.observation: INFO
+    # Never enable reactor-netty wiretap (spring.cloud.gateway.server.webflux.httpclient.wiretap)
+    # outside a throwaway environment: it dumps raw requests, tokens included.

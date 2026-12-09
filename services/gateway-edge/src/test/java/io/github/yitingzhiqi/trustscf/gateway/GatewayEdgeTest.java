@@ -1,0 +1,250 @@
+package io.github.yitingzhiqi.trustscf.gateway;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+/**
+ * The whole gateway against stub upstreams, without Redis (rate limiting is replaced by an
+ * in-memory limiter here and tested on real Redis in {@code GatewayEdgeRedisIT}).
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        // Prove that even at DEBUG, Spring's own request logging does not print tokens.
+        "logging.level.org.springframework.security=DEBUG",
+        "logging.level.org.springframework.cloud.gateway=DEBUG",
+        "logging.level.org.springframework.web=DEBUG"})
+@Import(GatewayEdgeTest.LimiterConfig.class)
+@ExtendWith(OutputCaptureExtension.class)
+class GatewayEdgeTest {
+
+    static final int ALLOWANCE = 5;
+
+    static final StubUpstream SCF = new StubUpstream("scf-core");
+    static final StubUpstream RECONCILE = new StubUpstream("reconcile");
+    static final StubUpstream LEDGER = new StubUpstream("ledger");
+    /** Nothing listens here: the route's upstream is down. */
+    static final String DOWN_UPSTREAM = deadAddress();
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class LimiterConfig {
+        @Bean
+        @Primary
+        InMemoryRateLimiter inMemoryRateLimiter() {
+            return new InMemoryRateLimiter(ALLOWANCE);
+        }
+    }
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("trustscf.gateway.jwt.secret", () -> TestTokens.SECRET);
+        registry.add("trustscf.gateway.jwt.issuer", () -> TestTokens.ISSUER);
+        registry.add("trustscf.gateway.routes.scf-core.uri", SCF::uri);
+        registry.add("trustscf.gateway.routes.reconcile.uri", RECONCILE::uri);
+        registry.add("trustscf.gateway.routes.ledger.uri", LEDGER::uri);
+        registry.add("trustscf.gateway.routes.down.path", () -> "/api/down/**");
+        registry.add("trustscf.gateway.routes.down.uri", () -> DOWN_UPSTREAM);
+        registry.add("trustscf.gateway.routes.nohost.path", () -> "/api/nohost/**");
+        registry.add("trustscf.gateway.routes.nohost.uri", () -> "http://no-such-service.invalid:8080");
+    }
+
+    private static String deadAddress() {
+        try (var socket = new java.net.ServerSocket(0)) {
+            return "http://127.0.0.1:" + socket.getLocalPort();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @AfterAll
+    static void stopUpstreams() {
+        SCF.close();
+        RECONCILE.close();
+        LEDGER.close();
+    }
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    InMemoryRateLimiter limiter;
+
+    GatewayClient client;
+
+    @BeforeEach
+    void setUp() {
+        client = new GatewayClient(port);
+        limiter.used.clear();
+    }
+
+    // ---- routing ----------------------------------------------------------------------------
+
+    @Test
+    void routesEachPublicPrefixToItsServiceWithThePathUnchanged() throws Exception {
+        var token = TestTokens.valid("partner-a");
+        assertThat(client.getAs(token, "/api/scf/receivables/42?page=1").body())
+                .contains("\"service\":\"scf-core\"", "\"path\":\"/api/scf/receivables/42?page=1\"");
+        assertThat(client.getAs(token, "/api/reconcile/batches").body()).contains("\"service\":\"reconcile\"");
+        assertThat(client.getAs(token, "/api/ledger/anchors/abc").body()).contains("\"service\":\"ledger\"");
+    }
+
+    @Test
+    void unknownApiPrefixIs404AndNothingElseIsExposed() throws Exception {
+        var token = TestTokens.valid("partner-a");
+        var notFound = client.getAs(token, "/api/unknown/x", "X-Request-Id", "req-404");
+        assertThat(notFound.statusCode()).isEqualTo(404);
+        assertThat(notFound.body()).contains("\"code\":\"COMMON.NOT_FOUND\"", "\"requestId\":\"req-404\"");
+        // Paths outside /api are denied, even with a valid token (no accidental exposure).
+        assertThat(client.getAs(token, "/actuator/env").statusCode()).isEqualTo(403);
+        assertThat(client.get("/actuator/env").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void unreachableUpstreamIs503WithoutRevealingItsAddress() throws Exception {
+        var response = client.getAs(TestTokens.valid("partner-a"), "/api/down/x", "X-Request-Id", "req-503");
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(response.body()).contains("\"code\":\"COMMON.DEPENDENCY_UNAVAILABLE\"", "\"requestId\":\"req-503\"")
+                .doesNotContain("127.0.0.1", "Connection refused");
+        assertThat(response.headers().firstValue("X-Request-Id")).hasValue("req-503");
+
+        var noHost = client.getAs(TestTokens.valid("partner-a"), "/api/nohost/x");
+        assertThat(noHost.statusCode()).isEqualTo(503);
+        assertThat(noHost.body()).contains("\"code\":\"COMMON.DEPENDENCY_UNAVAILABLE\"").doesNotContain("invalid");
+    }
+
+    @Test
+    void internalEndpointsAreNeverForwarded() throws Exception {
+        var before = SCF.hits();
+        var response = client.getAs(TestTokens.valid("partner-a"), "/api/scf/internal/anything");
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.body()).contains("\"code\":\"COMMON.FORBIDDEN\"");
+        assertThat(SCF.hits()).isEqualTo(before);
+    }
+
+    @Test
+    void probesAreOpenWithoutAToken() throws Exception {
+        for (var path : new String[] {"/livez", "/readyz", "/actuator/health/liveness", "/actuator/health/readiness"}) {
+            var response = client.get(path);
+            assertThat(response.statusCode()).as(path).isEqualTo(200);
+            assertThat(response.body()).as(path).contains("\"status\":\"UP\"").doesNotContain("components");
+        }
+    }
+
+    // ---- identity headers -------------------------------------------------------------------
+
+    @Test
+    void upstreamGetsTheVerifiedCallerAndNeverTheToken() throws Exception {
+        var body = client.getAs(TestTokens.valid("partner-a"), "/api/scf/x",
+                "X-Caller-Id", "someone-else", "X-Request-Id", "req-123", "Cookie", "session=abc").body();
+        assertThat(body).contains("\"caller\":\"partner-a\"", "\"authorization\":\"\"", "\"cookie\":\"\"",
+                "\"requestId\":\"req-123\"");
+    }
+
+    @Test
+    void requestIdIsGeneratedWhenMissingOrMalformedAndReturnedToTheClient() throws Exception {
+        var response = client.getAs(TestTokens.valid("partner-a"), "/api/scf/x", "X-Request-Id", "bad id\twith tab");
+        var id = response.headers().firstValue("X-Request-Id").orElseThrow();
+        assertThat(id).matches("[0-9a-f-]{36}");
+        assertThat(response.body()).contains("\"requestId\":\"" + id + "\"");
+    }
+
+    // ---- authentication ---------------------------------------------------------------------
+
+    @Test
+    void missingTokenIs401InThePlatformErrorFormat() throws Exception {
+        var before = SCF.hits();
+        var response = client.get("/api/scf/x", "X-Request-Id", "req-401");
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(response.headers().firstValue("WWW-Authenticate")).hasValue("Bearer");
+        assertThat(response.headers().firstValue("Content-Type")).hasValue("application/problem+json");
+        assertThat(response.body()).contains("\"status\":401", "\"code\":\"COMMON.UNAUTHORIZED\"",
+                "\"requestId\":\"req-401\"");
+        assertThat(SCF.hits()).isEqualTo(before);
+    }
+
+    @Test
+    void rejectsEveryKindOfBadToken() throws Exception {
+        var otherKey = "another-key-that-is-at-least-32-bytes!".getBytes(StandardCharsets.UTF_8);
+        var past = Date.from(Instant.now().minusSeconds(600));
+        var bad = new String[] {
+            "not-a-jwt",
+            TestTokens.sign(otherKey, b -> b),                                       // wrong signature
+            TestTokens.sign(TestTokens.KEY, b -> b.expirationTime(past)),            // expired
+            TestTokens.sign(TestTokens.KEY, b -> b.expirationTime(null)),            // never expires
+            TestTokens.sign(TestTokens.KEY, b -> b.issuer("someone-else")),          // wrong issuer
+            TestTokens.sign(TestTokens.KEY, b -> b.audience("other-api")),           // wrong audience
+            TestTokens.sign(TestTokens.KEY, b -> b.subject(null)),                   // no caller
+            TestTokens.sign(TestTokens.KEY, b -> b.subject("evil\ncaller")),         // caller id not plain
+            TestTokens.unsigned("partner-a"),                                        // alg: none
+        };
+        var before = SCF.hits();
+        for (var token : bad) {
+            var response = client.getAs(token, "/api/scf/x");
+            assertThat(response.statusCode()).as(token).isEqualTo(401);
+            // The client is not told why: no hint for someone probing tokens.
+            assertThat(response.body()).as(token).doesNotContain("expired", "signature", "aud", "iss");
+        }
+        assertThat(SCF.hits()).isEqualTo(before);
+    }
+
+    @Test
+    void tokenInTheQueryStringIsNotAccepted() throws Exception {
+        var response = client.get("/api/scf/x?access_token=" + TestTokens.valid("partner-a"));
+        assertThat(response.statusCode()).isEqualTo(401);
+    }
+
+    // ---- rate limiting wiring ---------------------------------------------------------------
+
+    @Test
+    void overTheLimitIs429PerCallerAndDoesNotReachUpstream() throws Exception {
+        var a = TestTokens.valid("partner-a");
+        for (int i = 0; i < ALLOWANCE; i++) {
+            assertThat(client.getAs(a, "/api/scf/x").statusCode()).isEqualTo(200);
+        }
+        var before = SCF.hits();
+        assertThat(client.getAs(a, "/api/scf/x").statusCode()).isEqualTo(429);
+        assertThat(SCF.hits()).isEqualTo(before);
+        // Another caller has its own budget.
+        assertThat(client.getAs(TestTokens.valid("partner-b"), "/api/scf/x").statusCode()).isEqualTo(200);
+        assertThat(limiter.used).containsOnlyKeys("trustscf:gateway-edge:caller:partner-a",
+                "trustscf:gateway-edge:caller:partner-b");
+    }
+
+    // ---- logging ----------------------------------------------------------------------------
+
+    @Test
+    void tokensAndSensitiveHeadersNeverReachTheLogs(CapturedOutput output) throws Exception {
+        var good = TestTokens.valid("partner-log");
+        var bad = TestTokens.sign("another-key-that-is-at-least-32-bytes!".getBytes(StandardCharsets.UTF_8), b -> b);
+        client.getAs(good, "/api/scf/logged", "Cookie", "session=cookie-secret-value", "X-Api-Key", "api-key-secret");
+        client.getAs(bad, "/api/scf/logged");
+        client.get("/api/scf/logged?access_token=" + good);
+
+        var logs = output.getAll();
+        assertThat(logs).contains("\"message\":\"access\"", "partner-log");
+        for (var secret : new String[] {good, bad, signature(good), signature(bad), "cookie-secret-value",
+                "api-key-secret"}) {
+            assertThat(logs).doesNotContain(secret);
+        }
+    }
+
+    private static String signature(String jwt) {
+        return jwt.substring(jwt.lastIndexOf('.') + 1);
+    }
+}
