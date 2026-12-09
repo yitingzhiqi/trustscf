@@ -43,13 +43,15 @@ down_env() {
     DEMO_MYSQL_RECONCILE_PASSWORD DEMO_S3_ACCESS_KEY DEMO_S3_SECRET_KEY DEMO_CLICKHOUSE_PASSWORD > "$f"
   echo "$f"
 }
+# Process start time in clock ticks since boot: with the PID it identifies one process for good.
+start_time() { [[ -r "/proc/$1/stat" ]] && sed 's/.*) //' "/proc/$1/stat" | cut -d' ' -f20; }
 if [[ "${1:-}" == down ]]; then
   command -v docker >/dev/null || die "docker is required"
-  # Signal only processes that are still ours: a saved PID may have been reused by an unrelated process.
+  # Signal only processes that are still ours: a saved PID may have been reused, so the kernel start time
+  # (field 22 of /proc/<pid>/stat) saved with it must match too.
   if [[ -f "$WORK/pids" ]]; then
-    while read -r pid; do
-      [[ "$pid" =~ ^[0-9]+$ ]] && tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$ROOT/" \
-        && kill "$pid" 2>/dev/null || true
+    while read -r pid started; do
+      [[ "$pid" =~ ^[0-9]+$ && -n "$started" && "$(start_time "$pid")" == "$started" ]] && kill "$pid" 2>/dev/null || true
     done < "$WORK/pids"
   fi
   rm -f "$WORK/pids"
@@ -76,7 +78,7 @@ cleanup() {
   local status=$?
   if [[ "${KEEP:-0}" == 1 && $status == 0 ]]; then
     printf '\nKEEP=1: services and dependencies keep running (pids in %s/pids). Stop: make demo-p1-down\n' "$WORK"
-    for pid in "${PIDS[@]}"; do kill -0 "$pid" 2>/dev/null && echo "$pid"; done > "$WORK/pids"
+    for pid in "${PIDS[@]}"; do kill -0 "$pid" 2>/dev/null && echo "$pid $(start_time "$pid")"; done > "$WORK/pids"
     return
   fi
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
