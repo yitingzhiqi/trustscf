@@ -37,6 +37,14 @@ device-sim: ## Run the MQTT device simulator, e.g. ARGS="--devices 20 --interval
 recon-datagen: ## Generate, anchor and submit synthetic reconciliation documents, e.g. ARGS="--orders 12 --run" (see tools/recon-datagen/README.md)
 	java -jar tools/recon-datagen/target/recon-datagen-0.1.0-SNAPSHOT.jar $(ARGS)
 
+# P1 end-to-end demo (T109): throwaway dependencies + services, the whole story, two tampering checks.
+# Cloud session or a remote host with ~5 GB free, never a laptop. Needs JAVA21_HOME too. See docs/demo/p1.md.
+demo-p1: ## Run the P1 end-to-end demo with throwaway dependencies (KEEP=1 leaves it running; see docs/demo/p1.md)
+	MVN=$(MVN) JAVA21_HOME=$(JAVA21_HOME) tools/demo/run-p1-demo.sh
+
+demo-p1-down: ## Stop what KEEP=1 make demo-p1 left running and delete its containers
+	MVN=$(MVN) tools/demo/run-p1-demo.sh down
+
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)
 # flink-jobs/ holds the real jobs (T104); the T007 spike still builds with FLINK_POM=spikes/flink-job/pom.xml.

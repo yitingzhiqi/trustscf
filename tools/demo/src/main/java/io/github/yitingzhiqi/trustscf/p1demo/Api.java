@@ -1,0 +1,85 @@
+package io.github.yitingzhiqi.trustscf.p1demo;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Set;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * JSON over the JDK HTTP client, the way the demo calls every service. A reply whose status is not in the
+ * expected set ends the demo with the service's error code, so a broken step is never printed as success.
+ */
+final class Api {
+
+    static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final Duration TIMEOUT = Duration.ofSeconds(30);
+
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+
+    /** One answer: status, the {@code Idempotent-Replayed} header and the parsed body (empty object if none). */
+    record Reply(int status, boolean replayed, JsonNode body) {
+    }
+
+    /**
+     * POST a command.
+     *
+     * @param idempotencyKey sent as {@code Idempotency-Key}; null for APIs that dedupe on the body instead
+     * @param bearer         operator credential for internal endpoints; null everywhere else. Never printed.
+     */
+    Reply post(URI uri, String idempotencyKey, Object body, String bearer, Set<Integer> expected) {
+        var builder = HttpRequest.newBuilder(uri).timeout(TIMEOUT).header("Content-Type", "application/json")
+                .POST(body == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+        if (idempotencyKey != null) {
+            builder.header("Idempotency-Key", idempotencyKey);
+        }
+        if (bearer != null) {
+            builder.header("Authorization", "Bearer " + bearer);
+        }
+        return send(builder.build(), expected);
+    }
+
+    Reply get(URI uri, Set<Integer> expected) {
+        return send(HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build(), expected);
+    }
+
+    private Reply send(HttpRequest request, Set<Integer> expected) {
+        HttpResponse<String> response;
+        try {
+            response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new DemoException("Cannot reach " + request.uri() + ": " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new DemoException("Interrupted while calling " + request.uri(), e);
+        }
+        JsonNode body = response.body() == null || response.body().isBlank()
+                ? JSON.createObjectNode() : JSON.readTree(response.body());
+        if (!expected.contains(response.statusCode())) {
+            throw new DemoException(request.method() + " " + request.uri().getPath() + " answered HTTP "
+                    + response.statusCode() + " " + body.path("code").asString("") + " "
+                    + body.path("detail").asString(""));
+        }
+        boolean replayed = response.headers().firstValue("Idempotent-Replayed").map("true"::equalsIgnoreCase)
+                .orElse(false);
+        return new Reply(response.statusCode(), replayed, body);
+    }
+
+    /** A step failed; the message says which call and what the service answered. */
+    static final class DemoException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        DemoException(String message) {
+            super(message);
+        }
+
+        DemoException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}
