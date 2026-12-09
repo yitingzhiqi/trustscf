@@ -52,6 +52,17 @@ class SensitiveDataMaskerTest {
         assertThat(masked).doesNotContain("t-123", "abc");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{\"password\":\"start\\\"synthetic-secret\"}",
+        "{\"password\":\"back\\\\slash-synthetic-secret\"}",
+        "raw {\\\"token\\\":\\\"a\\\\\\\"synthetic-secret\\\"}",
+        "{'secret': 'it\\'s synthetic-secret'}",
+        "token=\"unterminated synthetic-secret"})
+    void escapedCharactersInsideQuotedValuesDoNotLeakTheRest(String text) {
+        assertThat(SensitiveDataMasker.maskText(text)).doesNotContain("synthetic-secret");
+    }
+
     @Test
     void masksBearerTokens() {
         assertThat(SensitiveDataMasker.maskText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig"))
