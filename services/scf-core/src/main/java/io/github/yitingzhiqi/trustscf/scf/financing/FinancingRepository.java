@@ -1,15 +1,20 @@
 package io.github.yitingzhiqi.trustscf.scf.financing;
 
+import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
+import io.github.yitingzhiqi.trustscf.scf.ScfErrorCode;
 import io.github.yitingzhiqi.trustscf.scf.financing.Financing.Status;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Optional;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 @Repository
 class FinancingRepository {
+
+    private static final String APPLICATION_KEY = "uk_financing_application";
 
     private final JdbcClient jdbc;
 
@@ -45,8 +50,10 @@ class FinancingRepository {
                 .update();
     }
 
-    boolean applicationExists(long receivableId, String applicationRef) {
-        return jdbc.sql("SELECT id FROM financing WHERE receivable_id = :receivableId AND application_ref = :ref")
+    /** A current read for requests that could not reserve credit and will not try the insert. */
+    boolean applicationExistsAfterFailedReservation(long receivableId, String applicationRef) {
+        return jdbc.sql("""
+                SELECT id FROM financing WHERE receivable_id = :receivableId AND application_ref = :ref FOR SHARE""")
                 .param("receivableId", receivableId)
                 .param("ref", applicationRef)
                 .query(Long.class)
@@ -66,15 +73,25 @@ class FinancingRepository {
     }
 
     void insert(long id, long receivableId, String applicationRef, BigDecimal amount, Instant now) {
-        jdbc.sql("""
-                INSERT INTO financing (id, receivable_id, application_ref, amount, status, created_at, updated_at)
-                VALUES (:id, :receivableId, :ref, :amount, 'REQUESTED', :now, :now)""")
-                .param("id", id)
-                .param("receivableId", receivableId)
-                .param("ref", applicationRef)
-                .param("amount", amount)
-                .param("now", Timestamp.from(now))
-                .update();
+        try {
+            jdbc.sql("""
+                    INSERT INTO financing (id, receivable_id, application_ref, amount, status, created_at, updated_at)
+                    VALUES (:id, :receivableId, :ref, :amount, 'REQUESTED', :now, :now)""")
+                    .param("id", id)
+                    .param("receivableId", receivableId)
+                    .param("ref", applicationRef)
+                    .param("amount", amount)
+                    .param("now", Timestamp.from(now))
+                    .update();
+        } catch (DuplicateKeyException e) {
+            // MySQL ends duplicate-key errors with the quoted index name, optionally qualified.
+            String detail = e.getMostSpecificCause().getMessage();
+            if (detail != null && (detail.endsWith("'" + APPLICATION_KEY + "'")
+                    || detail.endsWith("." + APPLICATION_KEY + "'"))) {
+                throw new BusinessException(ScfErrorCode.DUPLICATE_FINANCING_APPLICATION);
+            }
+            throw e;
+        }
     }
 
     Optional<Financing> find(long receivableId, long id) {

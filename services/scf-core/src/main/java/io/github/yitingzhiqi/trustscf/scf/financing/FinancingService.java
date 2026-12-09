@@ -74,20 +74,11 @@ public class FinancingService {
         long id = IdWorker.getId();
         return commands.execute(requestId, APPLY, id, CommandLog.fingerprint(APPLY, receivableId, applicationRef,
                 principal), () -> {
-                    boolean reserved = financings.reserve(receivableId, principal);
-                    if (financings.applicationExists(receivableId, applicationRef)) {
-                        throw new BusinessException(ScfErrorCode.DUPLICATE_FINANCING_APPLICATION);
+                    if (!financings.reserve(receivableId, principal)) {
+                        throw new BusinessException(applicationFailure(receivableId, applicationRef));
                     }
+                    financings.insert(id, receivableId, applicationRef, principal, now());
                     var status = receivables.find(receivableId).getStatus();
-                    if (!reserved) {
-                        if (status != ReceivableStatus.CONFIRMED && status != ReceivableStatus.FINANCING_REQUESTED
-                                && status != ReceivableStatus.FINANCED) {
-                            throw new BusinessException(ScfErrorCode.ILLEGAL_TRANSITION);
-                        }
-                        throw new BusinessException(ScfErrorCode.INSUFFICIENT_FINANCING_CREDIT);
-                    }
-                    Instant now = now();
-                    financings.insert(id, receivableId, applicationRef, principal, now);
                     if (status == ReceivableStatus.CONFIRMED) {
                         receivables.transition(receivableId, ReceivableStatus.FINANCING_REQUESTED);
                     }
@@ -140,7 +131,7 @@ public class FinancingService {
                 confirmationId), () -> {
                     var financing = lockFinancing(receivableId, id);
                     if (financing.status() != Status.PENDING_CONFIRMATION
-                            || financing.currentConfirmationId() != confirmationId) {
+                            || !Long.valueOf(confirmationId).equals(financing.currentConfirmationId())) {
                         throw new BusinessException(ScfErrorCode.DISBURSEMENT_CONFIRMATION_REQUIRED);
                     }
                     Instant now = now();
@@ -175,6 +166,16 @@ public class FinancingService {
     public DisbursementConfirmation findConfirmation(long financingId, long id) {
         return financings.findConfirmation(financingId, id)
                 .orElseThrow(() -> new BusinessException(ScfErrorCode.DISBURSEMENT_CONFIRMATION_NOT_FOUND));
+    }
+
+    private ScfErrorCode applicationFailure(long receivableId, String applicationRef) {
+        if (financings.applicationExistsAfterFailedReservation(receivableId, applicationRef)) {
+            return ScfErrorCode.DUPLICATE_FINANCING_APPLICATION;
+        }
+        return switch (receivables.find(receivableId).getStatus()) {
+            case CONFIRMED, FINANCING_REQUESTED, FINANCED -> ScfErrorCode.INSUFFICIENT_FINANCING_CREDIT;
+            case CREATED, CANCELLED, SETTLED -> ScfErrorCode.ILLEGAL_TRANSITION;
+        };
     }
 
     private Financing lockFinancing(long receivableId, long id) {
