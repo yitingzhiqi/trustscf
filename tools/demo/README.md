@@ -14,7 +14,7 @@ Driver options (normally passed by the script): `--scf-url`, `--reconcile-url`, 
 The operator token comes from `TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN` in the environment, never from an argument.
 
 Script knobs: `KEEP=1` (leave everything running; stop with `make demo-p1-down`), `SKIP_BUILD=1`,
-`BATCH`, `DEVICES` (default 3), `READINGS` (default 90, one per second; keep it above 70 so a 1-minute window
+`DEVICES` (default 3; all devices ride in shipment batch `BATCH-00000`), `READINGS` (default 90, one per second; keep it above 70 so a 1-minute window
 closes), `DEMO_WORK` (logs and state, default `target/demo-p1`).
 
 Tests: `./mvnw -pl tools/demo -am verify` (configuration, request building, document chain, tampering,

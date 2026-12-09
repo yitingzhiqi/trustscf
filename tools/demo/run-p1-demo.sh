@@ -21,7 +21,7 @@ WORK=${DEMO_WORK:-$ROOT/target/demo-p1}
 MVN=${MVN:-$ROOT/mvnw}
 JAVA21_HOME=${JAVA21_HOME:-${JAVA_HOME:-}}
 IOT_ENV=dev
-BATCH=${BATCH:-BATCH-00000}
+BATCH=BATCH-00000                 # device-sim numbers batches BATCH-00000, BATCH-00001, ...; all devices go to the first
 DEVICES=${DEVICES:-3}
 READINGS=${READINGS:-90}          # one per second per device: spans at least one closed 1-minute window
 COMPOSE=(docker compose -f "$DEMO/compose.yml")
@@ -116,7 +116,10 @@ say "1. Throwaway dependencies (MySQL, Redis, Kafka, EMQX, SeaweedFS, ClickHouse
 "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create \
   --if-not-exists --topic "$IOT_ENV.trustscf.iot.telemetry" --partitions 1 --replication-factor 1 >/dev/null 2>&1 \
   || die "could not create the Kafka topic"
-ch() { curl -fsS "http://127.0.0.1:18123/?database=trustscf" -u "trustscf:$DEMO_CLICKHOUSE_PASSWORD" --data-binary "$1"; }
+ch() { # credentials through a curl config on stdin, never the command line (/proc/<pid>/cmdline)
+  printf 'user = "trustscf:%s"\n' "$DEMO_CLICKHOUSE_PASSWORD" | \
+    curl -fsS -K - "http://127.0.0.1:18123/?database=trustscf" --data-binary "$1"
+}
 ch "$(cat "$ROOT/flink-jobs/src/main/resources/clickhouse/iot_telemetry_raw.sql")"
 ch "$(cat "$ROOT/flink-jobs/src/main/resources/clickhouse/iot_batch_anchor.sql")"
 info "all healthy; topic $IOT_ENV.trustscf.iot.telemetry and ClickHouse tables created"
