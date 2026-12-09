@@ -27,6 +27,7 @@
     <module>spikes/version-matrix</module>
     <module>spikes/libs-compat</module>
     <module>spikes/ledger-fisco</module>
+    <module>services</module>
   </modules>
 
   <properties>

@@ -14,6 +14,8 @@
 | risk-agent | 风控 Agent、工具调用、人工确认、审计 | Spring AI、MCP | MySQL | P3 |
 | llm-gateway | 多模型路由、限流、熔断、缓存、脱敏、计费 | Spring Cloud Gateway、Spring AI | Redis、MySQL | P4 |
 
+P1 服务的边界、各自拥有的数据、同步/异步通信方式见 ADR-005（`docs/adr/0005-service-boundaries.md`）。每个服务以 `services/pom.xml` 为父工程，按需引入公共模块：`common-core`（错误码、日志脱敏）、`common-web`（统一错误响应、请求 id、健康检查约定）、`common-idempotency`（幂等键：Redis + 唯一索引）。`services/demo-service` 是起步模板。
+
 P2、P3 阶段业务服务通过 `ModelClient` 抽象调用模型，P4 切换为经 llm-gateway 调用，业务代码不改。
 
 ## 2. 主数据流
@@ -70,7 +72,9 @@ public interface LedgerService {
 
 ## 5. 关键机制
 
-- 幂等：外部入口使用幂等键；上游重复推送用 Redis 分布式锁加唯一索引双重保障。
+- 幂等：外部入口使用幂等键（`Idempotency-Key` 头 + `@Idempotent`）；Redis 两阶段占位挡并发重复，业务事务内的 `idempotency_record` 唯一索引兜底（ADR-005）。
+- 错误与日志：所有服务返回统一错误格式（RFC 9457 + `code` + `requestId`）；日志为 ECS JSON，带 `requestId`，字符串字段统一脱敏（ADR-005）。
+- 服务边界：每个服务独立库与独立账号；构建期 enforcer 禁止服务依赖其他服务实现（ADR-005）。
 - 最终一致：链上写入不与数据库事务强绑定，采用本地消息表加重试与补偿。
 - 并发安全：同一笔应收账款的状态变更使用乐观锁或分布式锁，防止超额融资与重复入账。
 - 降级：网关与核心链路配置限流、熔断、降级；LLM 上游故障时可切换模型或返回降级结果。
@@ -80,10 +84,11 @@ public interface LedgerService {
 
 - 依赖：全部部署在远程环境，不在本机运行；Docker Compose 按 profile 分组（base、data），通过 docker context 或 SSH 隧道操作远程主机。
 - 本机：只运行 IDE、代理、被开发服务（连接远程依赖）与单元测试。
+- 调试：服务先在云端临时容器里连同 Testcontainers 依赖一起跑（`make dev-run S=<服务>`），需要真实链或常驻依赖时再到 dev-aws，见 `docs/cloud-debugging.md`。
 - 交付：Jenkins（远程）构建镜像并通过 Helm 部署到远程 Kubernetes（k3s 或托管集群，见后续 ADR）。
 - 网络与安全：依赖端口不对公网开放，经 VPN、SSH 隧道或安全组白名单访问；开发使用最小权限账号。
 - JDK：flink-jobs 使用 JDK 21，其余使用 JDK 25。
 
 ## 7. 待决问题
 
-见 `docs/adr/`，计划中的 ADR：001 版本组合，002 账本抽象与兼容性，003 Flink 运行时分离，004 时序库，005 服务拆分边界，006 幂等与并发控制，007 混合检索，008 Agent 工具权限。
+见 `docs/adr/`，计划中的 ADR：001 版本组合，002 账本抽象与兼容性，003 Flink 运行时分离，004 时序库，005 服务拆分边界（已决定），006 幂等与并发控制，007 混合检索，008 Agent 工具权限。

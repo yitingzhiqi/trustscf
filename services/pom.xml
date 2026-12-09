@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!--
+    Parent of every P1+ microservice (ADR-005). Inherits the version matrix and
+    enforcer rules from the root build; adds the shared common-* modules so a
+    service only declares the capabilities it needs.
+  -->
+  <parent>
+    <groupId>io.github.yitingzhiqi.trustscf</groupId>
+    <artifactId>trustscf-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>services</artifactId>
+  <packaging>pom</packaging>
+  <name>TrustSCF :: Services</name>
+  <description>Parent of the TrustSCF microservices and their shared modules</description>
+
+  <modules>
+    <module>common-core</module>
+    <module>common-web</module>
+    <module>common-idempotency</module>
+    <module>demo-service</module>
+  </modules>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>io.github.yitingzhiqi.trustscf</groupId>
+        <artifactId>common-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.yitingzhiqi.trustscf</groupId>
+        <artifactId>common-web</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.yitingzhiqi.trustscf</groupId>
+        <artifactId>common-idempotency</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <build>
+    <plugins>
+      <!--
+        ADR-005: a service may depend on the shared common-* modules and on another service's
+        *-api module (contract types only), never on another service's implementation.
+        Services talk over HTTP or Kafka and never open each other's database.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>service-boundaries</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <message>ADR-005: services may only depend on common-* and *-api modules of TrustSCF, never on another service or a spike.</message>
+                  <excludes>
+                    <exclude>io.github.yitingzhiqi.trustscf:*</exclude>
+                  </excludes>
+                  <includes>
+                    <include>io.github.yitingzhiqi.trustscf:common-*</include>
+                    <include>io.github.yitingzhiqi.trustscf:*-api</include>
+                  </includes>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
