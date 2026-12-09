@@ -33,6 +33,25 @@ say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
 die() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
 
+# ---------------------------------------------------------------------------------------------- teardown
+# `down` needs Docker only (no JDK): stop what KEEP=1 left and delete the containers. Without the secrets
+# file, compose still needs values for the required variables, so placeholders stand in (nothing starts).
+down_env() {
+  if [[ -f "$WORK/secrets.env" ]]; then echo "$WORK/secrets.env"; return; fi
+  local f; f=$(mktemp)
+  printf '%s=unused\n' DEMO_MYSQL_ROOT_PASSWORD DEMO_MYSQL_LEDGER_PASSWORD DEMO_MYSQL_SCF_CORE_PASSWORD \
+    DEMO_MYSQL_RECONCILE_PASSWORD DEMO_S3_ACCESS_KEY DEMO_S3_SECRET_KEY DEMO_CLICKHOUSE_PASSWORD > "$f"
+  echo "$f"
+}
+if [[ "${1:-}" == down ]]; then
+  command -v docker >/dev/null || die "docker is required"
+  [[ -f "$WORK/pids" ]] && xargs -r kill < "$WORK/pids" 2>/dev/null || true
+  rm -f "$WORK/pids"
+  "${COMPOSE[@]}" --env-file "$(down_env)" down -v --remove-orphans
+  rm -f "$WORK/secrets.env"
+  exit 0
+fi
+
 # ---------------------------------------------------------------------------------------------- checks
 command -v docker >/dev/null || die "docker is required"
 command -v jq >/dev/null || die "jq is required"
@@ -61,13 +80,6 @@ cleanup() {
   [[ $status == 0 ]] || printf 'Logs are in %s\n' "$WORK" >&2
 }
 
-if [[ "${1:-}" == down ]]; then
-  [[ -f "$WORK/pids" ]] && xargs -r kill < "$WORK/pids" 2>/dev/null || true
-  rm -f "$WORK/pids"
-  "${COMPOSE[@]}" --env-file "$WORK/secrets.env" down -v --remove-orphans
-  rm -f "$WORK/secrets.env"
-  exit 0
-fi
 trap cleanup EXIT
 
 # ---------------------------------------------------------------------------------------------- build
