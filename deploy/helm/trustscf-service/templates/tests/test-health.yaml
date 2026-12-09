@@ -1,0 +1,27 @@
+# `helm test <release>`: one-off pod that checks the service answers through its ClusterIP.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "trustscf-service.fullname" . }}-test-health
+  labels:
+    {{- include "trustscf-service.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: wget
+      image: {{ .Values.testImage | default "busybox:1.37" | quote }}
+      command: ["wget", "-q", "-O-", "http://{{ include "trustscf-service.fullname" . }}:{{ .Values.service.port }}{{ .Values.probes.readinessPath }}"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]

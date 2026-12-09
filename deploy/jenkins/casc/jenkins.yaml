@@ -31,6 +31,8 @@ jenkins:
             value: "${DOCKER_GID}"
           - key: "REGISTRY_MIRROR"
             value: "${REGISTRY_MIRROR:-}"
+          - key: "IMAGE_REGISTRY"
+            value: "${IMAGE_REGISTRY:-}"
   crumbIssuer:
     standard:
       excludeClientIPFromCrumb: false

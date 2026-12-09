@@ -1,0 +1,95 @@
+# Defaults for one Spring Boot service. Per-service files (values-<service>.yaml) override them.
+
+# -- Replicas. Two is the minimum for a rolling update without downtime.
+replicaCount: 2
+
+image:
+  # -- Full repository, for example ghcr.io/yitingzhiqi/vm-web
+  repository: trustscf/vm-web
+  # -- Defaults to the chart appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# -- Image for `helm test` (point it at a registry mirror where Docker Hub is not reachable).
+testImage: busybox:1.37
+
+# -- Names of existing docker-registry secrets (created out of band, never in values).
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+containerPort: 8080
+
+# Zero-downtime rollout: start one new pod before stopping an old one, never go below the replica count.
+strategy:
+  maxSurge: 1
+  maxUnavailable: 0
+
+# Spring Boot exposes these when it detects Kubernetes (management.endpoint.health.probes).
+probes:
+  livenessPath: /actuator/health/liveness
+  readinessPath: /actuator/health/readiness
+  # Covers JVM start-up: liveness only begins after the first success (up to 5 s * 24 = 120 s).
+  startup:
+    periodSeconds: 5
+    failureThreshold: 24
+  liveness:
+    periodSeconds: 10
+    failureThreshold: 3
+  readiness:
+    periodSeconds: 5
+    failureThreshold: 3
+
+# -- Spring Boot finishes in-flight requests on SIGTERM (graceful shutdown is on by default in Boot 4);
+# the preStop sleep lets endpoints and Traefik drop the pod before that starts.
+terminationGracePeriodSeconds: 45
+preStopSleepSeconds: 10
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 384Mi
+  limits:
+    memory: 512Mi
+
+# -- Extra JVM flags, appended by the image entrypoint ($JAVA_OPTS).
+javaOpts: ""
+
+# -- Plain (non-secret) environment variables.
+env: {}
+#  SPRING_PROFILES_ACTIVE: dev
+
+# -- Existing Secrets whose keys become environment variables (passwords never go into values files).
+envFromSecrets: []
+#  - trustscf-vm-web-secrets
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  # k3s ships Traefik as its ingress controller.
+  className: traefik
+  host: ""
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

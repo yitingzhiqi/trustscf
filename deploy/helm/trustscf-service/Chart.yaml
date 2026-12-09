@@ -1,0 +1,10 @@
+apiVersion: v2
+name: trustscf-service
+description: Generic chart for one TrustSCF Spring Boot service (Deployment, Service, optional Ingress).
+type: application
+# Chart version: bump on any template change. appVersion: default image tag.
+version: 0.1.0
+appVersion: "0.1.0-SNAPSHOT"
+kubeVersion: ">=1.30.0-0"
+maintainers:
+  - name: yitingzhiqi

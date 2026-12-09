@@ -118,7 +118,62 @@ pipeline {
                       --build-arg BUILDER_IMAGE="$FLINK_BUILDER_IMAGE" \
                       -t "trustscf/flink-telemetry:$IMAGE_TAG" .
                 '''
-                // Pushing to a registry and deploying to k3s are added by T010, once the cluster exists.
+            }
+        }
+
+        stage('Deploy (dev)') {
+            // T010: push the sample service image and roll it out to the remote k3s cluster with Helm.
+            // Off until the cluster exists: set DEPLOY_ENABLED=true and IMAGE_REGISTRY (push target, a prefix
+            // ending in '/', for example ghcr.io/yitingzhiqi/) as global env, and add the credentials
+            // 'registry-push' (username/password) and 'k3s-kubeconfig' (secret file).
+            // Private images: create a pull secret in trustscf-dev (docs/k8s-deploy.md) and set its name as
+            // the global env IMAGE_PULL_SECRET; empty means the image is public and needs no credentials.
+            when { allOf { branch 'main'; environment name: 'DEPLOY_ENABLED', value: 'true' } }
+            agent { docker { label NODE_LABEL; image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
+            steps {
+                withCredentials([
+                    usernamePassword(credentialsId: 'registry-push', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_PASSWORD'),
+                    file(credentialsId: 'k3s-kubeconfig', variable: 'KUBECONFIG'),
+                ]) {
+                    sh '''
+                        set +x
+                        REGISTRY_HOST="${IMAGE_REGISTRY%%/*}"
+                        echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY_HOST" -u "$REGISTRY_USER" --password-stdin
+                        set -x
+                        docker tag "trustscf/vm-web:$IMAGE_TAG" "${IMAGE_REGISTRY}vm-web:$IMAGE_TAG"
+                        docker push "${IMAGE_REGISTRY}vm-web:$IMAGE_TAG"
+                        PULL_SECRET_ARGS=""
+                        if [ -n "${IMAGE_PULL_SECRET:-}" ]; then
+                            PULL_SECRET_ARGS="--set imagePullSecrets[0]=${IMAGE_PULL_SECRET}"
+                        fi
+                        # Last good revision, empty on the first install. --rollback-on-failure only covers
+                        # the upgrade itself; a failed smoke test afterwards is rolled back below.
+                        PREVIOUS=$(helm status vm-web --namespace trustscf-dev 2>/dev/null | awk '/^REVISION:/ {print $2}')
+                        helm upgrade --install vm-web deploy/helm/trustscf-service \
+                          --namespace trustscf-dev \
+                          -f deploy/helm/trustscf-service/values-vm-web.yaml \
+                          --set image.repository="${IMAGE_REGISTRY}vm-web" \
+                          --set image.tag="$IMAGE_TAG" \
+                          --set testImage="${REGISTRY_MIRROR}busybox:1.37" \
+                          $PULL_SECRET_ARGS \
+                          --rollback-on-failure --timeout 5m
+                        if ! helm test vm-web --namespace trustscf-dev --logs; then
+                            if [ -n "$PREVIOUS" ]; then
+                                echo "Smoke test failed: rolling back to revision $PREVIOUS"
+                                helm rollback vm-web "$PREVIOUS" --namespace trustscf-dev --wait --timeout 5m
+                                helm status vm-web --namespace trustscf-dev | grep -q '^STATUS: deployed$'
+                            else
+                                # First install: nothing to roll back to. The release is kept so its pods and
+                                # logs can be inspected; remove it with `helm uninstall vm-web -n trustscf-dev`.
+                                echo "Smoke test failed on the first install; release kept for diagnosis"
+                            fi
+                            exit 1
+                        fi
+                    '''
+                }
+            }
+            post {
+                always { sh 'docker logout "${IMAGE_REGISTRY%%/*}" || true' }
             }
         }
     }
