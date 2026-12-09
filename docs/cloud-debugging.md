@@ -25,6 +25,18 @@ curl -s -XPOST localhost:8080/api/demo/orders \
 
 ledger 服务同样可用：`make dev-run S=ledger`（临时 MySQL + 内存账本，接口见 `services/ledger/README.md`）。
 
+gateway-edge 需要签名密钥和令牌（ADR-0010）：
+
+```bash
+export GATEWAY_JWT_SECRET=$(openssl rand -base64 32)          # 只在本次会话有效，不要提交
+make dev-run S=gateway-edge &
+TOKEN=$(services/gateway-edge/scripts/dev-token.sh partner-a)  # 默认 15 分钟有效
+curl -s localhost:8080/api/scf/x                               # 401
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/scf/x   # 转发；上游没起时 503
+```
+
+上游地址用 `SCF_CORE_URI`、`RECONCILE_URI`、`LEDGER_URI` 指向你同时在跑的服务。
+
 新服务照抄 demo-service 的 `src/test/java/.../TestContainersConfig.java` 与 `Test*Application.java`，按需增删容器（Kafka 用 `org.testcontainers.kafka.KafkaContainer`，镜像与 `deploy/compose/compose.yml` 保持一致）。
 
 ## 2. 跑测试
