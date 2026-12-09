@@ -66,7 +66,15 @@ class SensitiveDataMaskerTest {
     @Test
     void masksBearerTokens() {
         assertThat(SensitiveDataMasker.maskText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig"))
-                .isEqualTo("Authorization: Bearer ******");
+                .isEqualTo("Authorization: ******");
+        assertThat(SensitiveDataMasker.maskText("sent bearer eyJhbGciOiJIUzI1NiJ9.payload.sig")).isEqualTo("sent bearer ******");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Authorization: Basic YTpi", "auth bearer abc", "authorization=Bearer x1",
+        "{\"Authorization\":\"Basic YTpi\"}", "Proxy-Authorization: Digest YTpi"})
+    void masksShortAuthenticationCredentials(String text) {
+        assertThat(SensitiveDataMasker.maskText(text)).doesNotContain("YTpi", "abc", "x1");
     }
 
     @Test

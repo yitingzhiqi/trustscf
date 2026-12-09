@@ -23,16 +23,18 @@ public final class SensitiveDataMasker {
             "idcard", "idno", "mobile", "phone");
 
     private static final Pattern KEY_VALUE = Pattern.compile(
-            "(?i)\\b(password|passwd|pwd|secret|token|access_?token|refresh_?token|api_?key|access_?key|secret_?key|private_?key|credentials?)"
+            "(?i)\\b(password|passwd|pwd|secret|token|access_?token|refresh_?token|api_?key|access_?key|secret_?key|private_?key|credentials?|authorization|proxy-authorization)"
                     // Separator, allowing the key's closing quote: password=, password: and "password": (also JSON escaped as \").
                     + "(\\\\?[\"']?\\s*[=:]\\s*)"
                     // Value, escape-aware: \"escaped JSON\", "double", 'single' (an unterminated quote masks to the end), or bare.
-                    + "(" + "\\\\\"(?:\\\\.|[^\\\\])*?(?:\\\\\"(?=[,}\\]\\s]|$)|$)"
+                    + "(" + "(?:bearer|basic|digest)\\s+[^\\s,;&}\"']+"
+                    + "|" + "\\\\\"(?:\\\\.|[^\\\\])*?(?:\\\\\"(?=[,}\\]\\s]|$)|$)"
                     + "|" + "\"(?:[^\"\\\\]|\\\\.)*(?:\"|$)"
                     + "|" + "'(?:[^'\\\\]|\\\\.)*(?:'|$)"
                     + "|" + "[^\\s,;&}\"']+" + ")");
 
-    private static final Pattern BEARER = Pattern.compile("(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{8,}");
+    /** Any length: even a 4-character Basic credential is a full user:password pair. Over-masking "basic x" is acceptable. */
+    private static final Pattern BEARER = Pattern.compile("(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]+");
 
     private static final Pattern MOBILE = Pattern.compile("(?<![0-9A-Za-z])(1[3-9][0-9])[0-9]{4}([0-9]{4})(?![0-9A-Za-z])");
 
