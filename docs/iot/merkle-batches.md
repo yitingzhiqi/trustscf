@@ -73,7 +73,7 @@ WHERE r.readings != b.leaf_count OR b.anchor_status != 'SUCCEEDED';
 ## 5. 校验工具
 
 ```bash
-make verify-flink                       # 先构建 flink-jobs 的 jar（JDK 21）
+make verify-flink                       # 先构建 flink-jobs 的 jar（JDK 21）；SLF4J 另放在 target/verifier-lib/，不进作业 jar
 export TRUSTSCF_ENV=dev S3_ENDPOINT=... S3_ACCESS_KEY=... S3_SECRET_KEY=... TRUSTSCF_LEDGER_URL=...
 make iot-batch-verify ARGS="--batch BATCH-00000 --window 20261209T0800Z"
 ```

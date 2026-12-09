@@ -47,7 +47,7 @@ test-integration-flink: ## Flink job + Kafka/ClickHouse/SeaweedFS integration te
 # Recompute one IoT batch window from its original in S3 and compare with the root on chain (T104).
 # Needs TRUSTSCF_ENV, S3_* and TRUSTSCF_LEDGER_URL in the environment; build the jar first (make verify-flink).
 iot-batch-verify: ## Verify an IoT batch window against the chain, e.g. ARGS="--batch BATCH-00000 --window 20261209T0800Z"
-	$(JAVA21_HOME)/bin/java -cp $(FLINK_JOBS_JAR) io.github.yitingzhiqi.trustscf.flink.iot.VerifyBatchTool $(ARGS)
+	$(JAVA21_HOME)/bin/java -cp "$(FLINK_JOBS_JAR):$(dir $(FLINK_JOBS_JAR))verifier-lib/*" io.github.yitingzhiqi.trustscf.flink.iot.VerifyBatchTool $(ARGS)
 
 # ---- Performance baseline (T012, tools/perf/README.md) ----
 PERF_MODULE ?= spikes/version-matrix/vm-web
