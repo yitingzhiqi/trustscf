@@ -26,7 +26,8 @@ public class LedgerMessageRepository {
     private static final int MAX_ERROR_LENGTH = 500;
     private static final String COLUMNS = """
             id, kind, business_key, digest_hex, request_id, from_state, to_state, status, attempts,
-            next_attempt_at, last_error_code, last_error, tx_hash, block_number, applied, created_at, updated_at""";
+            next_attempt_at, last_error_code, last_error, tx_hash, block_number, applied, created_at, updated_at,
+            lease_generation""";
 
     private final JdbcClient jdbc;
 
@@ -139,36 +140,38 @@ public class LedgerMessageRepository {
     }
 
     /**
-     * Takes a lease on a due PENDING message: counts the attempt and hides the row until
-     * {@code leaseUntil}. A worker that dies mid-call simply lets the lease expire and the message
-     * becomes due again. Returns false when another worker got it first or it is not due.
+     * Takes a lease on a due PENDING message: counts the attempt, bumps the lease generation and
+     * hides the row until {@code leaseUntil}. A worker that dies mid-call simply lets the lease
+     * expire and the message becomes due again. Returns false when another worker got it first or
+     * it is not due.
      *
-     * <p>{@code expectedAttempts} is the value the caller read before claiming; the claim succeeds
-     * only if nobody changed it meanwhile, so {@code expectedAttempts + 1} is this worker's own
-     * fencing token for every later update. Reading the counter after the claim instead could pick
-     * up the token of a worker that re-claimed the row in between.
+     * <p>{@code expectedGeneration} is the value the caller read before claiming; the claim succeeds
+     * only if nobody claimed or replayed the row meanwhile, so {@code expectedGeneration + 1} is this
+     * worker's own fencing token for every later update. The generation is never reset (unlike
+     * {@code attempts}, which a replay resets), so a paused worker's token can never match a later lease.
      */
-    public boolean claim(long id, int expectedAttempts, Instant now, Instant leaseUntil) {
+    public boolean claim(long id, long expectedGeneration, Instant now, Instant leaseUntil) {
         return jdbc.sql("""
                 UPDATE ledger_message
-                   SET attempts = attempts + 1, next_attempt_at = :leaseUntil, updated_at = :now
+                   SET attempts = attempts + 1, lease_generation = lease_generation + 1,
+                       next_attempt_at = :leaseUntil, updated_at = :now
                  WHERE id = :id AND status = 'PENDING' AND next_attempt_at <= :now
-                   AND attempts = :expectedAttempts""")
+                   AND lease_generation = :expectedGeneration""")
                 .param("id", id)
-                .param("expectedAttempts", expectedAttempts)
+                .param("expectedGeneration", expectedGeneration)
                 .param("now", ts(now))
                 .param("leaseUntil", ts(leaseUntil))
                 .update() == 1;
     }
 
-    public boolean markSucceeded(long id, int attempt, String txHash, long blockNumber, boolean applied, Instant now) {
+    public boolean markSucceeded(long id, long generation, String txHash, long blockNumber, boolean applied, Instant now) {
         return jdbc.sql("""
                 UPDATE ledger_message
                    SET status = 'SUCCEEDED', tx_hash = :txHash, block_number = :blockNumber, applied = :applied,
                        last_error_code = NULL, last_error = NULL, updated_at = :now
-                 WHERE id = :id AND status = 'PENDING' AND attempts = :attempt""")
+                 WHERE id = :id AND status = 'PENDING' AND lease_generation = :generation""")
                 .param("id", id)
-                .param("attempt", attempt)
+                .param("generation", generation)
                 .param("txHash", txHash)
                 .param("blockNumber", blockNumber)
                 .param("applied", applied)
@@ -176,21 +179,21 @@ public class LedgerMessageRepository {
                 .update() == 1;
     }
 
-    public boolean markFailed(long id, int attempt, String errorCode, String error, Instant now) {
-        return finish(id, attempt, Status.FAILED, errorCode, error, now);
+    public boolean markFailed(long id, long generation, String errorCode, String error, Instant now) {
+        return finish(id, generation, Status.FAILED, errorCode, error, now);
     }
 
-    public boolean markDead(long id, int attempt, String errorCode, String error, Instant now) {
-        return finish(id, attempt, Status.DEAD, errorCode, error, now);
+    public boolean markDead(long id, long generation, String errorCode, String error, Instant now) {
+        return finish(id, generation, Status.DEAD, errorCode, error, now);
     }
 
-    private boolean finish(long id, int attempt, Status status, String errorCode, String error, Instant now) {
+    private boolean finish(long id, long generation, Status status, String errorCode, String error, Instant now) {
         return jdbc.sql("""
                 UPDATE ledger_message
                    SET status = :status, last_error_code = :errorCode, last_error = :error, updated_at = :now
-                 WHERE id = :id AND status = 'PENDING' AND attempts = :attempt""")
+                 WHERE id = :id AND status = 'PENDING' AND lease_generation = :generation""")
                 .param("id", id)
-                .param("attempt", attempt)
+                .param("generation", generation)
                 .param("status", status.name())
                 .param("errorCode", errorCode)
                 .param("error", truncate(error))
@@ -199,15 +202,15 @@ public class LedgerMessageRepository {
     }
 
     /** Schedules the next attempt after a transient failure. */
-    public boolean scheduleRetry(long id, int attempt, Instant nextAttemptAt, String errorCode, String error,
+    public boolean scheduleRetry(long id, long generation, Instant nextAttemptAt, String errorCode, String error,
             Instant now) {
         return jdbc.sql("""
                 UPDATE ledger_message
                    SET next_attempt_at = :nextAttemptAt, last_error_code = :errorCode, last_error = :error,
                        updated_at = :now
-                 WHERE id = :id AND status = 'PENDING' AND attempts = :attempt""")
+                 WHERE id = :id AND status = 'PENDING' AND lease_generation = :generation""")
                 .param("id", id)
-                .param("attempt", attempt)
+                .param("generation", generation)
                 .param("nextAttemptAt", ts(nextAttemptAt))
                 .param("errorCode", errorCode)
                 .param("error", truncate(error))
@@ -215,11 +218,15 @@ public class LedgerMessageRepository {
                 .update() == 1;
     }
 
-    /** Puts a DEAD message back in the queue with a fresh attempt budget. False unless it was DEAD. */
+    /**
+     * Puts a DEAD message back in the queue with a fresh attempt budget. Bumps the lease generation
+     * so that no token handed out before the replay is valid afterwards. False unless it was DEAD.
+     */
     public boolean replay(long id, Instant now) {
         return jdbc.sql("""
                 UPDATE ledger_message
-                   SET status = 'PENDING', attempts = 0, next_attempt_at = :now, updated_at = :now
+                   SET status = 'PENDING', attempts = 0, lease_generation = lease_generation + 1,
+                       next_attempt_at = :now, updated_at = :now
                  WHERE id = :id AND status = 'DEAD'""")
                 .param("id", id)
                 .param("now", ts(now))
@@ -268,6 +275,7 @@ public class LedgerMessageRepository {
                 blockNumber,
                 applied,
                 instant(rs, "created_at"),
-                instant(rs, "updated_at"));
+                instant(rs, "updated_at"),
+                rs.getLong("lease_generation"));
     }
 }

@@ -13,7 +13,11 @@ CREATE TABLE ledger_message (
     to_state        VARCHAR(32)  NULL,
     -- PENDING (waiting or in flight), SUCCEEDED, FAILED (rejected by the chain's rules), DEAD.
     status          VARCHAR(16)  NOT NULL,
+    -- Retry budget of the current round; reset by an operator replay.
     attempts        INT          NOT NULL DEFAULT 0,
+    -- Fencing token: +1 on every claim and every replay, never reset. Each outcome is recorded with
+    -- the generation its worker claimed, so a paused worker can never touch a later lease.
+    lease_generation BIGINT      NOT NULL DEFAULT 0,
     -- Due time while PENDING; while a worker holds the message it is the end of the lease.
     next_attempt_at DATETIME(3)  NOT NULL,
     last_error_code VARCHAR(64)  NULL,

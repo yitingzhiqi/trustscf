@@ -76,9 +76,11 @@ public class LedgerMessageDispatcher {
             return Optional.empty();
         }
         LedgerMessage message = seen.get();
-        // The claim checks the counter we just read, so our token cannot be another worker's.
+        // The claim checks the generation we just read, so our token cannot be another worker's;
+        // the generation is never reset, so it cannot be a token from before a replay either.
         int attempt = message.attempts() + 1;
-        if (!messages.claim(id, message.attempts(), now, now.plus(lease))) {
+        long token = message.leaseGeneration() + 1;
+        if (!messages.claim(id, message.leaseGeneration(), now, now.plus(lease))) {
             return Optional.empty();
         }
         try {
@@ -86,44 +88,44 @@ public class LedgerMessageDispatcher {
                 case ANCHOR -> ledger.anchorHash(message.toAnchorRequest()).tx();
                 case STATE_CHANGE -> ledger.recordStateChange(message.toStateChangeRequest());
             };
-            messages.markSucceeded(id, attempt, receipt.txHash(), receipt.blockNumber(), receipt.applied(),
+            messages.markSucceeded(id, token, receipt.txHash(), receipt.blockNumber(), receipt.applied(),
                     clock.instant());
             log.info("Ledger message {} ({} {}) on chain in block {}, applied={}", id, message.kind(),
                     message.businessKey(), receipt.blockNumber(), receipt.applied());
         } catch (HashConflictException e) {
-            reject(message, attempt, LedgerErrorCode.HASH_CONFLICT, e);
+            reject(message, token, LedgerErrorCode.HASH_CONFLICT, e);
         } catch (StateMismatchException e) {
-            reject(message, attempt, LedgerErrorCode.STATE_MISMATCH, e);
+            reject(message, token, LedgerErrorCode.STATE_MISMATCH, e);
         } catch (IllegalStateTransitionException e) {
-            reject(message, attempt, LedgerErrorCode.ILLEGAL_TRANSITION, e);
+            reject(message, token, LedgerErrorCode.ILLEGAL_TRANSITION, e);
         } catch (RequestIdConflictException e) {
-            reject(message, attempt, LedgerErrorCode.REQUEST_ID_CONFLICT, e);
+            reject(message, token, LedgerErrorCode.REQUEST_ID_CONFLICT, e);
         } catch (RuntimeException e) {
-            retryOrBury(message, attempt, e);
+            retryOrBury(message, attempt, token, e);
         }
         return messages.findById(id);
     }
 
-    private void reject(LedgerMessage message, int attempt, LedgerErrorCode code, RuntimeException e) {
-        messages.markFailed(message.id(), attempt, code.code(), e.getMessage(), clock.instant());
+    private void reject(LedgerMessage message, long token, LedgerErrorCode code, RuntimeException e) {
+        messages.markFailed(message.id(), token, code.code(), e.getMessage(), clock.instant());
         log.warn("Ledger message {} ({} {}) rejected by the chain: {}", message.id(), message.kind(),
                 message.businessKey(), code.code());
     }
 
-    private void retryOrBury(LedgerMessage message, int attempt, RuntimeException e) {
+    private void retryOrBury(LedgerMessage message, int attempt, long token, RuntimeException e) {
         // Unexpected errors keep their class name only: their message may carry internal details.
         boolean transientFailure = e instanceof LedgerUnavailableException;
         String code = transientFailure ? LedgerErrorCode.CHAIN_UNAVAILABLE.code() : "LEDGER.UNEXPECTED";
         String error = transientFailure ? e.getMessage() : e.getClass().getName();
         Instant now = clock.instant();
         if (retryPolicy.exhausted(attempt)) {
-            messages.markDead(message.id(), attempt, code, error, now);
+            messages.markDead(message.id(), token, code, error, now);
             log.error("Ledger message {} ({} {}) dead-lettered after {} attempts; replay it once the cause is fixed",
                     message.id(), message.kind(), message.businessKey(), attempt, e);
             return;
         }
         Duration backoff = retryPolicy.backoffAfter(attempt);
-        messages.scheduleRetry(message.id(), attempt, now.plus(backoff), code, error, now);
+        messages.scheduleRetry(message.id(), token, now.plus(backoff), code, error, now);
         if (transientFailure) {
             log.warn("Ledger message {} attempt {} failed, chain unavailable; retry in {}", message.id(), attempt,
                     backoff);

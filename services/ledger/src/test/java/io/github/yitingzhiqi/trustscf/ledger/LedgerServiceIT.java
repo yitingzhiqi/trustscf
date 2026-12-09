@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.yitingzhiqi.trustscf.ledger.api.Digest;
 import io.github.yitingzhiqi.trustscf.ledger.chain.InMemoryLedgerService;
+import io.github.yitingzhiqi.trustscf.ledger.outbox.LedgerMessage;
 import io.github.yitingzhiqi.trustscf.ledger.outbox.LedgerMessageDispatcher;
 import io.github.yitingzhiqi.trustscf.ledger.outbox.LedgerMessageRepository;
 import java.io.IOException;
@@ -297,6 +298,30 @@ class LedgerServiceIT {
         assertThat(repository.claim(id, 1, now, now.plusSeconds(60))).as("same token twice").isFalse();
         assertThat(repository.markDead(id, 1, "X", "stale worker", now)).as("old token is fenced off").isFalse();
         assertThat(repository.markSucceeded(id, 2, "0xabc", 1, true, now)).isTrue();
+    }
+
+    @Test
+    void replayNeverHandsOutATokenFromBeforeTheReplay() throws Exception {
+        chain.setAvailable(false);
+        long id = messageId(anchor(key("doc"), sha("replayed")));   // generation 1, attempts 1
+        for (int i = 0; i < 2; i++) {                                // generations 2, 3: DEAD (max 3)
+            clock.advance(Duration.ofSeconds(4));
+            dispatcher.dispatchDue(10);
+        }
+        assertThat(repository.findById(id).orElseThrow().status()).isEqualTo(LedgerMessage.Status.DEAD);
+        assertThat(repository.replay(id, clock.instant())).isTrue();  // attempts 0, generation 4
+
+        var replayed = repository.findById(id).orElseThrow();
+        assertThat(replayed.attempts()).isZero();
+        assertThat(replayed.leaseGeneration()).isEqualTo(4);
+        var now = clock.instant();
+        // Tokens 1-3 were handed out by claims before the replay; 4 belongs to the replay itself, no worker holds it.
+        for (long stale = 1; stale <= 3; stale++) {
+            assertThat(repository.markDead(id, stale, "X", "paused worker", now)).as("token %d", stale).isFalse();
+        }
+        assertThat(repository.claim(id, 4, now, now.plusSeconds(60))).isTrue();   // token 5, attempt 1
+        assertThat(repository.markDead(id, 1, "X", "paused worker", now)).as("attempt number is not a token").isFalse();
+        assertThat(repository.markSucceeded(id, 5, "0xabc", 9, true, now)).isTrue();
     }
 
     @Test

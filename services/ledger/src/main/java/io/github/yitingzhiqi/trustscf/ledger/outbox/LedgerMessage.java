@@ -27,7 +27,8 @@ public record LedgerMessage(
         Long blockNumber,
         Boolean applied,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        long leaseGeneration) {
 
     public enum Kind { ANCHOR, STATE_CHANGE }
 
@@ -40,6 +41,15 @@ public record LedgerMessage(
         FAILED,
         /** Gave up after the last attempt. Final until an operator replays it. */
         DEAD
+    }
+
+    /** A message that has never been claimed or replayed (lease generation 0). */
+    public LedgerMessage(long id, Kind kind, String businessKey, String digestHex, String requestId,
+            ReceivableState fromState, ReceivableState toState, Status status, int attempts, Instant nextAttemptAt,
+            String lastErrorCode, String lastError, String txHash, Long blockNumber, Boolean applied, Instant createdAt,
+            Instant updatedAt) {
+        this(id, kind, businessKey, digestHex, requestId, fromState, toState, status, attempts, nextAttemptAt,
+                lastErrorCode, lastError, txHash, blockNumber, applied, createdAt, updatedAt, 0);
     }
 
     public LedgerMessage {
