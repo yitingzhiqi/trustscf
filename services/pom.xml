@@ -24,6 +24,7 @@
     <module>common-core</module>
     <module>common-web</module>
     <module>common-idempotency</module>
+    <module>common-ai</module>
     <module>ledger-api</module>
     <module>ledger</module>
     <module>reconcile-api</module>
@@ -54,6 +55,11 @@
       </dependency>
       <dependency>
         <groupId>io.github.yitingzhiqi.trustscf</groupId>
+        <artifactId>common-ai</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.yitingzhiqi.trustscf</groupId>
         <artifactId>ledger-api</artifactId>
         <version>${project.version}</version>
       </dependency>
@@ -66,6 +72,20 @@
         <groupId>io.github.yitingzhiqi.trustscf</groupId>
         <artifactId>reconcile-api</artifactId>
         <version>${project.version}</version>
+      </dependency>
+      <!--
+        T201 (ADR-0014): the OpenAI and Anthropic SDKs under Spring AI ask for different versions of
+        these annotation-only jars; pin the higher one so requireUpperBoundDeps passes.
+      -->
+      <dependency>
+        <groupId>com.google.errorprone</groupId>
+        <artifactId>error_prone_annotations</artifactId>
+        <version>2.50.0</version>
+      </dependency>
+      <dependency>
+        <groupId>io.swagger.core.v3</groupId>
+        <artifactId>swagger-annotations</artifactId>
+        <version>2.2.50</version>
       </dependency>
     </dependencies>
   </dependencyManagement>

@@ -1,0 +1,44 @@
+package io.github.yitingzhiqi.trustscf.common.ai;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
+
+/**
+ * Wires a {@link ModelClient}. Keys come from {@code trustscf.ai.<provider>.api-key} or, if that is
+ * empty, from the {@code TRUSTSCF_DASHSCOPE_API_KEY} / {@code TRUSTSCF_ANTHROPIC_API_KEY}
+ * environment variables. A missing key does not stop the service from starting: that provider's
+ * calls fail with {@code NOT_CONFIGURED}, so a service that never calls a model needs no key.
+ *
+ * <p>Spring AI's own starters are not used, so their auto-configurations (compiled against Boot
+ * 4.1, ADR-001 R7) never run and never read {@code spring.ai.*} or vendor environment variables.
+ */
+@AutoConfiguration
+@EnableConfigurationProperties(ModelClientProperties.class)
+public class ModelClientAutoConfiguration {
+
+    static final String QWEN_KEY_ENV = "TRUSTSCF_DASHSCOPE_API_KEY";
+    static final String CLAUDE_KEY_ENV = "TRUSTSCF_ANTHROPIC_API_KEY";
+
+    private static final Logger log = LoggerFactory.getLogger(ModelClientAutoConfiguration.class);
+
+    @Bean
+    @ConditionalOnMissingBean
+    ModelClient modelClient(ModelClientProperties props, Environment env) {
+        String qwenKey = firstText(props.getQwen().getApiKey(), env.getProperty(QWEN_KEY_ENV));
+        String claudeKey = firstText(props.getClaude().getApiKey(), env.getProperty(CLAUDE_KEY_ENV));
+        DefaultModelClient client = ModelClients.create(props, qwenKey, claudeKey);
+        log.info("ModelClient wired: chat providers={} default={} embeddings={}",
+                client.configuredChatProviders(), props.getDefaultChatProvider(),
+                ModelClients.hasText(qwenKey) ? "QWEN" : "none");
+        return client;
+    }
+
+    private static String firstText(String a, String b) {
+        return ModelClients.hasText(a) ? a : b;
+    }
+}
