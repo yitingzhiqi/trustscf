@@ -19,6 +19,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=jdk21 /opt/java/openjdk /opt/java/jdk21
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+# buildx makes `docker build` use BuildKit; the legacy builder rejects RUN --mount (deploy/flink/Dockerfile).
+COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 # make verify uses JAVA_HOME (JDK 25 from the base image); make verify-flink uses JAVA21_HOME.
 ENV JAVA21_HOME=/opt/java/jdk21 \
     MAVEN_USER_HOME=/var/maven/wrapper \
