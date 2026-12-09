@@ -27,6 +27,9 @@
     <module>spikes/version-matrix</module>
     <module>spikes/libs-compat</module>
     <module>spikes/ledger-fisco</module>
+    <module>services</module>
+    <module>tools/device-sim</module>
+    <module>tools/recon-datagen</module>
   </modules>
 
   <properties>
@@ -40,6 +43,8 @@
     <spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
     <spring-ai.version>2.0.3</spring-ai.version>
     <mybatis-plus.version>3.5.19</mybatis-plus.version>
+    <!-- MQTT 5 client for iot-ingest and tools/device-sim (ADR-0011, T103) -->
+    <hivemq-mqtt-client.version>1.4.2</hivemq-mqtt-client.version>
 
     <!-- Integration tests (*IT) are skipped by `make verify` and run by `make test-integration`. -->
     <skipITs>false</skipITs>
@@ -81,6 +86,11 @@
         <version>${spring-cloud-alibaba.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>com.hivemq</groupId>
+        <artifactId>hivemq-mqtt-client</artifactId>
+        <version>${hivemq-mqtt-client.version}</version>
       </dependency>
     </dependencies>
   </dependencyManagement>

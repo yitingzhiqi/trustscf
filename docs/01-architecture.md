@@ -7,12 +7,14 @@
 | gateway-edge | 对外入口、鉴权、限流 | Spring Cloud Gateway | Redis | P1 |
 | iot-ingest | MQTT 接入、设备签名校验、写入 Kafka、WebSocket 推送 | Spring Boot | Redis（设备状态） | P1 |
 | flink-jobs | 窗口聚合、异常检测、Merkle 批次生成 | Flink（JDK 21） | Kafka、ClickHouse | P1 |
-| scf-core | 订单、收货、应收账款、融资申请与状态机 | Spring Boot、MyBatis-Plus | MySQL、Redis | P1 |
+| scf-core | 订单、收货、应收账款、融资申请与状态机 | Spring Boot、MyBatis-Plus | MySQL | P1 |
 | reconcile | 四方对账、差异清单 | Spring Boot | MySQL | P1 |
 | ledger | LedgerService 实现，链交互，本地消息表重试补偿 | FISCO BCOS Java SDK | MySQL（消息表）、链 | P1 |
 | knowledge | 文档导入、切片、向量化、混合检索、问答 | Spring AI | Milvus、Elasticsearch、SeaweedFS（S3） | P2 |
 | risk-agent | 风控 Agent、工具调用、人工确认、审计 | Spring AI、MCP | MySQL | P3 |
 | llm-gateway | 多模型路由、限流、熔断、缓存、脱敏、计费 | Spring Cloud Gateway、Spring AI | Redis、MySQL | P4 |
+
+P1 服务的边界、各自拥有的数据、同步/异步通信方式见 ADR-005（`docs/adr/0005-service-boundaries.md`）。每个服务以 `services/pom.xml` 为父工程，按需引入公共模块：`common-core`（错误码、日志脱敏）、`common-web`（统一错误响应、请求 id、健康检查约定）、`common-idempotency`（幂等键：Redis + 唯一索引）。`services/demo-service` 是起步模板。
 
 P2、P3 阶段业务服务通过 `ModelClient` 抽象调用模型，P4 切换为经 llm-gateway 调用，业务代码不改。
 
@@ -66,13 +68,19 @@ public interface LedgerService {
 }
 ```
 
-业务服务只依赖该接口，不感知底层链。FISCO BCOS 为首个实现，Besu 为可选适配。业务键不得含个人信息；写操作全部幂等，暂时故障抛 `LedgerUnavailableException` 由本地消息表重试。合约见 `contracts/ledger/`，参考实现与契约测试见 `spikes/ledger-fisco/`。
+业务服务只依赖该接口，不感知底层链。FISCO BCOS 为首个实现，Besu 为可选适配。业务键不得含个人信息；写操作全部幂等，暂时故障抛 `LedgerUnavailableException` 由本地消息表重试。合约见 `contracts/ledger/`。契约类型在 `services/ledger-api`（调用方只依赖它），实现、本地消息表与契约测试在 `services/ledger`，HTTP 接口见 `services/ledger/README.md`（T102）。
 
 ## 5. 关键机制
 
-- 幂等：外部入口使用幂等键；上游重复推送用 Redis 分布式锁加唯一索引双重保障。
+- 幂等：外部入口使用幂等键（`Idempotency-Key` 头 + `@Idempotent`）；Redis 两阶段占位挡并发重复，业务事务内的 `idempotency_record` 唯一索引兜底（ADR-005）。
+- IoT 接入：设备用 Ed25519 对 MQTT 负载签名（MQTT 5 用户属性 `sig`），iot-ingest 验签后按 `deviceId:seq` 去重、写 Kafka 成功后才 PUBACK；Kafka 消息带原始负载与签名，下游可复核并按 `eventId` 去重。主题与格式见 `docs/iot/telemetry-messages.md`，取舍见 ADR-0011。
+- 错误与日志：所有服务返回统一错误格式（RFC 9457 + `code` + `requestId`）；日志为 ECS JSON，带 `requestId`，字符串字段统一脱敏（ADR-005）。
+- 服务边界：每个服务独立库与独立账号；构建期 enforcer 禁止服务依赖其他服务实现（ADR-005）。
 - 最终一致：链上写入不与数据库事务强绑定，采用本地消息表加重试与补偿。
-- 并发安全：同一笔应收账款的状态变更使用乐观锁或分布式锁，防止超额融资与重复入账。
+- 并发安全：同一笔应收账款、订单的状态变更用乐观锁（`version` 列，MyBatis-Plus 插件）；跨行不变量（T106 融资额度）优先用条件更新，分布式锁只在无法写成条件更新时用，且要有数据库兜底（ADR-0006）。
+- scf-core 命令幂等：`Idempotency-Key` 头即 request id，`command_log` 主键与业务更新同事务提交，重放返回原结果；应收账款状态变更写本地 `ledger_outbox`，后台任务在事务外投递 ledger 受理接口，requestId 为 `scf-core-outbox-<行 id>`，ledger 不可用或进程退出后都能补链（ADR-0006，接口见 `services/scf-core/README.md`）。
+- 融资（T106）：在 `/api/scf/receivables/{id}/financings` 下申请、审批、准备放款及结清。一个应收账款可关联多笔融资，共用 MySQL 条件更新控制的额度。运营人员核对待放款记录后，从内网提交限时确认，确认路径在 `/api/scf/internal/**` 下，需要运营专用凭据。放款和结清经 outbox 存证到 `FIN-<id>:DISBURSED` 与 `FIN-<id>:SETTLED`，原文保留在 scf-core，账本保存 SHA-256。应收账款的 `RCV-<id>` 键记录聚合状态（ADR-0006）。
+- 网关（ADR-0010）：gateway-edge 用 Spring Cloud Gateway（WebFlux）验证 HS256 JWT（`iss`、`aud`、`exp`、`sub`），`sub` 为调用方 id；按“调用方 × 上游服务”在 Redis 令牌桶限流，超限 429，Redis 故障时放行；转发前删除 `Authorization`、`Cookie`，写入 `X-Caller-Id`；`/api/*/internal/**` 不对外。
 - 降级：网关与核心链路配置限流、熔断、降级；LLM 上游故障时可切换模型或返回降级结果。
 - Agent 安全：工具白名单；高风险操作必须人工确认；工具调用幂等且全程审计；对文档内容做提示词注入防护。
 
@@ -80,10 +88,11 @@ public interface LedgerService {
 
 - 依赖：全部部署在远程环境，不在本机运行；Docker Compose 按 profile 分组（base、data），通过 docker context 或 SSH 隧道操作远程主机。
 - 本机：只运行 IDE、代理、被开发服务（连接远程依赖）与单元测试。
+- 调试：服务先在云端临时容器里连同 Testcontainers 依赖一起跑（`make dev-run S=<服务>`），需要真实链或常驻依赖时再到 dev-aws，见 `docs/cloud-debugging.md`。
 - 交付：Jenkins（远程）构建镜像并通过 Helm 部署到远程 Kubernetes（k3s 或托管集群，见后续 ADR）。
 - 网络与安全：依赖端口不对公网开放，经 VPN、SSH 隧道或安全组白名单访问；开发使用最小权限账号。
 - JDK：flink-jobs 使用 JDK 21，其余使用 JDK 25。
 
 ## 7. 待决问题
 
-见 `docs/adr/`，计划中的 ADR：001 版本组合，002 账本抽象与兼容性，003 Flink 运行时分离，004 时序库，005 服务拆分边界，006 幂等与并发控制，007 混合检索，008 Agent 工具权限。
+见 `docs/adr/`，计划中的 ADR：001 版本组合，002 账本抽象与兼容性，003 Flink 运行时分离，004 时序库，005 服务拆分边界（已决定），006 幂等与并发控制，007 混合检索，008 Agent 工具权限，009 CI 依赖扫描，010 网关鉴权与限流（T108），011 IoT 接入签名与 MQTT 客户端（已决定，T103；009 已被 T009 的依赖扫描占用），012 IoT 批次 Merkle Root 切分与幂等（T104）。

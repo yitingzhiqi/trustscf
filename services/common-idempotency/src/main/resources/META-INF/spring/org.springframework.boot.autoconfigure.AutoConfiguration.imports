@@ -1,0 +1,2 @@
+io.github.yitingzhiqi.trustscf.common.idempotency.IdempotencyAutoConfiguration
+io.github.yitingzhiqi.trustscf.common.idempotency.IdempotencyWebAutoConfiguration

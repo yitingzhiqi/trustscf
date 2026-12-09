@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: scf-core
+  # SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD come from the environment (deploy: database
+  # trustscf_scf_core, account trustscf_scf_core, see deploy/compose/mysql/init), or from Testcontainers
+  # @ServiceConnection under `make dev-run S=scf-core`. Nothing is hard-coded.
+  flyway:
+    locations: classpath:db/migration
+
+mybatis-plus:
+  global-config:
+    banner: false
+  configuration:
+    map-underscore-to-camel-case: true
+
+trustscf:
+  scf:
+    financing:
+      # Kept by human operators. A blank token disables disbursement confirmation.
+      operator-token: ${TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN:}
+    ledger:
+      # Base URL of the ledger service, e.g. http://ledger:8080 (TRUSTSCF_SCF_LEDGER_BASE_URL). Required.
+      base-url: ${TRUSTSCF_SCF_LEDGER_BASE_URL:}
+
+management:
+  endpoint:
+    health:
+      group:
+        # Ready when its own database answers. The ledger is deliberately not a readiness dependency:
+        # state changes are stored in the outbox and delivered once the ledger is back (T105).
+        readiness:
+          include: readinessState,db

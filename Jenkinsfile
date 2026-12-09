@@ -69,7 +69,7 @@ pipeline {
                         sh 'make verify-flink'
                     }
                     post {
-                        always { junit allowEmptyResults: true, testResults: 'spikes/flink-job/target/surefire-reports/*.xml' }
+                        always { junit allowEmptyResults: true, testResults: 'flink-jobs/target/surefire-reports/*.xml' }
                     }
                 }
             }
@@ -116,7 +116,7 @@ pipeline {
                     docker build -f deploy/flink/Dockerfile \
                       --build-arg FLINK_IMAGE="$FLINK_IMAGE" \
                       --build-arg BUILDER_IMAGE="$FLINK_BUILDER_IMAGE" \
-                      -t "trustscf/flink-telemetry:$IMAGE_TAG" .
+                      -t "trustscf/flink-jobs:$IMAGE_TAG" .
                 '''
                 // Pushing to a registry and deploying to k3s are added by T010, once the cluster exists.
             }

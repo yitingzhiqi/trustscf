@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: demo-service
+  # Connection details come from the environment (SPRING_DATASOURCE_URL, SPRING_DATA_REDIS_HOST, ...),
+  # or, when started with `make dev-run`, from Testcontainers @ServiceConnection. Nothing is hard-coded.
+  flyway:
+    # db/common holds the shared idempotency_record table (common-idempotency).
+    locations: classpath:db/migration,classpath:db/common
+
+management:
+  endpoint:
+    health:
+      group:
+        # Not ready to take traffic until its hard dependencies answer (ADR-005, health conventions).
+        readiness:
+          include: readinessState,db,redis

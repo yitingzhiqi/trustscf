@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration verify-flink test-integration-flink dependency-scan clean perf-jar perf-image perf-baseline
+.PHONY: help verify test-integration dev-run device-sim recon-datagen verify-flink test-integration-flink iot-batch-verify dependency-scan clean perf-jar perf-image perf-baseline
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -17,19 +17,46 @@ verify: ## Compile, unit tests and static checks (no containers, no remote depen
 test-integration: ## Unit + integration tests (*IT, Testcontainers). Run in the remote/CI environment, not on a laptop
 	$(MVN) $(MVN_FLAGS) verify
 
+# Start one service with throwaway dependencies (Testcontainers) for debugging. Cloud session or
+# remote host only, never a laptop (AGENTS.md 5.1). See docs/cloud-debugging.md.
+S ?= demo-service
+
+dev-run: ## Run services/$(S) with its throwaway dependency containers (cloud session or remote host only)
+	$(MVN) $(MVN_FLAGS) -q install -DskipTests -pl services/$(S) -am
+	$(MVN) $(MVN_FLAGS) -pl services/$(S) spring-boot:test-run
+
+# Synthetic cold-chain devices publishing signed telemetry over MQTT (T103). Build it first:
+#   ./mvnw -B -ntp -q install -DskipTests -pl tools/device-sim -am
+ARGS ?=
+
+device-sim: ## Run the MQTT device simulator, e.g. ARGS="--devices 20 --interval 1s" (see tools/device-sim/README.md)
+	java -jar tools/device-sim/target/device-sim-0.1.0-SNAPSHOT.jar $(ARGS)
+
+# Synthetic reconciliation documents (T107): generate, anchor the originals, inject differences, submit.
+# Build it first: ./mvnw -B -ntp -q install -DskipTests -pl tools/recon-datagen -am
+recon-datagen: ## Generate, anchor and submit synthetic reconciliation documents, e.g. ARGS="--orders 12 --run" (see tools/recon-datagen/README.md)
+	java -jar tools/recon-datagen/target/recon-datagen-0.1.0-SNAPSHOT.jar $(ARGS)
+
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)
-FLINK_POM ?= spikes/flink-job/pom.xml
+# flink-jobs/ holds the real jobs (T104); the T007 spike still builds with FLINK_POM=spikes/flink-job/pom.xml.
+FLINK_POM ?= flink-jobs/pom.xml
+FLINK_JOBS_JAR ?= flink-jobs/target/flink-jobs-0.1.0-SNAPSHOT.jar
 
 verify-flink: ## Flink job: compile, unit tests on a local MiniCluster, enforcer (needs JDK 21 in JAVA21_HOME)
 	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) verify -DskipITs
 
-test-integration-flink: ## Flink job + Kafka/ClickHouse integration test (Testcontainers). Remote/CI only
+test-integration-flink: ## Flink job + Kafka/ClickHouse/SeaweedFS integration test (Testcontainers). Remote/CI only
 	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) verify
 
 dependency-scan: ## OWASP Dependency-Check on both builds; needs NVD_API_KEY, fails on CVSS >= 7
 	$(MVN) $(MVN_FLAGS) -Pdependency-scan verify -DskipTests
 	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) -Pdependency-scan verify -DskipTests
+
+# Recompute one IoT batch window from its original in S3 and compare with the root on chain (T104).
+# Needs TRUSTSCF_ENV, S3_* and TRUSTSCF_LEDGER_URL in the environment; build the jar first (make verify-flink).
+iot-batch-verify: ## Verify an IoT batch window against the chain, e.g. ARGS="--batch BATCH-00000 --window 20261209T0800Z"
+	$(JAVA21_HOME)/bin/java -cp "$(FLINK_JOBS_JAR):$(dir $(FLINK_JOBS_JAR))verifier-lib/*" io.github.yitingzhiqi.trustscf.flink.iot.VerifyBatchTool $(ARGS)
 
 # ---- Performance baseline (T012, tools/perf/README.md) ----
 PERF_MODULE ?= spikes/version-matrix/vm-web

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.yitingzhiqi.trustscf</groupId>
+    <artifactId>services</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <!--
+    Contract of iot-ingest (ADR-005 *-api module): the device payload, the Kafka event, the topic
+    names and the device signature scheme. Plain JDK only, so devices, the simulator and
+    downstream consumers can use it without pulling Spring or a JSON library.
+  -->
+  <artifactId>iot-ingest-api</artifactId>
+  <name>TrustSCF :: Services :: IoT Ingest API</name>
+  <description>Telemetry payload, Kafka event, topic names and Ed25519 device signatures</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
