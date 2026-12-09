@@ -31,3 +31,4 @@ SQL
 
 # Add one line per service as each one starts using MySQL (scf-core in T105, reconcile in T107).
 service_account trustscf_ledger trustscf_ledger "${MYSQL_LEDGER_PASSWORD:-}"
+service_account trustscf_scf_core trustscf_scf_core "${MYSQL_SCF_CORE_PASSWORD:-}"

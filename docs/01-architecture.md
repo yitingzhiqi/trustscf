@@ -77,7 +77,8 @@ public interface LedgerService {
 - 错误与日志：所有服务返回统一错误格式（RFC 9457 + `code` + `requestId`）；日志为 ECS JSON，带 `requestId`，字符串字段统一脱敏（ADR-005）。
 - 服务边界：每个服务独立库与独立账号；构建期 enforcer 禁止服务依赖其他服务实现（ADR-005）。
 - 最终一致：链上写入不与数据库事务强绑定，采用本地消息表加重试与补偿。
-- 并发安全：同一笔应收账款的状态变更使用乐观锁或分布式锁，防止超额融资与重复入账。
+- 并发安全：同一笔应收账款、订单的状态变更用乐观锁（`version` 列，MyBatis-Plus 插件）；跨行不变量（T106 融资额度）优先用条件更新，分布式锁只在无法写成条件更新时用，且要有数据库兜底（ADR-0006）。
+- scf-core 命令幂等：`Idempotency-Key` 头即 request id，`command_log` 主键与业务更新同事务提交，重放返回原结果；应收账款状态变更写本地 `ledger_outbox`，后台任务在事务外投递 ledger 受理接口，requestId 为 `scf-core-outbox-<行 id>`，ledger 不可用或进程退出后都能补链（ADR-0006，接口见 `services/scf-core/README.md`）。
 - 网关（ADR-0010）：gateway-edge 用 Spring Cloud Gateway（WebFlux）验证 HS256 JWT（`iss`、`aud`、`exp`、`sub`），`sub` 为调用方 id；按“调用方 × 上游服务”在 Redis 令牌桶限流，超限 429，Redis 故障时放行；转发前删除 `Authorization`、`Cookie`，写入 `X-Caller-Id`；`/api/*/internal/**` 不对外。
 - 降级：网关与核心链路配置限流、熔断、降级；LLM 上游故障时可切换模型或返回降级结果。
 - Agent 安全：工具白名单；高风险操作必须人工确认；工具调用幂等且全程审计；对文档内容做提示词注入防护。

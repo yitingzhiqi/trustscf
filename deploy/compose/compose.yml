@@ -39,6 +39,7 @@ services:
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?set in .env}
       # Per-service accounts (init/02-service-accounts.sh); empty means "not created yet".
       MYSQL_LEDGER_PASSWORD: ${MYSQL_LEDGER_PASSWORD:-}
+      MYSQL_SCF_CORE_PASSWORD: ${MYSQL_SCF_CORE_PASSWORD:-}
       TZ: UTC
     ports:
       - "127.0.0.1:3306:3306"

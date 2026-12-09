@@ -30,6 +30,7 @@
     <module>iot-ingest-api</module>
     <module>iot-ingest</module>
     <module>gateway-edge</module>
+    <module>scf-core</module>
   </modules>
 
   <dependencyManagement>
