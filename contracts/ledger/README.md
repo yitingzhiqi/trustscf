@@ -21,13 +21,15 @@ The Java enum `ReceivableState` mirrors codes and transitions; `ReceivableStateT
 
 FISCO BCOS 3.x supports Solidity 0.4.25 to 0.8.11, so the pragma is `^0.8.11` and the reviewed
 build uses solc **0.8.11**, optimizer on. The ABI and bytecode are committed as
-`spikes/ledger-fisco/src/main/resources/contracts/TrustLedger.{abi,bin}`. After changing the
+`spikes/ledger-fisco/src/main/resources/contracts/TrustLedger.{abi,bin}` and copied unchanged to
+`services/ledger/src/main/resources/contracts/` (T102; `TrustLedgerArtifactsTest` fails if they differ). After changing the
 contract, rebuild them with any solc 0.8.11, for example solc-js from npm (outside the repository):
 
 ```bash
 npx --yes solc@0.8.11 --optimize --abi --bin -o /tmp/trustledger contracts/ledger/TrustLedger.sol
 cp /tmp/trustledger/*TrustLedger.abi spikes/ledger-fisco/src/main/resources/contracts/TrustLedger.abi
 cp /tmp/trustledger/*TrustLedger.bin spikes/ledger-fisco/src/main/resources/contracts/TrustLedger.bin
+cp spikes/ledger-fisco/src/main/resources/contracts/TrustLedger.* services/ledger/src/main/resources/contracts/
 ```
 
 The FISCO BCOS console can compile and deploy too (`deploy TrustLedger`); use the same solc version.
