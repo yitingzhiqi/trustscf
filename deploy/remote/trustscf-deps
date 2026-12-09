@@ -36,6 +36,21 @@ die() { echo "trustscf-deps: $*" >&2; exit 2; }
 
 [[ $EUID -eq 0 ]] || die "run with sudo"
 
+# Refuse to run if anyone but root could swap what we execute: DEPLOY_DIR and
+# every parent must be root-owned and not group/world-writable.
+check_root_owned_path() {
+  local dir="$1"
+  while :; do
+    if [[ -e "$dir" ]]; then
+      [[ "$(stat -c %u "$dir")" == 0 ]] || die "$dir is not owned by root; refusing to run"
+      [[ $(( 8#$(stat -c %a "$dir") & 8#022 )) -eq 0 ]] || die "$dir is group/world-writable; refusing to run"
+    fi
+    [[ "$dir" == / ]] && break
+    dir="$(dirname "$dir")"
+  done
+}
+check_root_owned_path "$DEPLOY_DIR"
+
 sync_checkout() {
   if [[ ! -d "$DEPLOY_DIR/.git" ]]; then
     git clone --quiet --branch "$BRANCH" --single-branch "$REPO_URL" "$DEPLOY_DIR"
