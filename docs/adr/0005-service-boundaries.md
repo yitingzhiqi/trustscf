@@ -46,7 +46,7 @@
 | iot-ingest（T103） | 设备状态缓存（Redis） | MQTT 接入、签名校验 | EMQX、Kafka |
 | flink-jobs（T104，JDK 21） | ClickHouse 时序表 | 聚合、批次 Merkle Root | Kafka、ClickHouse |
 | scf-core（T105、T106） | 库 `trustscf_scf_core`：订单、收货、应收账款、融资申请 | 业务 HTTP API；应收账款状态变更事件 | ledger（经本地 outbox + HTTP 受理接口，ADR-0006）；T106 视需要用 Redis |
-| reconcile（T107） | 库 `trustscf_reconcile`：对账批次、差异清单 | 对账 HTTP API | scf-core 的 API 与事件；ledger 的查询 API |
+| reconcile（T107） | 库 `trustscf_reconcile`：四类凭据版本、对账结果、差异清单 | 对账 HTTP API | ledger 的核验 API；P1 凭据由来源方经对账 API 推送，scf-core 的 API 与事件留到需要时再接（ADR-0013） |
 | ledger（T102） | 库 `trustscf_ledger`：本地消息表；链上数据 | LedgerService（ADR-002）的 HTTP 查询/核验 API；消费上链请求 | FISCO BCOS |
 
 `services/demo-service` 是模板，不是业务服务，不部署到 dev-aws。
