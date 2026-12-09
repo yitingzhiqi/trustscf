@@ -25,6 +25,7 @@
     <module>common-web</module>
     <module>common-idempotency</module>
     <module>ledger-api</module>
+    <module>ledger</module>
     <module>demo-service</module>
   </modules>
 

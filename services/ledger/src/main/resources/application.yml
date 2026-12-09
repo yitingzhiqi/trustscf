@@ -1,0 +1,27 @@
+spring:
+  application:
+    name: ledger
+  # SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD come from the environment (deploy: database
+  # trustscf_ledger, account trustscf_ledger, see deploy/compose/mysql/init), or from Testcontainers
+  # @ServiceConnection under `make dev-run S=ledger`. Nothing is hard-coded.
+  flyway:
+    locations: classpath:db/migration
+
+trustscf:
+  ledger:
+    chain:
+      # FISCO or IN_MEMORY; required, no default (TRUSTSCF_LEDGER_CHAIN_MODE).
+      mode: ${TRUSTSCF_LEDGER_CHAIN_MODE:}
+      fisco:
+        config-file: ${FISCO_CONFIG:}
+        group: ${FISCO_GROUP:group0}
+        contract-address: ${TRUSTSCF_LEDGER_CONTRACT_ADDRESS:}
+
+management:
+  endpoint:
+    health:
+      group:
+        # Ready when the message table is reachable. The chain is deliberately not a readiness
+        # dependency: writes are accepted into the message table while it is down (T102).
+        readiness:
+          include: readinessState,db
