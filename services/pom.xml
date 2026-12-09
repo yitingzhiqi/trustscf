@@ -25,6 +25,8 @@
     <module>common-web</module>
     <module>common-idempotency</module>
     <module>demo-service</module>
+    <module>iot-ingest-api</module>
+    <module>iot-ingest</module>
   </modules>
 
   <dependencyManagement>
@@ -42,6 +44,11 @@
       <dependency>
         <groupId>io.github.yitingzhiqi.trustscf</groupId>
         <artifactId>common-idempotency</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.yitingzhiqi.trustscf</groupId>
+        <artifactId>iot-ingest-api</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>
