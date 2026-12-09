@@ -184,6 +184,21 @@ class ReconcilerTest {
     }
 
     @Test
+    void disputedOrderAlsoSilencesItsPayments() {
+        var docs = new ArrayList<>(replace(clean("1"), "PAY-1", payment("PAY-1", "INV-1", "900.00")));
+        docs.add(stored(order("PO-1", 120, "1200.00")));
+        assertThat(run(docs)).extracting(Discrepancy::type).containsExactly(DiscrepancyType.CONFLICTING_VERSIONS);
+    }
+
+    @Test
+    void quantitiesAreStillComparedAcrossACurrencyMismatch() {
+        var found = run(replace(clean("1"), "INV-1", invoice("INV-1", "PO-1", 90, "1000.00", "USD")));
+        assertThat(found).extracting(Discrepancy::type).containsExactly(DiscrepancyType.CURRENCY_MISMATCH,
+                DiscrepancyType.INVOICE_QUANTITY_MISMATCH, DiscrepancyType.CURRENCY_MISMATCH);
+        assertThat(found.get(1).quantityDiff()).isEqualTo(-10);
+    }
+
+    @Test
     void sameNumberFromAnotherPartyIsAConflictToo() {
         var docs = new ArrayList<>(clean("1"));
         docs.add(stored(new ReconDocument("B-TEST", io.github.yitingzhiqi.trustscf.reconcile.api.DocumentType.PAYMENT,

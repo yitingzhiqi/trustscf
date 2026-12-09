@@ -100,7 +100,9 @@ public final class Reconciler {
             }
         });
         invoices.forEach((invoiceNo, invoice) -> {
-            if (!invoicesWithDisputedPayments.contains(invoiceNo)) {
+            // A disputed order silences its whole chain, payments included.
+            if (!invoicesWithDisputedPayments.contains(invoiceNo)
+                    && !disputedOrders.contains(invoice.document().orderNo())) {
                 checkPayments(invoice, payments.getOrDefault(invoiceNo, List.of()), out);
             }
         });
@@ -141,16 +143,18 @@ public final class Reconciler {
                     null));
             return;
         }
-        if (invoices.stream().anyMatch(s -> !s.document().currency().equals(o.currency()))) {
+        // A currency difference only rules out comparing amounts; quantities are still compared.
+        boolean sameCurrency = invoices.stream().allMatch(s -> s.document().currency().equals(o.currency()));
+        if (!sameCurrency) {
             out.add(new Discrepancy(DiscrepancyType.CURRENCY_MISMATCH, o.docNo(), null, with(order, invoices), null,
                     null, null));
-            return;
         }
         int invoicedQuantity = invoices.stream().mapToInt(s -> s.document().quantity()).sum();
-        BigDecimal invoiced = sum(invoices);
+        BigDecimal invoiced = sameCurrency ? sum(invoices) : null;
         if (invoices.size() > 1) {
             out.add(new Discrepancy(DiscrepancyType.DUPLICATE_INVOICE, o.docNo(), null, with(order, invoices),
-                    invoicedQuantity - o.quantity(), invoiced.subtract(o.amount()), o.currency()));
+                    invoicedQuantity - o.quantity(), sameCurrency ? invoiced.subtract(o.amount()) : null,
+                    sameCurrency ? o.currency() : null));
             return;
         }
         ReconDocument i = invoices.getFirst().document();
@@ -158,7 +162,7 @@ public final class Reconciler {
             out.add(new Discrepancy(DiscrepancyType.INVOICE_QUANTITY_MISMATCH, o.docNo(), i.docNo(),
                     with(order, invoices), invoicedQuantity - o.quantity(), null, null));
         }
-        if (invoiced.compareTo(o.amount()) != 0) {
+        if (sameCurrency && invoiced.compareTo(o.amount()) != 0) {
             out.add(new Discrepancy(DiscrepancyType.INVOICE_AMOUNT_MISMATCH, o.docNo(), i.docNo(),
                     with(order, invoices), null, invoiced.subtract(o.amount()), o.currency()));
         }
