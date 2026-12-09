@@ -1,0 +1,46 @@
+package io.github.yitingzhiqi.trustscf.scf;
+
+import java.time.Duration;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+/** Settings under {@code trustscf.scf}. Nothing secret lives here. */
+@ConfigurationProperties("trustscf.scf")
+public record ScfProperties(@DefaultValue Ledger ledger, @DefaultValue Outbox outbox) {
+
+    /**
+     * @param baseUrl ledger service base URL, e.g. {@code http://ledger:8080}; required
+     * @param connectTimeout TCP connect timeout of one call
+     * @param readTimeout response timeout of one call; must stay below {@link Outbox#lease()}
+     */
+    public record Ledger(String baseUrl, @DefaultValue("2s") Duration connectTimeout,
+            @DefaultValue("10s") Duration readTimeout) {
+    }
+
+    /**
+     * @param enabled run the background dispatcher (tests that drive it by hand turn it off)
+     * @param pollInterval delay between two scans for due rows
+     * @param batchSize rows handled per scan
+     * @param lease how long a claimed row stays invisible to other workers; longer than a ledger call
+     * @param initialBackoff delay after the first failed delivery; doubles each time
+     * @param maxBackoff upper bound of the delay. Rows are retried until the ledger takes them: from
+     *     scf-core's side every transport failure is temporary, and a rejection is final at once
+     */
+    public record Outbox(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("1s") Duration pollInterval,
+            @DefaultValue("50") int batchSize,
+            @DefaultValue("60s") Duration lease,
+            @DefaultValue("2s") Duration initialBackoff,
+            @DefaultValue("5m") Duration maxBackoff) {
+
+        public Outbox {
+            if (batchSize < 1) {
+                throw new IllegalArgumentException("trustscf.scf.outbox.batch-size must be at least 1");
+            }
+            if (!initialBackoff.isPositive() || maxBackoff.compareTo(initialBackoff) < 0) {
+                throw new IllegalArgumentException("Need 0 < initial-backoff <= max-backoff");
+            }
+        }
+    }
+}

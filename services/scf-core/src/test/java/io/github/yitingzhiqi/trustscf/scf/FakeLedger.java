@@ -1,0 +1,111 @@
+package io.github.yitingzhiqi.trustscf.scf;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Stand-in for the ledger service's accept API ({@code POST /api/ledger/state-changes}, T102), on the
+ * JDK's built-in HTTP server: scf-core may not depend on the ledger implementation (ADR-005). Like the
+ * real one it deduplicates by (business key, request id) and answers 202 with a message id; it can be
+ * switched "down" (503) to simulate an outage.
+ */
+public final class FakeLedger implements AutoCloseable {
+
+    /** A state change as first accepted. */
+    public record Received(String businessKey, String requestId, String from, String to) {
+    }
+
+    private static final Pattern FIELD = Pattern.compile("\"(businessKey|requestId|from|to)\"\\s*:\\s*\"([^\"]*)\"");
+
+    private final HttpServer server;
+    private final Map<String, Long> messageIds = new HashMap<>();
+    private final List<Received> accepted = new ArrayList<>();
+    private final AtomicInteger calls = new AtomicInteger();
+    private volatile boolean down;
+
+    public FakeLedger() {
+        try {
+            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        server.createContext("/api/ledger/state-changes", this::handle);
+        server.start();
+    }
+
+    public String baseUrl() {
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    public void setDown(boolean down) {
+        this.down = down;
+    }
+
+    public int calls() {
+        return calls.get();
+    }
+
+    public synchronized List<Received> accepted() {
+        return List.copyOf(accepted);
+    }
+
+    public synchronized void reset() {
+        messageIds.clear();
+        accepted.clear();
+        calls.set(0);
+        down = false;
+    }
+
+    private void handle(HttpExchange exchange) throws IOException {
+        calls.incrementAndGet();
+        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        if (down) {
+            respond(exchange, 503, "{\"status\":503,\"code\":\"COMMON.DEPENDENCY_UNAVAILABLE\"}");
+            return;
+        }
+        Map<String, String> fields = new HashMap<>();
+        Matcher m = FIELD.matcher(body);
+        while (m.find()) {
+            fields.put(m.group(1), m.group(2));
+        }
+        long id;
+        boolean duplicate;
+        synchronized (this) {
+            String key = fields.get("businessKey") + "|" + fields.get("requestId");
+            duplicate = messageIds.containsKey(key);
+            if (!duplicate) {
+                messageIds.put(key, (long) messageIds.size() + 1);
+                accepted.add(new Received(fields.get("businessKey"), fields.get("requestId"), fields.get("from"),
+                        fields.get("to")));
+            }
+            id = messageIds.get(key);
+        }
+        respond(exchange, 202, "{\"messageId\":" + id + ",\"status\":\"PENDING\",\"duplicate\":" + duplicate + "}");
+    }
+
+    private static void respond(HttpExchange exchange, int status, String json) throws IOException {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", status >= 400 ? "application/problem+json" : "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (var out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+
+    @Override
+    public void close() {
+        server.stop(0);
+    }
+}
