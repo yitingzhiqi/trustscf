@@ -113,7 +113,7 @@ Host trustscf-dev
 - 脚本只运行 `/opt/trustscf/deploy` 里的配置。这是 root 所有的 main 分支检出，trustscf 不能修改；每次 `sync` 都丢弃本地改动。要改 compose 或 Makefile，必须先合并 PR，再 `sync`。参数逐一校验，多余参数直接拒绝。
 - 已验证（云端临时环境模拟）：trustscf 直接 `docker ps` 被拒、`sudo id` 需要密码、不能写入检出目录；`sync`、`env`、`up-base`（六项 healthy）、`ps`、`backup`、`down` 都能完成；非法服务名、多余参数、未知命令返回 2。
 - MySQL：初始化时为每个服务建库（`trustscf_scf_core`、`trustscf_reconcile`、`trustscf_ledger`、`trustscf_risk_agent`、`trustscf_llm_gateway`）。
-- 每服务一个账号（ADR-005，T102 起）：`deploy/compose/mysql/init/02-service-accounts.sh` 为每个服务建一个只对自己库有 `SELECT/INSERT/UPDATE/DELETE/CREATE/ALTER/INDEX/REFERENCES` 权限的账号，密码来自 `.env`（目前只有 `trustscf_ledger` ← `MYSQL_LEDGER_PASSWORD`；T105、T107 各加一行）。旧的共用账号 `trustscf_app`（可访问全部 `trustscf_*` 库）保留给还没拆账号的服务，全部拆完后删除。
+- 每服务一个账号（ADR-005，T102 起）：`deploy/compose/mysql/init/02-service-accounts.sh` 为每个服务建一个只对自己库有 `SELECT/INSERT/UPDATE/DELETE/CREATE/ALTER/INDEX/REFERENCES` 权限的账号，密码来自 `.env`（目前有 `trustscf_ledger` ← `MYSQL_LEDGER_PASSWORD`、`trustscf_scf_core` ← `MYSQL_SCF_CORE_PASSWORD`（T105）；T107 再加一行）。旧的共用账号 `trustscf_app`（可访问全部 `trustscf_*` 库）保留给还没拆账号的服务，全部拆完后删除。
 - 已有数据的实例补建账号（`docker-entrypoint-initdb.d` 只在空数据目录时运行），由人用管理员账号操作一次：
   1. 在 `/opt/trustscf/deploy/.env` 末尾追加 `MYSQL_LEDGER_PASSWORD=<openssl rand -hex 16 的输出>`（不要贴进聊天）；
   2. 合并后 `sudo trustscf-deps sync`，并把新版 `deploy/remote/trustscf-deps` 重新安装到 `/usr/local/sbin`（脚本新增了 `mysql-accounts` 命令）；
