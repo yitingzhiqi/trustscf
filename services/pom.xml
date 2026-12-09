@@ -25,6 +25,7 @@
     <module>common-web</module>
     <module>common-idempotency</module>
     <module>demo-service</module>
+    <module>gateway-edge</module>
   </modules>
 
   <dependencyManagement>
