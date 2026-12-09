@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.nacos.api.NacosFactory;
 import com.alibaba.nacos.api.PropertyKeyConst;
 import com.alibaba.nacos.api.config.ConfigService;
+import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.naming.NamingService;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -37,6 +38,7 @@ class NacosRoundTripIT {
 
     private static final String DATA_ID = "vm-cloud.yaml";
     private static final String GROUP = "DEFAULT_GROUP";
+    private static final String GREETING_CONFIG = "trustscf:\n  greeting: hello-from-nacos\n";
     private static final int HTTP_PORT = 8848;
     private static final int GRPC_PORT = 9848;
 
@@ -74,8 +76,7 @@ class NacosRoundTripIT {
         configService = NacosFactory.createConfigService(props);
         namingService = NacosFactory.createNamingService(props);
 
-        assertThat(configService.publishConfig(DATA_ID, GROUP,
-                "trustscf:\n  greeting: hello-from-nacos\n", "yaml")).isTrue();
+        assertThat(configService.publishConfig(DATA_ID, GROUP, GREETING_CONFIG, "yaml")).isTrue();
         awaitTrue(Duration.ofSeconds(30), () -> {
             try {
                 return configService.getConfig(DATA_ID, GROUP, 3000) != null;
@@ -89,6 +90,8 @@ class NacosRoundTripIT {
         app = new SpringApplicationBuilder(VmCloudApplication.class).run(
                 "--server.port=0",
                 "--spring.cloud.nacos.server-addr=" + serverAddr,
+                "--spring.cloud.nacos.username=",
+                "--spring.cloud.nacos.password=",
                 // Not optional here: startup must fail if Nacos config cannot be read.
                 "--spring.config.import=nacos:" + DATA_ID);
     }
@@ -124,6 +127,28 @@ class NacosRoundTripIT {
     @Test
     void healthIsUpWhileConnectedToNacos() throws Exception {
         assertThat(httpGet("/actuator/health")).contains("\"status\":\"UP\"");
+    }
+
+    @Test
+    void allowsAnonymousConfigurationRead() throws NacosException {
+        assertThat(configService.getConfig(DATA_ID, GROUP, 3000)).isEqualTo(GREETING_CONFIG);
+    }
+
+    @Test
+    void allowsAnonymousServiceRegistration() throws NacosException {
+        String service = "anonymous-nacos-it";
+        String host = "127.0.0.1";
+        int port = 8087;
+        namingService.registerInstance(service, host, port);
+        try {
+            // Query the server without a subscription or a cached service view.
+            assertThat(namingService.getAllInstances(service, false)).singleElement().satisfies(instance -> {
+                assertThat(instance.getIp()).isEqualTo(host);
+                assertThat(instance.getPort()).isEqualTo(port);
+            });
+        } finally {
+            namingService.deregisterInstance(service, host, port);
+        }
     }
 
     private static int localPort() {

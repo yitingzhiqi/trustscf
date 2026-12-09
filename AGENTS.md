@@ -56,11 +56,18 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make help` | 列出所有目标 | 已落地（T003） |
 | `make verify` | 编译（`-Xlint:all -Werror`）、单元测试、enforcer 静态检查；不启动容器、不连远程依赖（每个任务提交前必须通过） | 已落地（T003） |
 | `make test-integration` | 单元测试 + 集成测试（`*IT`，用 Testcontainers，在远程环境或 CI 运行，不在本机跑） | 已落地（T003） |
-| `make dev-run S=<服务>` | 安装该服务及公共模块后用 Testcontainers 临时依赖启动服务（`spring-boot:test-run`），只在云端会话或远程主机运行，见 `docs/cloud-debugging.md` | T101 落地 |
-| `make verify-flink` | Flink 作业（JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21 | T007 落地 |
-| `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse 集成测试（Testcontainers，远程或 CI） | T007 落地 |
+| `make dev-run`（`S=<服务>`） | 安装该服务及公共模块后用 Testcontainers 临时依赖启动服务（`spring-boot:test-run`），只在云端会话或远程主机运行，见 `docs/cloud-debugging.md` | T101 落地 |
+| `make verify-flink` | Flink 作业（JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21 | 已落地（T007） |
+| `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse 集成测试（Testcontainers，远程或 CI） | 已落地（T007） |
+| `make dependency-scan` | OWASP Dependency-Check（两套构建），需环境变量 `NVD_API_KEY`，CVSS ≥ 7 失败 | T009，未合并 |
 | `make clean` | 清理构建产物 | 已落地（T003） |
-| `make up-base` / `make up-data` / `make down` / `make ps` / `make logs` / `make backup` | 启停远程依赖（分组）。在 dev-aws 上由 `sudo trustscf-deps <目标>` 调用，见 `docs/environments.md` | 已落地（T005） |
+| `make up-base` / `make up-data` / `make down` | 启停远程依赖（分组），作用于远程主机 | 已落地（T005） |
+| `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` | 生成 `.env`、查看状态与日志、校验 compose、备份数据；同样只在远程主机执行 | 已落地（T005） |
+| `make perf-jar` | 构建被测服务的 jar（需 JDK 25） | T012 落地 |
+| `make perf-image` | 在 Docker 主机把 jar 打成 `trustscf/vm-web:perf` 镜像 | T012 落地 |
+| `make perf-baseline` | 在远程 Docker 主机跑 k6 基线压测，参数见 `tools/perf/README.md` | T012 落地 |
+
+在远程主机上，代理账号 `trustscf` 不直接执行这些 make 目标，而是经 `sudo trustscf-deps <命令>` 调用（白名单脚本，只运行 main 上已合并的配置，见 `docs/environments.md` 第 5 节）。新增目标后同步更新本表，`tools/docs/check-agent-docs.sh` 会检查 Makefile 里的每个目标都在本节出现。
 
 ## 5.1 运行环境（重要）
 
@@ -68,7 +75,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 - 本机只运行：IDE、代理、被开发服务本身（调试时连接远程依赖）和单元测试。合并后由 Jenkins 流水线部署到远程。
 - 连接信息来自 `.env`（不提交），仓库只提交 `.env.example`。远程主机通过 `docker context` 或 SSH 隧道访问，细节见 `docs/environments.md`（T014 产出）。
 - 依赖端口不得对公网开放，只经 VPN、SSH 隧道或安全组白名单访问。
-- 代理只使用开发环境的最小权限账号，不使用 root 或管理员凭据，不接触其他环境。
+- 代理只使用开发环境的最小权限账号，不使用 root 或管理员凭据，不接触其他环境。代理账号不在 docker 组，操作依赖只经 `sudo trustscf-deps`；需要管理员账号的操作由人确认后执行。
 - 不在日志、PR 描述、提示词、终端输出中打印连接密码、令牌或私钥。
 - 集成测试（Testcontainers 临时起依赖、测完即删）可以在远程主机、CI 或云端临时容器（如 Claude Code 云端会话）中运行，不在个人电脑上运行；压测发起端放在远程环境，压测结果不受本机带宽影响。长期运行的组件只放远程主机。（2026-12-08 用户决定）
 - 开发与 CI 共用同一套依赖时，用独立的库名、主题前缀、索引前缀区分，避免互相污染。
@@ -76,10 +83,10 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 ## 6. 工作方式
 
 1. 一次只做一个任务，范围以任务文件为准，超出范围的发现记录在 PR 描述里，不要顺手改。
-2. 开始编码前先给出实现计划（涉及哪些文件、测试怎么写、风险点），等人确认后再动手。
+2. 开始编码前先给出实现计划（涉及哪些文件、测试怎么写、风险点）。人已授权的任务（与其他进行中的任务不改同一批文件、不争用同一台远程主机的内存）可直接开工，计划写进 PR 描述；需要取舍时先停下来问（先讲清各选项的区别，再给推荐）。
 3. 分支名：`feature/T003-version-matrix`；提交信息用英文 Conventional Commits，例如 `feat(scf-core): add receivable state machine`。
 4. 小步提交，每个提交都能编译。
-5. 通过 PR 合并，不直接推送 main。PR 按 `.github/pull_request_template.md` 填写。
+5. 通过 PR 合并，不直接推送 main。PR 按 `.github/pull_request_template.md` 填写，直接开正式 PR（不开草稿）；依赖未合并的分支时，把 PR 叠在那个分支上，并在描述里写明。
 
 ## 7. 编码约定
 
@@ -121,6 +128,38 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 
 ## 11. 双工具分工
 
-- Claude Code：实现、重构、编写单元测试与集成测试。
-- Codex：独立评审与补测。只依据 `docs/` 与任务文件的验收标准评审，不依赖实现者的对话；补充边界、异常与安全用例；检查实现是否偏离验收标准。
-- 评审意见分「必须修改」与「建议」两级。
+- Claude Code：实现、重构、编写单元测试与集成测试；按评审意见修改；Codex 补测 PR 里暴露的失败由 Claude Code 修实现，不改 Codex 写的断言（认为断言有误时在该 PR 里说明理由，由人决定）。
+- Codex：独立评审与补测。只依据 `docs/` 与任务文件的验收标准评审，不依赖实现者的对话；检查实现是否偏离验收标准。补测只加测试、不改实现：从被测 PR 的 head 分支拉 `test/Txxx-短描述` 分支，提交边界、异常与安全用例，另开 PR 指向被测 PR 的 head 分支。Codex 不改实现代码、不批准、不合并。
+- 评审意见写在 GitHub PR 的行内评论里，开头标 `[阻塞]`、`[建议]` 或 `[小问题]`，含问题、影响与建议改法；PR 用标签 `review:阻塞` / `review:建议` / `review:通过` 标出结论。完整流程见 `docs/workflow.md`。
+
+## 12. Code Review Rules（Review guidelines）
+
+Codex 在 GitHub 上自动评审或被 `@codex review` 唤起时读取本节。Claude Code 做自查时也按本节执行。
+
+### 评审范围
+
+- 只评审本 PR 这一层的改动。叠加 PR 只看相对 base 分支的 diff，不重复评下层 PR 已有的问题。
+- 依据只有 `docs/`、任务文件的验收标准、ADR 和本文件，不依赖实现者的对话。
+- 逐条对照任务文件的验收标准；没满足或没给验证方式的，至少标 `[建议]`。
+- 新提交推上来后只复审新改动，以及与已解决评论有关的部分；已解决的评论不重复提。
+
+### 评论格式
+
+- 行内评论开头标级别：
+  - `[阻塞]`：错误、安全问题、违反第 8 节禁止事项、验收标准未满足，合并前必须改。
+  - `[建议]`：应该改，但不阻止合并。
+  - `[小问题]`：措辞、命名、格式。
+- 每条评论都要写明问题、影响、建议改法。需要补测时按第 11 节开补测 PR，并在评论里链接它。
+- 每个 PR 一条总评论：分别列出阻塞、建议、小问题的条数，并给出结论。
+- 按最严重的一条打标签，三个标签互斥：有阻塞打 `review:阻塞`，只有建议打 `review:建议`，否则打 `review:通过`。复审后更新标签。
+
+### 必查项
+
+- 密钥、令牌、连接密码、私钥是否出现在代码、日志、PR 描述或测试数据里。
+- 外部入口与消息消费者是否幂等，是否有对应测试。
+- 是否引入了未经批准的依赖，是否擅改 LedgerService、合约或对外 API 契约（第 8 节）。
+- 是否通过删除或弱化测试、mock 掉真实依赖让构建通过。
+
+### 权限边界
+
+Codex 只评审和补测：只能推送 `test/*` 分支且只改测试代码与测试数据（`src/test/`、`*_test.*`、`*-test.sh` 等），不改实现代码、不推送其他分支、不批准、不合并。
