@@ -1,0 +1,74 @@
+package io.github.yitingzhiqi.trustscf.common.core.logging;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class SensitiveDataMaskerTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"password", "PASSWORD", "db.password", "api_key", "apiKey", "Authorization",
+            "secret-key", "accessToken", "idCard", "mobile"})
+    void recognisesSensitiveKeys(String key) {
+        assertThat(SensitiveDataMasker.isSensitiveKey(key)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"requestId", "message", "orderNo", "amount", "tokenizer.name", ""})
+    void leavesOrdinaryKeysAlone(String key) {
+        assertThat(SensitiveDataMasker.isSensitiveKey(key)).isFalse();
+    }
+
+    @Test
+    void nullKeyIsNotSensitive() {
+        assertThat(SensitiveDataMasker.isSensitiveKey(null)).isFalse();
+    }
+
+    @Test
+    void masksKeyValuePairsInFreeText() {
+        var masked = SensitiveDataMasker.maskText("connect user=app password=s3cr3t! api_key: \"abc def\" token=xyz;");
+
+        assertThat(masked)
+                .contains("user=app")
+                .contains("password=******")
+                .contains("api_key: ******")
+                .contains("token=******")
+                .doesNotContain("s3cr3t", "abc def", "xyz");
+    }
+
+    @Test
+    void masksBearerTokens() {
+        assertThat(SensitiveDataMasker.maskText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig"))
+                .isEqualTo("Authorization: Bearer ******");
+    }
+
+    @Test
+    void masksMobileNumbersAndResidentIds() {
+        var masked = SensitiveDataMasker.maskText("buyer 13812345678 id 11010519491231002X ok");
+
+        assertThat(masked).isEqualTo("buyer 138****5678 id 110***********002X ok");
+    }
+
+    @Test
+    void doesNotTouchLongerNumbersOrHashes() {
+        var text = "order 202612091234567890123 hash 0x13812345678abcdef amount 1234567.89";
+
+        assertThat(SensitiveDataMasker.maskText(text)).isEqualTo(text);
+    }
+
+    @Test
+    void nullAndEmptyPassThrough() {
+        assertThat(SensitiveDataMasker.maskText(null)).isNull();
+        assertThat(SensitiveDataMasker.maskText("")).isEmpty();
+    }
+
+    @Test
+    void valueProcessorHidesSensitiveMembersCompletelyAndScansTheRest() {
+        var processor = new MaskingJsonMembersCustomizer.MaskingValueProcessor();
+
+        assertThat(processor.processValue(null, "call with password=p")).isEqualTo("call with password=******");
+        assertThat(processor.processValue(null, null)).isNull();
+    }
+}
