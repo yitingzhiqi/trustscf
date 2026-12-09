@@ -15,6 +15,9 @@ mybatis-plus:
 
 trustscf:
   scf:
+    financing:
+      # Kept by human operators. A blank token disables disbursement confirmation.
+      operator-token: ${TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN:}
     ledger:
       # Base URL of the ledger service, e.g. http://ledger:8080 (TRUSTSCF_SCF_LEDGER_BASE_URL). Required.
       base-url: ${TRUSTSCF_SCF_LEDGER_BASE_URL:}
