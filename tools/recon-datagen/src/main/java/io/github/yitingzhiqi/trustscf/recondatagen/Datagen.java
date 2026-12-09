@@ -1,7 +1,10 @@
 package io.github.yitingzhiqi.trustscf.recondatagen;
 
 import io.github.yitingzhiqi.trustscf.reconcile.api.ReconDocument;
+import io.github.yitingzhiqi.trustscf.reconcile.api.DocumentHashing;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.function.Consumer;
 import tools.jackson.databind.JsonNode;
 
@@ -18,6 +21,9 @@ final class Datagen {
     }
 
     interface Reconcile {
+        /** {@code TYPE:docNo:hash} of every version the batch already holds; empty for a new batch. */
+        Set<String> existing(String batchNo);
+
         /** Submits documents; returns how many were new. */
         int submit(String batchNo, List<ReconDocument> docs);
 
@@ -52,6 +58,13 @@ final class Datagen {
         int submittedNew = 0;
         JsonNode run = null;
         if (reconcile != null) {
+            // Submission is append-only, so a batch that already holds another dataset would mix the two.
+            Set<String> wanted = injected.documents().stream().map(Datagen::versionKey).collect(Collectors.toSet());
+            Set<String> existing = reconcile.existing(config.batchNo());
+            if (!existing.isEmpty() && !existing.equals(wanted)) {
+                throw new IllegalStateException("Batch " + config.batchNo() + " already holds a different dataset ("
+                        + existing.size() + " document versions); use another --batch");
+            }
             submittedNew = reconcile.submit(config.batchNo(), injected.documents());
             log.accept("Submitted " + injected.documents().size() + " documents (" + submittedNew + " new)");
             if (config.run()) {
@@ -59,5 +72,9 @@ final class Datagen {
             }
         }
         return new Result(originals, injected, anchored, submittedNew, run);
+    }
+
+    static String versionKey(ReconDocument d) {
+        return d.docType().name() + ":" + d.docNo() + ":" + DocumentHashing.hash(d).toHex();
     }
 }

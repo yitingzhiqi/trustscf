@@ -75,7 +75,10 @@ public final class DatasetGenerator {
         var docs = new ArrayList<>(originals);
         var manifest = new ArrayList<Applied>();
         int next = 0;
-        for (var entry : new EnumMap<>(counts).entrySet()) {
+        // EnumMap for a fixed order; the copy constructor cannot take an empty non-EnumMap, so putAll.
+        var ordered = new EnumMap<Injection, Integer>(Injection.class);
+        ordered.putAll(counts);
+        for (var entry : ordered.entrySet()) {
             for (int k = 0; k < entry.getValue(); k++) {
                 String orderNo = shuffled.get(next++);
                 manifest.add(apply(entry.getKey(), orderNo, docs));

@@ -10,9 +10,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -43,6 +45,31 @@ final class Http implements Datagen.Ledger, Datagen.Reconcile {
                             + " another --batch)" : ""));
         }
         return JSON.readTree(response.body()).path("status").asString();
+    }
+
+    @Override
+    public Set<String> existing(String batchNo) {
+        var request = HttpRequest.newBuilder(
+                        reconcileUrl.resolve("/api/reconcile/batches/" + encode(batchNo) + "/documents"))
+                .timeout(Duration.ofSeconds(30)).GET().build();
+        HttpResponse<String> response;
+        try {
+            response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot reach " + reconcileUrl + ": " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while calling " + reconcileUrl, e);
+        }
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Reconcile listing failed: HTTP " + response.statusCode());
+        }
+        Set<String> keys = new HashSet<>();
+        for (JsonNode d : JSON.readTree(response.body())) {
+            keys.add(d.path("docType").asString() + ":" + d.path("docNo").asString() + ":"
+                    + d.path("contentHash").asString());
+        }
+        return keys;
     }
 
     @Override

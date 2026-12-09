@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.yitingzhiqi.trustscf.reconcile.api.ReconDocument;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -21,11 +23,19 @@ class DatagenTest {
         return "SUCCEEDED";
     };
 
+    private final Set<String> stored = new HashSet<>();
+
     private final Datagen.Reconcile reconcile = new Datagen.Reconcile() {
+        @Override
+        public Set<String> existing(String batchNo) {
+            return Set.copyOf(stored);
+        }
+
         @Override
         public int submit(String batchNo, List<ReconDocument> docs) {
             calls.add("submit");
             submitted.addAll(docs);
+            docs.forEach(d -> stored.add(Datagen.versionKey(d)));
             return docs.size();
         }
 
@@ -46,6 +56,25 @@ class DatagenTest {
         assertThat(calls.indexOf("submit")).isEqualTo(result.originals().size());
         assertThat(calls.getLast()).isEqualTo("run");
         assertThat(result.injected().manifest()).hasSize(Injection.values().length);
+    }
+
+    @Test
+    void aCleanBatchNeedsNoInjection() {
+        var config = DatagenConfig.parse(new String[] {"--inject", "none", "--orders", "2"});
+        var result = Datagen.execute(config, ledger, reconcile, line -> { });
+        assertThat(result.injected().manifest()).isEmpty();
+        assertThat(submitted).isEqualTo(result.originals());
+    }
+
+    @Test
+    void rerunningTheSameDatasetIsAllowedButAnotherOneIsRefused() {
+        Datagen.execute(DatagenConfig.parse(new String[] {"--orders", "3", "--inject", "duplicate-payment"}), ledger,
+                reconcile, line -> { });
+        Datagen.execute(DatagenConfig.parse(new String[] {"--orders", "3", "--inject", "duplicate-payment"}), ledger,
+                reconcile, line -> { });
+        assertThatThrownBy(() -> Datagen.execute(
+                DatagenConfig.parse(new String[] {"--orders", "3", "--inject", "missing-payment"}), ledger, reconcile,
+                line -> { })).hasMessageContaining("already holds a different dataset");
     }
 
     @Test

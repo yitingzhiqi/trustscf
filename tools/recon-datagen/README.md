@@ -43,5 +43,6 @@ make recon-datagen ARGS="--inject invoice-amount=2,duplicate-payment --orders 5 
 | `conflicting-version` | an altered copy of the invoice under the same number, next to the original | `CONFLICTING_VERSIONS` | TAMPERED, the original MATCH |
 
 Running the same options again is a no-op everywhere: the ledger sees the same key and hash, reconcile
-the same versions, and the run is replayed. Other options for a batch that was already anchored fail
-with HTTP 409 from the ledger; use a new `--batch`.
+the same versions, and the run is replayed. Other options for a batch that was already used fail
+before anything is submitted (HTTP 409 from the ledger when an original changed, or a refusal when
+reconcile already holds a different set of documents for the batch); use a new `--batch`.
