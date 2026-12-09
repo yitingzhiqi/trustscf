@@ -67,25 +67,25 @@ class LedgerMessageDispatcherTest {
     }
 
     private void claimable(LedgerMessage message) {
-        when(messages.claim(eq(message.id()), any(), any())).thenReturn(true);
+        when(messages.claim(eq(message.id()), eq(message.attempts()), any(), any())).thenReturn(true);
         when(messages.findById(message.id())).thenReturn(Optional.of(message));
     }
 
     @Test
     void successIsRecordedWithTheReceipt() {
-        claimable(anchor(1, 1));
+        claimable(anchor(1, 0));
         when(ledger.anchorHash(new AnchorRequest(BusinessKey.of("DOC-1"), HASH)))
                 .thenReturn(new AnchorReceipt(BusinessKey.of("DOC-1"), HASH, new TxReceipt("0xabc", 7, true)));
 
         assertThat(dispatcher.dispatch(1)).isPresent();
 
-        verify(messages).claim(1, clock.instant(), clock.instant().plus(LEASE));
+        verify(messages).claim(1, 0, clock.instant(), clock.instant().plus(LEASE));
         verify(messages).markSucceeded(1, 1, "0xabc", 7, true, clock.instant());
     }
 
     @Test
     void stateChangeIsSentWithItsRequestId() {
-        claimable(stateChange(2, 1));
+        claimable(stateChange(2, 0));
         when(ledger.recordStateChange(any())).thenReturn(new TxReceipt("0xdef", 9, false));
 
         dispatcher.dispatch(2);
@@ -97,7 +97,8 @@ class LedgerMessageDispatcherTest {
 
     @Test
     void notClaimedMeansSomeoneElseHasItAndTheChainIsNotCalled() {
-        when(messages.claim(anyLong(), any(), any())).thenReturn(false);
+        when(messages.findById(1)).thenReturn(Optional.of(anchor(1, 0)));
+        when(messages.claim(anyLong(), anyInt(), any(), any())).thenReturn(false);
 
         assertThat(dispatcher.dispatch(1)).isEmpty();
 
@@ -110,8 +111,31 @@ class LedgerMessageDispatcherTest {
 
         assertThat(dispatcher.dispatch(3)).isEmpty();
 
-        verify(messages, never()).claim(anyLong(), any(), any());
+        verify(messages, never()).claim(anyLong(), anyInt(), any(), any());
         verifyNoInteractions(ledger);
+    }
+
+    @Test
+    void claimIsFencedByTheCounterReadBeforeIt() {
+        // Another worker re-claimed the row between our read (attempts=4) and our claim: we get nothing.
+        when(messages.findById(1)).thenReturn(Optional.of(anchor(1, 4)));
+        when(messages.claim(1, 4, clock.instant(), clock.instant().plus(LEASE))).thenReturn(false);
+
+        assertThat(dispatcher.dispatch(1)).isEmpty();
+
+        verifyNoInteractions(ledger);
+        verify(messages, never()).markDead(anyLong(), anyInt(), any(), any(), any());
+    }
+
+    @Test
+    void finishedMessageIsNotClaimed() {
+        var done = new LedgerMessage(1, Kind.ANCHOR, "DOC-1", HASH.toHex(), null, null, null, Status.SUCCEEDED, 1,
+                Instant.EPOCH, null, null, "0x1", 1L, true, Instant.EPOCH, Instant.EPOCH);
+        when(messages.findById(1)).thenReturn(Optional.of(done));
+
+        assertThat(dispatcher.dispatch(1)).isEmpty();
+
+        verify(messages, never()).claim(anyLong(), anyInt(), any(), any());
     }
 
     @Test
@@ -126,7 +150,7 @@ class LedgerMessageDispatcherTest {
                 "LEDGER.REQUEST_ID_CONFLICT");
         for (int i = 0; i < rejections.size(); i++) {
             long id = 10 + i;
-            claimable(stateChange(id, 1));
+            claimable(stateChange(id, 0));
             doThrow(rejections.get(i)).when(ledger).recordStateChange(any());
 
             dispatcher.dispatch(id);
@@ -138,7 +162,7 @@ class LedgerMessageDispatcherTest {
 
     @Test
     void outageIsRetriedWithBackoff() {
-        claimable(anchor(1, 2));
+        claimable(anchor(1, 1));
         when(ledger.anchorHash(any())).thenThrow(new LedgerUnavailableException("node down", null));
 
         dispatcher.dispatch(1);
@@ -150,7 +174,7 @@ class LedgerMessageDispatcherTest {
 
     @Test
     void lastAttemptGoesToTheDeadLetterState() {
-        claimable(anchor(1, 3));
+        claimable(anchor(1, 2));
         when(ledger.anchorHash(any())).thenThrow(new LedgerUnavailableException("node down", null));
 
         dispatcher.dispatch(1);
@@ -161,7 +185,7 @@ class LedgerMessageDispatcherTest {
 
     @Test
     void unexpectedErrorIsRetriedWithoutLeakingItsMessage() {
-        claimable(anchor(1, 1));
+        claimable(anchor(1, 0));
         when(ledger.anchorHash(any())).thenThrow(new IllegalStateException("jdbc:mysql://secret-host/db"));
 
         dispatcher.dispatch(1);
@@ -173,8 +197,9 @@ class LedgerMessageDispatcherTest {
     @Test
     void dispatchDueCountsOnlyWhatThisWorkerClaimed() {
         when(messages.findDueIds(clock.instant(), 10)).thenReturn(List.of(1L, 2L));
-        claimable(anchor(1, 1));
-        when(messages.claim(eq(2L), any(), any())).thenReturn(false);
+        claimable(anchor(1, 0));
+        when(messages.findById(2)).thenReturn(Optional.of(anchor(2, 0)));
+        when(messages.claim(eq(2L), anyInt(), any(), any())).thenReturn(false);
         when(ledger.anchorHash(any()))
                 .thenReturn(new AnchorReceipt(BusinessKey.of("DOC-1"), HASH, new TxReceipt("0x1", 1, true)));
 

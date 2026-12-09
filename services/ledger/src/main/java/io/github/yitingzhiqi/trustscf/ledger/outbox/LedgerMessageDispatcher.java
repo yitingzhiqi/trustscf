@@ -68,11 +68,19 @@ public class LedgerMessageDispatcher {
     public Optional<LedgerMessage> dispatch(long id) {
         Instant now = clock.instant();
         // Per-key order of state changes: wait for earlier ones (they may be in backoff after an outage).
-        if (messages.isBlocked(id) || !messages.claim(id, now, now.plus(lease))) {
+        if (messages.isBlocked(id)) {
             return Optional.empty();
         }
-        LedgerMessage message = messages.findById(id).orElseThrow();
-        int attempt = message.attempts();
+        Optional<LedgerMessage> seen = messages.findById(id);
+        if (seen.isEmpty() || seen.get().status() != LedgerMessage.Status.PENDING) {
+            return Optional.empty();
+        }
+        LedgerMessage message = seen.get();
+        // The claim checks the counter we just read, so our token cannot be another worker's.
+        int attempt = message.attempts() + 1;
+        if (!messages.claim(id, message.attempts(), now, now.plus(lease))) {
+            return Optional.empty();
+        }
         try {
             TxReceipt receipt = switch (message.kind()) {
                 case ANCHOR -> ledger.anchorHash(message.toAnchorRequest()).tx();

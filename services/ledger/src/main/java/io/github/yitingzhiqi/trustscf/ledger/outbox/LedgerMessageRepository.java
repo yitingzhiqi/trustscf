@@ -142,13 +142,20 @@ public class LedgerMessageRepository {
      * Takes a lease on a due PENDING message: counts the attempt and hides the row until
      * {@code leaseUntil}. A worker that dies mid-call simply lets the lease expire and the message
      * becomes due again. Returns false when another worker got it first or it is not due.
+     *
+     * <p>{@code expectedAttempts} is the value the caller read before claiming; the claim succeeds
+     * only if nobody changed it meanwhile, so {@code expectedAttempts + 1} is this worker's own
+     * fencing token for every later update. Reading the counter after the claim instead could pick
+     * up the token of a worker that re-claimed the row in between.
      */
-    public boolean claim(long id, Instant now, Instant leaseUntil) {
+    public boolean claim(long id, int expectedAttempts, Instant now, Instant leaseUntil) {
         return jdbc.sql("""
                 UPDATE ledger_message
                    SET attempts = attempts + 1, next_attempt_at = :leaseUntil, updated_at = :now
-                 WHERE id = :id AND status = 'PENDING' AND next_attempt_at <= :now""")
+                 WHERE id = :id AND status = 'PENDING' AND next_attempt_at <= :now
+                   AND attempts = :expectedAttempts""")
                 .param("id", id)
+                .param("expectedAttempts", expectedAttempts)
                 .param("now", ts(now))
                 .param("leaseUntil", ts(leaseUntil))
                 .update() == 1;

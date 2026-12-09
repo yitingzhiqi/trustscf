@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.yitingzhiqi.trustscf.ledger.api.Digest;
 import io.github.yitingzhiqi.trustscf.ledger.chain.InMemoryLedgerService;
 import io.github.yitingzhiqi.trustscf.ledger.outbox.LedgerMessageDispatcher;
+import io.github.yitingzhiqi.trustscf.ledger.outbox.LedgerMessageRepository;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -80,6 +81,9 @@ class LedgerServiceIT {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    LedgerMessageRepository repository;
 
     private final HttpClient http = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
     private String prefix;
@@ -279,6 +283,20 @@ class LedgerServiceIT {
         assertThat(get("/api/ledger/messages/" + messageId(created)).body()).contains("\"status\":\"SUCCEEDED\"");
         assertThat(get("/api/ledger/messages/" + messageId(confirmed)).body()).contains("\"status\":\"SUCCEEDED\"");
         assertThat(get("/api/ledger/history/" + key).body()).contains("\"to\":\"CREATED\"", "\"to\":\"CONFIRMED\"");
+    }
+
+    @Test
+    void claimWithAStaleCounterLosesAndOnlyTheCurrentTokenRecordsAnOutcome() throws Exception {
+        chain.setAvailable(false);
+        long id = messageId(anchor(key("doc"), sha("fenced")));     // attempts = 1, due again in 1 s
+        clock.advance(Duration.ofSeconds(1));
+        var now = clock.instant();
+
+        assertThat(repository.claim(id, 0, now, now.plusSeconds(60))).as("stale reader").isFalse();
+        assertThat(repository.claim(id, 1, now, now.plusSeconds(60))).as("current reader").isTrue();
+        assertThat(repository.claim(id, 1, now, now.plusSeconds(60))).as("same token twice").isFalse();
+        assertThat(repository.markDead(id, 1, "X", "stale worker", now)).as("old token is fenced off").isFalse();
+        assertThat(repository.markSucceeded(id, 2, "0xabc", 1, true, now)).isTrue();
     }
 
     @Test
