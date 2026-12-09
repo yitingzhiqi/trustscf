@@ -4,6 +4,8 @@
 # itself needs no JDK 25 and no Maven.
 
 # Maven is not installed: the repository pins it through ./mvnw (ADR-001).
+# mvnw needs unzip: without it the wrapper silently switches to the .tar.gz distribution,
+# whose checksum differs from distributionSha256Sum (pinned for the .zip), and every build fails.
 ARG JDK25_IMAGE=eclipse-temurin:25.0.5.1_2-jdk-noble
 ARG JDK21_IMAGE=eclipse-temurin:21.0.13.1_2-jdk-noble
 ARG DOCKER_CLI_IMAGE=docker:29.10-cli
@@ -13,7 +15,7 @@ FROM ${DOCKER_CLI_IMAGE} AS dockercli
 
 FROM ${JDK25_IMAGE}
 RUN apt-get update \
- && apt-get install -y --no-install-recommends make git \
+ && apt-get install -y --no-install-recommends make git curl unzip \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=jdk21 /opt/java/openjdk /opt/java/jdk21
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
