@@ -112,7 +112,7 @@ CREATED/CONFIRMED → CANCELLED
 
 1. `POST /api/ledger/anchors`、`POST /api/ledger/state-changes` 先校验，再在**一个数据库事务**里做去重检查并插入 `ledger_message` 一行（`PENDING`）。
 2. 提交后立刻试一次上链（`dispatch-on-accept`，默认开）：链正常时调用方直接拿到回执（200）；链不可用时返回 202“已受理”，不报错。
-3. 后台调度器每 2 秒扫描到期的 `PENDING` 消息重试，指数退避（2 秒起翻倍，上限 10 分钟），第 10 次仍失败转 `DEAD`（死信），由运维 `POST /api/ledger/messages/{id}/replay` 人工重放。
+3. 后台调度器每 2 秒扫描到期的 `PENDING` 消息重试，指数退避（2 秒起翻倍，上限 10 分钟），第 10 次仍失败转 `DEAD`（死信），由运维 `POST /api/ledger/internal/messages/{id}/replay` 人工重放。
 4. 合约规则拒绝（哈希冲突、状态不符、非法迁移、request id 被另一迁移占用）是业务结果，记 `FAILED`，不重试；同一请求再来返回同一个错误码。
 
 ### 取舍
@@ -126,6 +126,7 @@ CREATED/CONFIRMED → CANCELLED
 | 冲突哈希 | 同一业务键已有另一哈希的未失败消息时直接 409，不占一次链调用 | 全交给合约判：多一次注定失败的交易 |
 | 同一业务键的状态变更顺序 | 按受理顺序（消息 id）串行：更早的同键状态变更仍是 `PENDING` 或 `DEAD` 时，后来的不发送（扫描 SQL 与单条发送前都检查）；`DEAD` 的前驱会挡住后继，直到人工重放（Codex 评审 P1） | 只按到期时间排序：链恢复时后继可能先到链上，CAS 失败被记为 `FAILED`，再也补不上 |
 | 标识符大小写 | 表用 `utf8mb4_bin`，业务键、request id、去重键区分大小写，与合约一致（Codex 评审 P1） | 默认 `utf8mb4_0900_ai_ci`：`DOC-A` 与 `doc-a` 被当成同一键，第二个锚定被误判为重复 |
+| 运维接口放哪 | 消息查询、死信列表、重放都放在 `/api/ledger/internal/` 下；gateway-edge 对 `/api/*/internal/**` 一律 403（ADR-0010），外部持令牌的调用方够不到，运维在内网或经 SSH 隧道调用（Codex 评审 P1） | 放在普通 `/api/ledger/` 下靠网关加角色校验：P1 网关只有粗粒度授权，任何合法令牌都能重放死信 |
 | 退避抖动 | 暂不加随机抖动 | 单实例够用；多实例同时恢复时可能扎堆，P2 扩容时再加 |
 
 ### 与 ADR-005 的关系

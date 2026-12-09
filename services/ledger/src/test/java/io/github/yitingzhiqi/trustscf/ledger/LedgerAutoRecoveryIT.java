@@ -74,7 +74,7 @@ class LedgerAutoRecoveryIT {
         while (Instant.now().isBefore(deadline) && !status.contains("\"status\":\"SUCCEEDED\"")) {
             Thread.sleep(100);
             status = http.send(HttpRequest.newBuilder(
-                    URI.create("http://localhost:" + port + "/api/ledger/messages/" + idMatcher.group(1))).GET().build(),
+                    URI.create("http://localhost:" + port + "/api/ledger/internal/messages/" + idMatcher.group(1))).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).body();
         }
         assertThat(status).contains("\"status\":\"SUCCEEDED\"", "\"applied\":true");

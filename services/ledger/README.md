@@ -62,13 +62,16 @@ again; a request the chain rejected answers with the same error every time.
 
 503 `LEDGER.CHAIN_UNAVAILABLE` while the chain is down.
 
-### Operations (behind gateway-edge, operators only)
+### Internal: operators and other services only
+
+Under `/api/ledger/internal/`, which gateway-edge denies to every external caller (403,
+ADR-0010). Operators reach them inside the network, on dev-aws through an SSH tunnel.
 
 | Method and path | Use |
 |---|---|
-| `GET /api/ledger/messages/{id}` | where one write stands |
-| `GET /api/ledger/messages?status=DEAD&limit=50` | dead letters (any status works) |
-| `POST /api/ledger/messages/{id}/replay` | put a `DEAD` message back with a fresh attempt budget; `PENDING` is a no-op, other states 409 `LEDGER.MESSAGE_NOT_REPLAYABLE` |
+| `GET /api/ledger/internal/messages/{id}` | where one write stands |
+| `GET /api/ledger/internal/messages?status=DEAD&limit=50` | dead letters (any status works) |
+| `POST /api/ledger/internal/messages/{id}/replay` | put a `DEAD` message back with a fresh attempt budget; `PENDING` is a no-op, other states 409 `LEDGER.MESSAGE_NOT_REPLAYABLE` |
 
 ## Message lifecycle
 

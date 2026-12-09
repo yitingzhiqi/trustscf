@@ -36,10 +36,17 @@ import org.springframework.web.bind.annotation.RestController;
  * HTTP face of LedgerService (ADR-0002). Writes are accepted into the local message table:
  * 200 with the receipt when the chain answered at once, 202 when it will be sent later.
  * Reads go to the chain directly; they answer 503 while it is down.
+ *
+ * <p>Message status, dead-letter listing and replay are operator and service-to-service endpoints
+ * under {@code /api/ledger/internal/}: gateway-edge denies {@code /api/*\/internal/**} to every
+ * external caller (ADR-0010), so they are reachable only inside the network (or through an SSH
+ * tunnel to dev-aws), never by an authenticated API client.
  */
 @RestController
 @RequestMapping("/api/ledger")
 class LedgerController {
+
+    static final String INTERNAL = "/internal";
 
     private final LedgerCommandService commands;
     private final LedgerService ledger;
@@ -77,20 +84,20 @@ class LedgerController {
         return onChain(() -> ledger.queryHistory(key).stream().map(EventView::of).toList());
     }
 
-    @GetMapping("/messages/{id}")
+    @GetMapping(INTERNAL + "/messages/{id}")
     MessageView message(@PathVariable long id) {
         return MessageView.of(commands.find(id), null);
     }
 
     /** Operator view, typically {@code ?status=DEAD}. */
-    @GetMapping("/messages")
+    @GetMapping(INTERNAL + "/messages")
     List<MessageView> messages(@RequestParam LedgerMessage.Status status,
             @RequestParam(defaultValue = "50") @Min(1) @Max(500) int limit) {
         return commands.findByStatus(status, limit).stream().map(m -> MessageView.of(m, null)).toList();
     }
 
     /** Operator action: retry a dead-lettered message with a fresh attempt budget. */
-    @PostMapping("/messages/{id}/replay")
+    @PostMapping(INTERNAL + "/messages/{id}/replay")
     ResponseEntity<MessageView> replay(@PathVariable long id) {
         return respond(commands.replay(id), null);
     }
