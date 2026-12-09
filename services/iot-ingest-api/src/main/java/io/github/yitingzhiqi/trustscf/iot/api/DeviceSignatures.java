@@ -19,7 +19,7 @@ import java.util.Base64;
  * Keys travel as Base64 of their standard encodings (X.509 SubjectPublicKeyInfo for public keys,
  * PKCS#8 for private keys). JDK only, no provider needed (Ed25519 is built in since JDK 15).
  *
- * <p>Why Ed25519 and not HMAC: see docs/adr/0009-iot-ingest-mqtt-and-device-signatures.md.
+ * <p>Why Ed25519 and not HMAC: see docs/adr/0011-iot-ingest-mqtt-and-device-signatures.md.
  */
 public final class DeviceSignatures {
 

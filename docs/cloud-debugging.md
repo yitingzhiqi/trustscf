@@ -23,6 +23,18 @@ curl -s -XPOST localhost:8080/api/demo/orders \
 
 日志一律是 ECS JSON（任何 profile 都不切回纯文本，因为脱敏在 JSON 写出阶段做，纯文本会绕过它）。想读得舒服，把输出接到 `jq`：`make dev-run S=demo-service 2>&1 | jq -R "fromjson? | .message"`。
 
+gateway-edge 需要签名密钥和令牌（ADR-0010）：
+
+```bash
+export GATEWAY_JWT_SECRET=$(openssl rand -base64 32)          # 只在本次会话有效，不要提交
+make dev-run S=gateway-edge &
+TOKEN=$(services/gateway-edge/scripts/dev-token.sh partner-a)  # 默认 15 分钟有效
+curl -s localhost:8080/api/scf/x                               # 401
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/scf/x   # 转发；上游没起时 503
+```
+
+上游地址用 `SCF_CORE_URI`、`RECONCILE_URI`、`LEDGER_URI` 指向你同时在跑的服务。
+
 新服务照抄 demo-service 的 `src/test/java/.../TestContainersConfig.java` 与 `Test*Application.java`，按需增删容器（Kafka 用 `org.testcontainers.kafka.KafkaContainer`，镜像与 `deploy/compose/compose.yml` 保持一致）。
 
 iot-ingest（T103）同样可以 `make dev-run S=iot-ingest`，临时起 EMQX、Kafka、Redis。EMQX 的端口是随机映射的，日志里 `Subscribed to ... on <host>:<port>` 一行给出地址，模拟器用 `make device-sim ARGS="--mqtt-port <port>"` 连上去。

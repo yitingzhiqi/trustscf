@@ -73,11 +73,12 @@ public interface LedgerService {
 ## 5. 关键机制
 
 - 幂等：外部入口使用幂等键（`Idempotency-Key` 头 + `@Idempotent`）；Redis 两阶段占位挡并发重复，业务事务内的 `idempotency_record` 唯一索引兜底（ADR-005）。
-- IoT 接入：设备用 Ed25519 对 MQTT 负载签名（MQTT 5 用户属性 `sig`），iot-ingest 验签后按 `deviceId:seq` 去重、写 Kafka 成功后才 PUBACK；Kafka 消息带原始负载与签名，下游可复核并按 `eventId` 去重。主题与格式见 `docs/iot/telemetry-messages.md`，取舍见 ADR-0009。
+- IoT 接入：设备用 Ed25519 对 MQTT 负载签名（MQTT 5 用户属性 `sig`），iot-ingest 验签后按 `deviceId:seq` 去重、写 Kafka 成功后才 PUBACK；Kafka 消息带原始负载与签名，下游可复核并按 `eventId` 去重。主题与格式见 `docs/iot/telemetry-messages.md`，取舍见 ADR-0011。
 - 错误与日志：所有服务返回统一错误格式（RFC 9457 + `code` + `requestId`）；日志为 ECS JSON，带 `requestId`，字符串字段统一脱敏（ADR-005）。
 - 服务边界：每个服务独立库与独立账号；构建期 enforcer 禁止服务依赖其他服务实现（ADR-005）。
 - 最终一致：链上写入不与数据库事务强绑定，采用本地消息表加重试与补偿。
 - 并发安全：同一笔应收账款的状态变更使用乐观锁或分布式锁，防止超额融资与重复入账。
+- 网关（ADR-0010）：gateway-edge 用 Spring Cloud Gateway（WebFlux）验证 HS256 JWT（`iss`、`aud`、`exp`、`sub`），`sub` 为调用方 id；按“调用方 × 上游服务”在 Redis 令牌桶限流，超限 429，Redis 故障时放行；转发前删除 `Authorization`、`Cookie`，写入 `X-Caller-Id`；`/api/*/internal/**` 不对外。
 - 降级：网关与核心链路配置限流、熔断、降级；LLM 上游故障时可切换模型或返回降级结果。
 - Agent 安全：工具白名单；高风险操作必须人工确认；工具调用幂等且全程审计；对文档内容做提示词注入防护。
 
@@ -92,4 +93,4 @@ public interface LedgerService {
 
 ## 7. 待决问题
 
-见 `docs/adr/`，计划中的 ADR：001 版本组合，002 账本抽象与兼容性，003 Flink 运行时分离，004 时序库，005 服务拆分边界（已决定），006 幂等与并发控制，007 混合检索，008 Agent 工具权限，009 IoT 接入签名与 MQTT 客户端（已决定，T103）。
+见 `docs/adr/`，计划中的 ADR：001 版本组合，002 账本抽象与兼容性，003 Flink 运行时分离，004 时序库，005 服务拆分边界（已决定），006 幂等与并发控制，007 混合检索，008 Agent 工具权限，009 CI 依赖扫描，010 网关鉴权与限流（T108），011 IoT 接入签名与 MQTT 客户端（已决定，T103；009 已被 T009 的依赖扫描占用）。

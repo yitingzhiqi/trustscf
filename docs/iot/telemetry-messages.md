@@ -1,6 +1,6 @@
 # IoT 遥测消息格式与主题命名（T103）
 
-适用于 `tools/device-sim`（设备模拟器）、`services/iot-ingest` 与下游消费者（T104 Flink）。契约类型在 `services/iot-ingest-api`：`TelemetryReading`、`TelemetryEvent`、`IotTopics`、`DeviceSignatures`。设计理由见 ADR-0009。所有数据均为合成数据。
+适用于 `tools/device-sim`（设备模拟器）、`services/iot-ingest` 与下游消费者（T104 Flink）。契约类型在 `services/iot-ingest-api`：`TelemetryReading`、`TelemetryEvent`、`IotTopics`、`DeviceSignatures`。设计理由见 ADR-0011。所有数据均为合成数据。
 
 ## 1. 主题命名（都带环境前缀）
 
@@ -60,7 +60,7 @@ Kafka 主题名在 ADR-005 的 `trustscf.<领域>.<事件>` 前加环境前缀�
 }
 ```
 
-- `eventId` = `deviceId:seq`，**消费者必须按它去重**：iot-ingest 只在去重窗口内、且 Redis 不丢键时保证不重复（残留窗口见 ADR-0009“后果”）。
+- `eventId` = `deviceId:seq`，**消费者必须按它去重**：iot-ingest 只在去重窗口内、且 Redis 不丢键时保证不重复（残留窗口见 ADR-0011“后果”）。
 - `rawPayload` + `signature` + 设备公钥即可复核“这条数据确实是该设备发出的、未被改动”。T104 计算 Merkle 叶子时建议以 `rawPayload` 的原始字节为准，而不是重新序列化的 `reading`。
 - 新增字段只加不改；不兼容的改动把 `schemaVersion` 加 1。
 

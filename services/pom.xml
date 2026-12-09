@@ -27,6 +27,7 @@
     <module>demo-service</module>
     <module>iot-ingest-api</module>
     <module>iot-ingest</module>
+    <module>gateway-edge</module>
   </modules>
 
   <dependencyManagement>

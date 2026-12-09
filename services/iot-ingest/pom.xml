@@ -31,7 +31,7 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-kafka</artifactId>
     </dependency>
-    <!-- MQTT 5 client with manual acknowledgement; why this one: ADR-0009. -->
+    <!-- MQTT 5 client with manual acknowledgement; why this one: ADR-0011. -->
     <dependency>
       <groupId>com.hivemq</groupId>
       <artifactId>hivemq-mqtt-client</artifactId>
