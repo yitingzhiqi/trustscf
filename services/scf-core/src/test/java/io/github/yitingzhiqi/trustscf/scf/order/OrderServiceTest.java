@@ -60,6 +60,20 @@ class OrderServiceTest {
     }
 
     @Test
+    void orderTotalMustFitTheAmountColumns() {
+        // The API allows quantity 1,000,000 and a 12-digit price; their product would overflow DECIMAL(18,2).
+        assertThatThrownBy(() -> service.place("req-1", new OrderService.PlaceOrder("BUYER-1", "SUPPLIER-1", "SKU-1",
+                1_000_000, new BigDecimal("999999999999.99"), "CNY", 30)))
+                .extracting(e -> ((BusinessException) e).errorCode()).isEqualTo(ScfErrorCode.AMOUNT_OUT_OF_RANGE);
+        verify(orders, never()).insert(any(PurchaseOrder.class));
+
+        // A large total that still fits (9,999,999,999,999,900.00) is accepted.
+        service.place("req-2", new OrderService.PlaceOrder("BUYER-1", "SUPPLIER-1", "SKU-1", 10_000,
+                new BigDecimal("999999999999.99"), "CNY", 30));
+        verify(orders).insert(any(PurchaseOrder.class));
+    }
+
+    @Test
     void receiveCreatesReceiptAndReceivableForWhatWasReceived() {
         PurchaseOrder order = stored(OrderStatus.SHIPPED);
 

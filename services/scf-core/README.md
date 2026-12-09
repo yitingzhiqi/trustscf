@@ -46,6 +46,7 @@ nothing; the same key for another command or payload is `409 SCF.REQUEST_ID_CONF
 | `SCF.CONCURRENT_UPDATE` | 409 | another request changed the record first (optimistic lock); reload and retry |
 | `SCF.REQUEST_ID_CONFLICT` | 409 | request id already used for another command or payload |
 | `SCF.INVALID_QUANTITY` | 400 | received quantity outside 1..ordered |
+| `SCF.AMOUNT_OUT_OF_RANGE` | 400 | quantity × unit price above 9999999999999999.99 (the amount columns are DECIMAL(18,2)) |
 | `SCF.ORDER_NOT_FOUND`, `SCF.RECEIVABLE_NOT_FOUND` | 404 | |
 | `COMMON.IDEMPOTENCY_KEY_MISSING` | 400 | request id malformed (`COMMON.BAD_REQUEST` when the header is absent) |
 

@@ -30,6 +30,12 @@ public class OrderService {
             String currency, int paymentTermDays) {
     }
 
+    /**
+     * Largest value of the DECIMAL(18,2) amount columns of goods_receipt and receivable. A receipt can
+     * never exceed the order total, so checking the total when the order is placed is enough.
+     */
+    static final BigDecimal MAX_AMOUNT = new BigDecimal("9999999999999999.99");
+
     private final PurchaseOrderMapper orders;
     private final GoodsReceiptMapper receipts;
     private final ReceivableService receivables;
@@ -46,6 +52,9 @@ public class OrderService {
     }
 
     public CommandExecutor.Result place(String requestId, PlaceOrder cmd) {
+        if (cmd.unitPrice().multiply(BigDecimal.valueOf(cmd.quantity())).compareTo(MAX_AMOUNT) > 0) {
+            throw new BusinessException(ScfErrorCode.AMOUNT_OUT_OF_RANGE);
+        }
         // The id is assigned before the transaction so the command log can name it up front.
         long id = IdWorker.getId();
         String fingerprint = CommandLog.fingerprint(PLACE, cmd.buyerId(), cmd.supplierId(), cmd.sku(), cmd.quantity(),
