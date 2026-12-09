@@ -1,6 +1,8 @@
 package io.github.yitingzhiqi.trustscf.scf.outbox;
 
+import io.github.yitingzhiqi.trustscf.ledger.api.AnchorRequest;
 import io.github.yitingzhiqi.trustscf.ledger.api.BusinessKey;
+import io.github.yitingzhiqi.trustscf.ledger.api.Digest;
 import io.github.yitingzhiqi.trustscf.ledger.api.ReceivableState;
 import io.github.yitingzhiqi.trustscf.ledger.api.RequestId;
 import io.github.yitingzhiqi.trustscf.ledger.api.StateChangeRequest;
@@ -10,8 +12,10 @@ import java.time.Instant;
 public record OutboxMessage(
         long id,
         String businessKey,
+        DeliveryType deliveryType,
         ReceivableState fromState,
         ReceivableState toState,
+        Digest anchorHash,
         Status status,
         int attempts,
         long leaseGeneration,
@@ -19,6 +23,10 @@ public record OutboxMessage(
         String lastErrorCode,
         Long ledgerMessageId,
         Instant createdAt) {
+
+    public enum DeliveryType {
+        STATE_CHANGE, ANCHOR
+    }
 
     public enum Status {
         /** Waiting for delivery, or in flight under a lease. */
@@ -42,5 +50,9 @@ public record OutboxMessage(
 
     public StateChangeRequest toRequest() {
         return new StateChangeRequest(BusinessKey.of(businessKey), requestId(), fromState, toState);
+    }
+
+    public AnchorRequest toAnchorRequest() {
+        return new AnchorRequest(BusinessKey.of(businessKey), anchorHash);
     }
 }

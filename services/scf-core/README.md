@@ -90,6 +90,8 @@ order. `DELIVERED` means the ledger stored it (the ledger then takes it to the c
 the ledger refused it for a business reason and needs a person; anything else stays `PENDING` and is
 retried with backoff until the ledger takes it.
 
-Each financing also has its own ledger key `FIN-<id>`, returned as `financingNo`. Its ledger history
-includes disbursement (`FINANCING_REQUESTED → FINANCED`) and settlement (`FINANCED → SETTLED`).
-Find the corresponding receivable through the financing API.
+The financing API returns `FIN-<id>` as `financingNo`. Disbursement and settlement enqueue distinct
+anchors under `FIN-<id>:DISBURSED` and `FIN-<id>:SETTLED`. The dispatcher sends the business key and
+SHA-256 to `POST /api/ledger/anchors`, retrying each event independently by key and hash. The outbox
+retains the canonical event in `anchor_payload` for digest verification. ADR-0006 specifies the
+canonical format.

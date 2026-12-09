@@ -3,7 +3,6 @@ package io.github.yitingzhiqi.trustscf.scf.financing;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.common.core.error.CommonErrorCode;
-import io.github.yitingzhiqi.trustscf.ledger.api.ReceivableState;
 import io.github.yitingzhiqi.trustscf.scf.ScfErrorCode;
 import io.github.yitingzhiqi.trustscf.scf.ScfProperties;
 import io.github.yitingzhiqi.trustscf.scf.command.CommandExecutor;
@@ -11,6 +10,7 @@ import io.github.yitingzhiqi.trustscf.scf.command.CommandExecutor.Result;
 import io.github.yitingzhiqi.trustscf.scf.command.CommandLog;
 import io.github.yitingzhiqi.trustscf.scf.financing.Financing.Status;
 import io.github.yitingzhiqi.trustscf.scf.outbox.LedgerOutboxRepository;
+import io.github.yitingzhiqi.trustscf.scf.receivable.Receivable;
 import io.github.yitingzhiqi.trustscf.scf.receivable.ReceivableService;
 import io.github.yitingzhiqi.trustscf.scf.receivable.ReceivableStatus;
 import java.math.BigDecimal;
@@ -20,7 +20,10 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoUnit;
+import java.util.Locale;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -36,6 +39,8 @@ public class FinancingService {
     private static final String SETTLE = "FINANCING_SETTLE";
     private static final String BEARER_PREFIX = "Bearer ";
     private static final BigDecimal MAX_AMOUNT = new BigDecimal("9999999999999999.99");
+    private static final DateTimeFormatter EVENT_TIME = new DateTimeFormatterBuilder()
+            .appendInstant(3).toFormatter(Locale.ROOT);
 
     private final FinancingRepository financings;
     private final ReceivableService receivables;
@@ -86,11 +91,6 @@ public class FinancingService {
                     if (status == ReceivableStatus.CONFIRMED) {
                         receivables.transition(receivableId, ReceivableStatus.FINANCING_REQUESTED);
                     }
-                    // Each financing has a ledger key and follows the contract's existing state sequence.
-                    String key = Financing.numberFor(id);
-                    outbox.insert(key, ReceivableState.NONE, ReceivableState.CREATED, now);
-                    outbox.insert(key, ReceivableState.CREATED, ReceivableState.CONFIRMED, now);
-                    outbox.insert(key, ReceivableState.CONFIRMED, ReceivableState.FINANCING_REQUESTED, now);
                 });
     }
 
@@ -110,7 +110,6 @@ public class FinancingService {
             Instant now = now();
             financings.changeStatus(id, Status.REJECTED, now);
             financings.release(receivableId, financing.amount());
-            outbox.insert(Financing.numberFor(id), ReceivableState.FINANCING_REQUESTED, ReceivableState.CONFIRMED, now);
             closeReceivableIfNoOpenFinancings(receivableId);
         });
     }
@@ -149,20 +148,21 @@ public class FinancingService {
                         throw new BusinessException(ScfErrorCode.DISBURSEMENT_CONFIRMATION_EXPIRED);
                     }
                     financings.changeStatus(id, Status.DISBURSED, now);
-                    if (receivables.find(receivableId).getStatus() == ReceivableStatus.FINANCING_REQUESTED) {
+                    var receivable = receivables.find(receivableId);
+                    if (receivable.getStatus() == ReceivableStatus.FINANCING_REQUESTED) {
                         receivables.transition(receivableId, ReceivableStatus.FINANCED);
                     }
-                    outbox.insert(Financing.numberFor(id), ReceivableState.FINANCING_REQUESTED, ReceivableState.FINANCED,
-                            now);
+                    recordEvent(financing, receivable, Status.DISBURSED, now);
                 });
     }
 
     public Result settle(String requestId, long receivableId, long id) {
         return commands.execute(requestId, SETTLE, id, CommandLog.fingerprint(SETTLE, receivableId, id), () -> {
-            requireStatus(lockFinancing(receivableId, id), Status.DISBURSED);
+            var financing = lockFinancing(receivableId, id);
+            requireStatus(financing, Status.DISBURSED);
             Instant now = now();
             financings.changeStatus(id, Status.SETTLED, now);
-            outbox.insert(Financing.numberFor(id), ReceivableState.FINANCED, ReceivableState.SETTLED, now);
+            recordEvent(financing, receivables.find(receivableId), Status.SETTLED, now);
             closeReceivableIfNoOpenFinancings(receivableId);
         });
     }
@@ -190,6 +190,15 @@ public class FinancingService {
             receivables.transition(receivableId, status == ReceivableStatus.FINANCED
                     ? ReceivableStatus.SETTLED : ReceivableStatus.CONFIRMED);
         }
+    }
+
+    /** The versioned payload is retained with its digest in the outbox (ADR-0006). */
+    private void recordEvent(Financing financing, Receivable receivable, Status event, Instant now) {
+        String financingNo = Financing.numberFor(financing.id());
+        String canonicalEvent = String.join("\n", "trustscf.financing.v1", event.name(), financingNo,
+                receivable.getReceivableNo(), financing.amount().setScale(2, RoundingMode.UNNECESSARY).toPlainString(),
+                receivable.getCurrency(), financing.currentConfirmationId().toString(), EVENT_TIME.format(now));
+        outbox.insertAnchor(financingNo + ":" + event.name(), canonicalEvent, now);
     }
 
     private static void requireStatus(Financing financing, Status expected) {

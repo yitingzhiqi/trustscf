@@ -6,6 +6,7 @@ import io.github.yitingzhiqi.trustscf.scf.outbox.LedgerClient;
 import io.github.yitingzhiqi.trustscf.scf.outbox.LedgerOutboxRepository;
 import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxDispatcher;
 import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxMessage;
+import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxMessage.DeliveryType;
 import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxMessage.Status;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -13,8 +14,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -45,7 +50,7 @@ import org.testcontainers.mysql.MySQLContainer;
  * lease expiry are checked without sleeping. Covers T105's acceptance criteria: optimistic locking
  * under real concurrency, request-id idempotency, ledger outage, and a process that dies after the
  * commit but before (or during) delivery. T106 adds concurrent financing, human confirmation
- * and per-financing ledger histories.
+ * and financing event anchors.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "trustscf.scf.outbox.enabled=false",
@@ -267,7 +272,7 @@ class ScfCoreIT {
         var responses = race(8, i -> apply(collection, newId(), "ONE-APPLICATION", "25.00"));
 
         assertThat(responses).filteredOn(r -> r.statusCode() == 201).singleElement().satisfies(created ->
-                assertThat(outbox.findByBusinessKey(field(created.body(), "financingNo"))).hasSize(3));
+                assertNoFinancingEvents(field(created.body(), "financingNo")));
         assertThat(responses).filteredOn(r -> r.statusCode() == 409).hasSize(7)
                 .allSatisfy(r -> assertThat(r.body()).contains("SCF.DUPLICATE_FINANCING_APPLICATION"));
         assertThat(remaining(rcv)).isEqualByComparingTo("75.00");
@@ -319,7 +324,7 @@ class ScfCoreIT {
         assertProblem(send("POST", confirmPath, newId(), oldConfirmation, operator), 409,
                 "SCF.DISBURSEMENT_CONFIRMATION_EXPIRED");
         assertThat(send("GET", path, null, null).body()).contains("\"status\":\"PENDING_CONFIRMATION\"");
-        assertThat(outbox.findByBusinessKey("FIN-" + loan)).hasSize(3);
+        assertNoFinancingEvents("FIN-" + loan);
 
         var replacement = post(path + "/disbursement-preparation", newId());
         assertThat(replacement.statusCode()).isEqualTo(201);
@@ -336,11 +341,12 @@ class ScfCoreIT {
                 .satisfies(r -> assertThat(r.body()).contains("\"status\":\"DISBURSED\""));
         assertThat(confirms).filteredOn(r -> r.statusCode() == 409).hasSize(7)
                 .allSatisfy(r -> assertThat(r.body()).contains("SCF.DISBURSEMENT_CONFIRMATION_REQUIRED"));
-        assertThat(outbox.findByBusinessKey("FIN-" + loan)).hasSize(4);
+        assertThat(outbox.findByBusinessKey("FIN-" + loan + ":DISBURSED")).singleElement()
+                .satisfies(row -> assertThat(row.deliveryType()).isEqualTo(DeliveryType.ANCHOR));
     }
 
     @Test
-    void writesReplayAndEveryFinancingReachesTheLedgerInOrder() throws Exception {
+    void writesReplayAndFinancingEventsAreAnchoredWithCanonicalHashes() throws Exception {
         String rcv = confirmedReceivable();
         String collection = financingCollection(rcv);
         String applyKey = newId();
@@ -352,27 +358,39 @@ class ScfCoreIT {
         assertProblem(apply(collection, applyKey, "FIRST", "65"), 409, "SCF.REQUEST_ID_CONFLICT");
 
         String first = field(applied.body(), "id");
-        disburseWithReplays(rcv, first);
+        Instant firstDisbursedAt = clock.instant();
+        String firstConfirmation = disburseWithReplays(rcv, first);
         // New financing is allowed after the parent has already reached FINANCED.
         String second = createFinancing(rcv, "SECOND", "25");
-        disburseWithReplays(rcv, second);
+        clock.advance(Duration.ofMillis(1));
+        Instant secondDisbursedAt = clock.instant();
+        String secondConfirmation = disburseWithReplays(rcv, second);
+        clock.advance(Duration.ofMillis(1));
+        Instant firstSettledAt = clock.instant();
         settleWithReplay(rcv, first);
         assertThat(receivableStatus(rcv)).isEqualTo("FINANCED");
         assertThat(remaining(rcv)).isEqualByComparingTo("15.00");
         assertProblem(apply(collection, newId(), "OVER-LIFETIME", "15.01"), 409, "SCF.INSUFFICIENT_FINANCING_CREDIT");
+        clock.advance(Duration.ofMillis(1));
+        Instant secondSettledAt = clock.instant();
         settleWithReplay(rcv, second);
         assertThat(receivableStatus(rcv)).isEqualTo("SETTLED");
         assertProblem(apply(collection, newId(), "AFTER-CLOSE", "1"), 409, "SCF.ILLEGAL_TRANSITION");
 
         assertThat(LEDGER.calls()).isZero();
+        assertThat(outbox.countByStatus(Status.PENDING)).isEqualTo(9);
         drain();
-        for (String key : List.of("FIN-" + first, "FIN-" + second, "RCV-" + rcv)) {
-            assertThat(LEDGER.accepted()).filteredOn(r -> r.businessKey().equals(key))
-                    .extracting(r -> r.from() + "->" + r.to())
-                    .containsExactly("NONE->CREATED", "CREATED->CONFIRMED", "CONFIRMED->FINANCING_REQUESTED",
-                            "FINANCING_REQUESTED->FINANCED", "FINANCED->SETTLED");
-            assertThat(outbox.findByBusinessKey(key)).extracting(OutboxMessage::status).containsOnly(Status.DELIVERED);
-        }
+        assertThat(LEDGER.accepted()).allSatisfy(row -> assertThat(row.businessKey()).isEqualTo("RCV-" + rcv))
+                .extracting(r -> r.from() + "->" + r.to())
+                .containsExactly("NONE->CREATED", "CREATED->CONFIRMED", "CONFIRMED->FINANCING_REQUESTED",
+                        "FINANCING_REQUESTED->FINANCED", "FINANCED->SETTLED");
+        assertThat(outboxRows(rcv)).allSatisfy(row -> assertThat(row.deliveryType()).isEqualTo(DeliveryType.STATE_CHANGE))
+                .extracting(OutboxMessage::status).containsOnly(Status.DELIVERED);
+        assertThat(LEDGER.anchors()).hasSize(4);
+        assertAnchor(first, rcv, "DISBURSED", "60.00", firstConfirmation, firstDisbursedAt);
+        assertAnchor(second, rcv, "DISBURSED", "25.00", secondConfirmation, secondDisbursedAt);
+        assertAnchor(first, rcv, "SETTLED", "60.00", firstConfirmation, firstSettledAt);
+        assertAnchor(second, rcv, "SETTLED", "25.00", secondConfirmation, secondSettledAt);
     }
 
     @Test
@@ -389,7 +407,8 @@ class ScfCoreIT {
         assertThat(rejected.body()).contains("\"status\":\"REJECTED\"");
         assertReplayed(post(path + "/rejection", rejectKey));
         assertProblem(post(path + "/rejection", newId()), 409, "SCF.ILLEGAL_TRANSITION");
-        assertThat(outbox.findByBusinessKey("FIN-" + first)).extracting(OutboxMessage::toState).extracting(Enum::name)
+        assertNoFinancingEvents("FIN-" + first);
+        assertThat(outboxRows(rcv)).extracting(OutboxMessage::toState).extracting(Enum::name)
                 .containsExactly("CREATED", "CONFIRMED", "FINANCING_REQUESTED", "CONFIRMED");
         assertThat(remaining(rcv)).isEqualByComparingTo("100.00");
         assertThat(receivableStatus(rcv)).isEqualTo("CONFIRMED");
@@ -520,7 +539,7 @@ class ScfCoreIT {
         return "{\"confirmationId\":\"" + id + "\"}";
     }
 
-    private void disburseWithReplays(String receivableId, String id) throws Exception {
+    private String disburseWithReplays(String receivableId, String id) throws Exception {
         String path = financingCollection(receivableId) + "/" + id;
         String confirmPath = "/api/scf/internal" + path.substring("/api/scf".length()) + "/disbursement-confirmation";
         String approveKey = newId();
@@ -536,7 +555,8 @@ class ScfCoreIT {
         assertReplayed(prepareReplay);
         assertThat(prepareReplay.body()).isEqualTo(prepared.body());
         assertThat(send("GET", path, null, null).body()).contains("\"status\":\"PENDING_CONFIRMATION\"");
-        String body = confirmationBody(field(prepared.body(), "id"));
+        String confirmation = field(prepared.body(), "id");
+        String body = confirmationBody(confirmation);
         String operator = "Bearer " + OPERATOR_TOKEN;
         var confirmed = send("POST", confirmPath, confirmKey, body, operator);
         assertThat(confirmed.statusCode()).as(confirmed.body()).isEqualTo(200);
@@ -545,6 +565,7 @@ class ScfCoreIT {
         assertProblem(send("POST", confirmPath, confirmKey, body), 403, "COMMON.FORBIDDEN");
         assertProblem(send("POST", confirmPath, confirmKey, confirmationBody("1"), operator), 409,
                 "SCF.REQUEST_ID_CONFLICT");
+        return confirmation;
     }
 
     private void settleWithReplay(String receivableId, String id) throws Exception {
@@ -554,6 +575,33 @@ class ScfCoreIT {
         assertThat(settled.statusCode()).isEqualTo(200);
         assertThat(settled.body()).contains("\"status\":\"SETTLED\"");
         assertReplayed(post(path, key));
+    }
+
+    private void assertNoFinancingEvents(String financingNo) {
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM ledger_outbox WHERE business_key = :key OR business_key LIKE :events")
+                .param("key", financingNo).param("events", financingNo + ":%").query(Long.class).single()).isZero();
+    }
+
+    private void assertAnchor(String id, String receivableId, String eventType, String amount, String confirmationId,
+            Instant eventTime) throws Exception {
+        String key = "FIN-" + id + ":" + eventType;
+        String payload = jdbc.sql("SELECT anchor_payload FROM ledger_outbox WHERE business_key = :key")
+                .param("key", key).query(String.class).single();
+        String[] fields = payload.split("\n", -1);
+        assertThat(fields).hasSize(8).startsWith("trustscf.financing.v1", eventType, "FIN-" + id, "RCV-" + receivableId,
+                amount, "CNY", confirmationId);
+        assertThat(fields[7]).matches(".*\\.\\d{3}Z");
+        assertThat(Instant.parse(fields[7])).isEqualTo(eventTime);
+        String expectedHash = HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(payload.getBytes(StandardCharsets.UTF_8)));
+        assertThat(LEDGER.anchors()).contains(new FakeLedger.ReceivedAnchor(key, expectedHash));
+        assertThat(outbox.findByBusinessKey(key)).singleElement().satisfies(row -> {
+            assertThat(row.status()).isEqualTo(Status.DELIVERED);
+            assertThat(row.deliveryType()).isEqualTo(DeliveryType.ANCHOR);
+            assertThat(row.anchorHash().toHex()).isEqualTo(expectedHash);
+            assertThat(row.fromState()).isNull();
+            assertThat(row.toState()).isNull();
+        });
     }
 
     private HttpResponse<String> post(String path, String key) throws IOException, InterruptedException {
