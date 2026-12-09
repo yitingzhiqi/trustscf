@@ -10,6 +10,8 @@ FROM ${JENKINS_IMAGE}
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --chown=jenkins:jenkins plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
-COPY --chown=jenkins:jenkins casc/ /var/jenkins_home/casc/
-ENV CASC_JENKINS_CONFIG=/var/jenkins_home/casc/jenkins.yaml \
+# Outside /var/jenkins_home: that path is a volume, so a copy there would keep the first version
+# forever and later image rebuilds would not change the configuration.
+COPY --chown=jenkins:jenkins casc/ /usr/share/jenkins/casc/
+ENV CASC_JENKINS_CONFIG=/usr/share/jenkins/casc/jenkins.yaml \
     JAVA_OPTS="-Djenkins.install.runSetupWizard=false -Xmx512m"

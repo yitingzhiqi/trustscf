@@ -31,9 +31,8 @@ jenkins:
             value: "${DOCKER_GID}"
           - key: "REGISTRY_MIRROR"
             value: "${REGISTRY_MIRROR:-}"
-  crumbIssuer:
-    standard:
-      excludeClientIPFromCrumb: false
+  # CSRF protection stays on with the default crumb issuer (excludeClientIPFromCrumb was removed
+  # from recent Jenkins cores, so it is not configured here).
 
 credentials:
   system:
@@ -46,6 +45,10 @@ credentials:
               secret: "${NVD_API_KEY}"
 
 unclassified:
+  # Without a GitHub token the API allows 60 requests an hour. The default limiter spreads them
+  # evenly and makes a single scan sleep for minutes; only throttle when the quota is used up.
+  githubConfiguration:
+    apiRateLimitChecker: ThrottleOnOver
   location:
     # Reached through an SSH tunnel only; there is no public URL.
     url: "http://localhost:8080/"
