@@ -8,6 +8,7 @@ import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxDispatcher;
 import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxMessage;
 import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxMessage.Status;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -43,7 +44,8 @@ import org.testcontainers.mysql.MySQLContainer;
  * off so each test decides when delivery runs, and time is a {@link MutableClock}, so backoff and
  * lease expiry are checked without sleeping. Covers T105's acceptance criteria: optimistic locking
  * under real concurrency, request-id idempotency, ledger outage, and a process that dies after the
- * commit but before (or during) delivery.
+ * commit but before (or during) delivery. T106 adds concurrent financing, human confirmation
+ * and per-financing ledger histories.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "trustscf.scf.outbox.enabled=false",
@@ -64,11 +66,13 @@ class ScfCoreIT {
     }
 
     private static final FakeLedger LEDGER = new FakeLedger();
+    private static final String OPERATOR_TOKEN = newId();
     private static final Pattern STRING_FIELD = Pattern.compile("\"(%s)\"\\s*:\\s*\"([^\"]*)\"");
 
     @DynamicPropertySource
     static void ledger(DynamicPropertyRegistry registry) {
         registry.add("trustscf.scf.ledger.base-url", LEDGER::baseUrl);
+        registry.add("trustscf.scf.financing.operator-token", () -> OPERATOR_TOKEN);
     }
 
     @AfterAll
@@ -235,6 +239,163 @@ class ScfCoreIT {
         assertThat(outboxRows(rcv)).hasSize(2);
     }
 
+    @Test
+    void concurrentFinancingsShareCreditAndCanUseTheExactRemainingAmount() throws Exception {
+        String rcv = confirmedReceivable();
+        String collection = financingCollection(rcv);
+
+        var responses = race(12, i -> apply(collection, newId(), "APP-" + i, "30.00"));
+
+        assertThat(responses).filteredOn(r -> r.statusCode() == 201).hasSize(3);
+        assertThat(responses).filteredOn(r -> r.statusCode() == 409).hasSize(9)
+                .allSatisfy(r -> assertThat(r.body()).contains("SCF.INSUFFICIENT_FINANCING_CREDIT"));
+        assertThat(remaining(rcv)).isEqualByComparingTo("10.00");
+        assertThat(apply(collection, newId(), "LAST", "10.00").statusCode()).isEqualTo(201);
+        assertProblem(apply(collection, newId(), "OVER", "0.01"), 409, "SCF.INSUFFICIENT_FINANCING_CREDIT");
+        assertThat(remaining(rcv)).isEqualByComparingTo("0.00");
+        assertThat(jdbc.sql("SELECT SUM(amount) FROM financing WHERE receivable_id = :id")
+                .param("id", Long.parseLong(rcv)).query(BigDecimal.class).single()).isEqualByComparingTo("100.00");
+        assertThat(outboxRows(rcv)).extracting(OutboxMessage::toState).extracting(Enum::name)
+                .containsExactly("CREATED", "CONFIRMED", "FINANCING_REQUESTED");
+    }
+
+    @Test
+    void duplicateApplicationRollsBackCreditEvenWithDifferentRequestKeys() throws Exception {
+        String rcv = confirmedReceivable();
+        String collection = financingCollection(rcv);
+
+        var responses = race(8, i -> apply(collection, newId(), "ONE-APPLICATION", "25.00"));
+
+        assertThat(responses).filteredOn(r -> r.statusCode() == 201).singleElement().satisfies(created ->
+                assertThat(outbox.findByBusinessKey(field(created.body(), "financingNo"))).hasSize(3));
+        assertThat(responses).filteredOn(r -> r.statusCode() == 409).hasSize(7)
+                .allSatisfy(r -> assertThat(r.body()).contains("SCF.DUPLICATE_FINANCING_APPLICATION"));
+        assertThat(remaining(rcv)).isEqualByComparingTo("75.00");
+        assertThat(apply(collection, newId(), "REST", "75.00").statusCode()).isEqualTo(201);
+        assertProblem(apply(collection, newId(), "ONE-APPLICATION", "25.00"), 409,
+                "SCF.DUPLICATE_FINANCING_APPLICATION");
+    }
+
+    @Test
+    void financingRequiresAConfirmedReceivableAndValidPrincipal() throws Exception {
+        String rcv = receivedReceivable(8);
+        String collection = financingCollection(rcv);
+        assertProblem(apply(collection, newId(), "TOO-EARLY", "50.00"), 409, "SCF.ILLEGAL_TRANSITION");
+        assertThat(post("/api/scf/receivables/" + rcv + "/confirmation", newId()).statusCode()).isEqualTo(200);
+        for (String invalid : List.of("-1.00", "0.00", "1.001", "10000000000000000", "null")) {
+            assertProblem(apply(collection, newId(), "INVALID", invalid), 400, "SCF.INVALID_FINANCING_AMOUNT");
+        }
+        assertThat(remaining(rcv)).isEqualByComparingTo("100.00");
+        assertThat(receivableStatus(rcv)).isEqualTo("CONFIRMED");
+        assertThat(outboxRows(rcv)).hasSize(2);
+    }
+
+    @Test
+    void disbursementRequiresAnOperatorAndAnUnexpiredMatchingConfirmation() throws Exception {
+        String rcv = confirmedReceivable();
+        String loan = createFinancing(rcv, "MANUAL", "60.00");
+        String path = financingCollection(rcv) + "/" + loan;
+        String confirmPath = "/api/scf/internal" + path.substring("/api/scf".length()) + "/disbursement-confirmation";
+        String operator = "Bearer " + OPERATOR_TOKEN;
+
+        assertProblem(post(path + "/disbursement-preparation", newId()), 409, "SCF.ILLEGAL_TRANSITION");
+        assertThat(post(path + "/approval", newId()).statusCode()).isEqualTo(200);
+        assertThat(post(path + "/disbursement", newId()).statusCode()).isEqualTo(404);
+        assertProblem(send("POST", confirmPath, newId(), confirmationBody("1"), operator), 409,
+                "SCF.DISBURSEMENT_CONFIRMATION_REQUIRED");
+        assertProblem(post(path + "/settlement", newId()), 409, "SCF.ILLEGAL_TRANSITION");
+
+        String prepareKey = newId();
+        var prepared = post(path + "/disbursement-preparation", prepareKey);
+        assertThat(prepared.statusCode()).isEqualTo(201);
+        String oldId = field(prepared.body(), "id");
+        String oldConfirmation = confirmationBody(oldId);
+        assertProblem(post(path + "/disbursement-preparation", newId()), 409,
+                "SCF.DISBURSEMENT_CONFIRMATION_PENDING");
+        assertProblem(send("POST", confirmPath, newId(), oldConfirmation), 403, "COMMON.FORBIDDEN");
+        assertProblem(send("POST", confirmPath, newId(), oldConfirmation, "Bearer " + newId()), 403, "COMMON.FORBIDDEN");
+
+        clock.advance(Duration.ofMinutes(5));
+        assertProblem(send("POST", confirmPath, newId(), oldConfirmation, operator), 409,
+                "SCF.DISBURSEMENT_CONFIRMATION_EXPIRED");
+        assertThat(send("GET", path, null, null).body()).contains("\"status\":\"PENDING_CONFIRMATION\"");
+        assertThat(outbox.findByBusinessKey("FIN-" + loan)).hasSize(3);
+
+        var replacement = post(path + "/disbursement-preparation", newId());
+        assertThat(replacement.statusCode()).isEqualTo(201);
+        String newConfirmation = confirmationBody(field(replacement.body(), "id"));
+        assertThat(replacement.body()).doesNotContain("\"id\":\"" + oldId + "\"");
+        var preparedReplay = post(path + "/disbursement-preparation", prepareKey);
+        assertReplayed(preparedReplay);
+        assertThat(preparedReplay.body()).isEqualTo(prepared.body());
+        assertProblem(send("POST", confirmPath, newId(), oldConfirmation, operator), 409,
+                "SCF.DISBURSEMENT_CONFIRMATION_REQUIRED");
+
+        var confirms = race(8, i -> send("POST", confirmPath, newId(), newConfirmation, operator));
+        assertThat(confirms).filteredOn(r -> r.statusCode() == 200).singleElement()
+                .satisfies(r -> assertThat(r.body()).contains("\"status\":\"DISBURSED\""));
+        assertThat(confirms).filteredOn(r -> r.statusCode() == 409).hasSize(7)
+                .allSatisfy(r -> assertThat(r.body()).contains("SCF.DISBURSEMENT_CONFIRMATION_REQUIRED"));
+        assertThat(outbox.findByBusinessKey("FIN-" + loan)).hasSize(4);
+    }
+
+    @Test
+    void writesReplayAndEveryFinancingReachesTheLedgerInOrder() throws Exception {
+        String rcv = confirmedReceivable();
+        String collection = financingCollection(rcv);
+        String applyKey = newId();
+        var applied = apply(collection, applyKey, "FIRST", "60");
+        assertThat(applied.statusCode()).isEqualTo(201);
+        var applyReplay = apply(collection, applyKey, "FIRST", "60.00");
+        assertReplayed(applyReplay);
+        assertThat(applyReplay.body()).isEqualTo(applied.body());
+        assertProblem(apply(collection, applyKey, "FIRST", "65"), 409, "SCF.REQUEST_ID_CONFLICT");
+
+        String first = field(applied.body(), "id");
+        disburseWithReplays(rcv, first);
+        // New financing is allowed after the parent has already reached FINANCED.
+        String second = createFinancing(rcv, "SECOND", "25");
+        disburseWithReplays(rcv, second);
+        settleWithReplay(rcv, first);
+        assertThat(receivableStatus(rcv)).isEqualTo("FINANCED");
+        assertThat(remaining(rcv)).isEqualByComparingTo("15.00");
+        assertProblem(apply(collection, newId(), "OVER-LIFETIME", "15.01"), 409, "SCF.INSUFFICIENT_FINANCING_CREDIT");
+        settleWithReplay(rcv, second);
+        assertThat(receivableStatus(rcv)).isEqualTo("SETTLED");
+        assertProblem(apply(collection, newId(), "AFTER-CLOSE", "1"), 409, "SCF.ILLEGAL_TRANSITION");
+
+        assertThat(LEDGER.calls()).isZero();
+        drain();
+        for (String key : List.of("FIN-" + first, "FIN-" + second, "RCV-" + rcv)) {
+            assertThat(LEDGER.accepted()).filteredOn(r -> r.businessKey().equals(key))
+                    .extracting(r -> r.from() + "->" + r.to())
+                    .containsExactly("NONE->CREATED", "CREATED->CONFIRMED", "CONFIRMED->FINANCING_REQUESTED",
+                            "FINANCING_REQUESTED->FINANCED", "FINANCED->SETTLED");
+            assertThat(outbox.findByBusinessKey(key)).extracting(OutboxMessage::status).containsOnly(Status.DELIVERED);
+        }
+    }
+
+    @Test
+    void rejectionReleasesReservationOnceAndReopensAnUnfinancedReceivable() throws Exception {
+        String rcv = confirmedReceivable();
+        String first = createFinancing(rcv, "REJECT", "100.00");
+        String path = financingCollection(rcv) + "/" + first;
+        assertThat(post(path + "/approval", newId()).statusCode()).isEqualTo(200);
+        assertThat(post(path + "/disbursement-preparation", newId()).statusCode()).isEqualTo(201);
+
+        String rejectKey = newId();
+        var rejected = post(path + "/rejection", rejectKey);
+        assertThat(rejected.statusCode()).isEqualTo(200);
+        assertThat(rejected.body()).contains("\"status\":\"REJECTED\"");
+        assertReplayed(post(path + "/rejection", rejectKey));
+        assertProblem(post(path + "/rejection", newId()), 409, "SCF.ILLEGAL_TRANSITION");
+        assertThat(outbox.findByBusinessKey("FIN-" + first)).extracting(OutboxMessage::toState).extracting(Enum::name)
+                .containsExactly("CREATED", "CONFIRMED", "FINANCING_REQUESTED", "CONFIRMED");
+        assertThat(remaining(rcv)).isEqualByComparingTo("100.00");
+        assertThat(receivableStatus(rcv)).isEqualTo("CONFIRMED");
+        assertThat(apply(financingCollection(rcv), newId(), "REPLACEMENT", "100.00").statusCode()).isEqualTo(201);
+    }
+
     // ---------------------------------------------------------------- ledger outage and crashes
 
     @Test
@@ -323,6 +484,92 @@ class ScfCoreIT {
 
     // ---------------------------------------------------------------- helpers
 
+    private String confirmedReceivable() throws Exception {
+        String rcv = receivedReceivable(8); // 8 x 12.50 = 100.00
+        assertThat(post("/api/scf/receivables/" + rcv + "/confirmation", newId()).statusCode()).isEqualTo(200);
+        return rcv;
+    }
+
+    private String receivableStatus(String receivableId) throws Exception {
+        return field(send("GET", "/api/scf/receivables/" + receivableId, null, null).body(), "status");
+    }
+
+    private static String financingCollection(String receivableId) {
+        return "/api/scf/receivables/" + receivableId + "/financings";
+    }
+
+    private HttpResponse<String> apply(String path, String key, String applicationRef, String amount) throws Exception {
+        return send("POST", path, key, """
+                {"applicationRef":"%s","amount":%s}
+                """.formatted(applicationRef, amount));
+    }
+
+    private String createFinancing(String receivableId, String applicationRef, String amount) throws Exception {
+        var applied = apply(financingCollection(receivableId), newId(), applicationRef, amount);
+        assertThat(applied.statusCode()).as(applied.body()).isEqualTo(201);
+        assertThat(applied.body()).contains("\"status\":\"REQUESTED\"");
+        return field(applied.body(), "id");
+    }
+
+    private BigDecimal remaining(String receivableId) {
+        return jdbc.sql("SELECT financing_remaining FROM receivable WHERE id = :id")
+                .param("id", Long.parseLong(receivableId)).query(BigDecimal.class).single();
+    }
+
+    private static String confirmationBody(String id) {
+        return "{\"confirmationId\":\"" + id + "\"}";
+    }
+
+    private void disburseWithReplays(String receivableId, String id) throws Exception {
+        String path = financingCollection(receivableId) + "/" + id;
+        String confirmPath = "/api/scf/internal" + path.substring("/api/scf".length()) + "/disbursement-confirmation";
+        String approveKey = newId();
+        String prepareKey = newId();
+        String confirmKey = newId();
+        var approved = post(path + "/approval", approveKey);
+        assertThat(approved.statusCode()).isEqualTo(200);
+        assertThat(approved.body()).contains("\"status\":\"APPROVED\"");
+        assertReplayed(post(path + "/approval", approveKey));
+        var prepared = post(path + "/disbursement-preparation", prepareKey);
+        assertThat(prepared.statusCode()).isEqualTo(201);
+        var prepareReplay = post(path + "/disbursement-preparation", prepareKey);
+        assertReplayed(prepareReplay);
+        assertThat(prepareReplay.body()).isEqualTo(prepared.body());
+        assertThat(send("GET", path, null, null).body()).contains("\"status\":\"PENDING_CONFIRMATION\"");
+        String body = confirmationBody(field(prepared.body(), "id"));
+        String operator = "Bearer " + OPERATOR_TOKEN;
+        var confirmed = send("POST", confirmPath, confirmKey, body, operator);
+        assertThat(confirmed.statusCode()).as(confirmed.body()).isEqualTo(200);
+        assertThat(confirmed.body()).contains("\"status\":\"DISBURSED\"");
+        assertReplayed(send("POST", confirmPath, confirmKey, body, operator));
+        assertProblem(send("POST", confirmPath, confirmKey, body), 403, "COMMON.FORBIDDEN");
+        assertProblem(send("POST", confirmPath, confirmKey, confirmationBody("1"), operator), 409,
+                "SCF.REQUEST_ID_CONFLICT");
+    }
+
+    private void settleWithReplay(String receivableId, String id) throws Exception {
+        String path = financingCollection(receivableId) + "/" + id + "/settlement";
+        String key = newId();
+        var settled = post(path, key);
+        assertThat(settled.statusCode()).isEqualTo(200);
+        assertThat(settled.body()).contains("\"status\":\"SETTLED\"");
+        assertReplayed(post(path, key));
+    }
+
+    private HttpResponse<String> post(String path, String key) throws IOException, InterruptedException {
+        return send("POST", path, key, null);
+    }
+
+    private static void assertProblem(HttpResponse<String> response, int status, String code) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        assertThat(response.body()).contains("\"code\":\"" + code + "\"");
+    }
+
+    private static void assertReplayed(HttpResponse<String> response) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Idempotent-Replayed")).contains("true");
+    }
+
     /** Place, ship and receive an order of 100 x 12.50; returns the new receivable's id. */
     private String receivedReceivable(int receivedQuantity) throws Exception {
         var placed = send("POST", "/api/scf/orders", newId(), orderBody("SKU-FRUIT", 100));
@@ -383,12 +630,20 @@ class ScfCoreIT {
 
     private HttpResponse<String> send(String method, String path, String requestId, String json)
             throws IOException, InterruptedException {
+        return send(method, path, requestId, json, null);
+    }
+
+    private HttpResponse<String> send(String method, String path, String requestId, String json, String authorization)
+            throws IOException, InterruptedException {
         var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .method(method, json == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(json))
                 .header("Content-Type", "application/json");
         if (requestId != null) {
             builder.header("Idempotency-Key", requestId);
+        }
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
         }
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
