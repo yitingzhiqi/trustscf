@@ -38,6 +38,7 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 
 ```
 services/        各微服务（gateway-edge、iot-ingest、scf-core、reconcile、ledger、knowledge、risk-agent、llm-gateway）
+                 与公共模块 common-core / common-web / common-idempotency、模板 demo-service（ADR-005）
 flink-jobs/      流处理作业（JDK 21）
 contracts/       Solidity 合约与合约接口说明
 spikes/          一次性验证工程（兼容性、对比实验），不得被 services 依赖
@@ -55,6 +56,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make help` | 列出所有目标 | 已落地（T003） |
 | `make verify` | 编译（`-Xlint:all -Werror`）、单元测试、enforcer 静态检查；不启动容器、不连远程依赖（每个任务提交前必须通过） | 已落地（T003） |
 | `make test-integration` | 单元测试 + 集成测试（`*IT`，用 Testcontainers，在远程环境或 CI 运行，不在本机跑） | 已落地（T003） |
+| `make dev-run S=<服务>` | 安装该服务及公共模块后用 Testcontainers 临时依赖启动服务（`spring-boot:test-run`），只在云端会话或远程主机运行，见 `docs/cloud-debugging.md` | T101 落地 |
 | `make verify-flink` | Flink 作业（JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21 | T007 落地 |
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse 集成测试（Testcontainers，远程或 CI） | T007 落地 |
 | `make clean` | 清理构建产物 | 已落地（T003） |
