@@ -1,6 +1,6 @@
 # Flink runtime (JDK 21)
 
-Image and on-demand cluster for Flink jobs. Why Flink runs on JDK 21 while every other service runs on
+Image and on-demand cluster for the Flink jobs in `flink-jobs/` (T104; the T007 spike was the first job). Why Flink runs on JDK 21 while every other service runs on
 JDK 25, and how the two are kept apart: [ADR-0003](../../docs/adr/0003-flink-jdk21-runtime.md).
 
 | File | Purpose |
@@ -13,7 +13,7 @@ JDK 25, and how the two are kept apart: [ADR-0003](../../docs/adr/0003-flink-jdk
 From the repository root, on the remote host or in CI:
 
 ```bash
-docker build -f deploy/flink/Dockerfile -t trustscf/flink-telemetry:dev .
+docker build -f deploy/flink/Dockerfile -t trustscf/flink-jobs:dev .
 ```
 
 Base images come from Docker Hub (the AWS host `dev-aws` pulls it directly). Where Docker Hub is not reachable,
@@ -23,17 +23,23 @@ override both build args with a registry mirror:
 docker build -f deploy/flink/Dockerfile \
   --build-arg BUILDER_IMAGE=<mirror>/maven:3.9.11-eclipse-temurin-21 \
   --build-arg FLINK_IMAGE=<mirror>/flink:2.2.1-java21 \
-  -t trustscf/flink-telemetry:dev .
+  -t trustscf/flink-jobs:dev .
 ```
 
 ## Run (remote host only)
 
-1. Kafka and ClickHouse are up (T005). Create the table once:
-   `clickhouse-client --database trustscf --multiquery < spikes/flink-job/src/main/resources/clickhouse/iot_telemetry_raw.sql`
-2. `.env` holds `KAFKA_BOOTSTRAP_SERVERS`, `CLICKHOUSE_URL`, `CLICKHOUSE_PASSWORD` (never committed).
+1. Kafka, SeaweedFS, ClickHouse and the ledger service are up (T005, T102). Create the tables once:
+   `clickhouse-client --database trustscf --multiquery < flink-jobs/src/main/resources/clickhouse/iot_telemetry_raw.sql`
+   and the same for `iot_batch_anchor.sql`.
+2. `.env` holds `KAFKA_BOOTSTRAP_SERVERS`, `CLICKHOUSE_URL`, `CLICKHOUSE_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`,
+   `TRUSTSCF_LEDGER_URL` (never committed). The job is described in [docs/iot/merkle-batches.md](../../docs/iot/merkle-batches.md).
 3. `docker compose --env-file .env -f deploy/flink/compose.flink.yml up -d`
 4. Web UI: `ssh -N -L 8081:127.0.0.1:8081 <remote>` and open http://localhost:8081.
-5. Stop when done: `docker compose -f deploy/flink/compose.flink.yml down` (the 4 GB `dev-aws` host cannot keep it
+5. Stop when done. The T104 job keeps window state, so stop it **with a savepoint** first, otherwise readings of
+   windows that have not fired yet never reach a Merkle batch (docs/iot/merkle-batches.md section 4):
+   `docker compose -f deploy/flink/compose.flink.yml exec jobmanager flink stop --savepointPath /opt/flink/checkpoints/savepoints <jobId>`,
+   and start again with `--fromSavepoint <path>` appended to the jobmanager command. Then
+   `docker compose -f deploy/flink/compose.flink.yml down` (the 4 GB `dev-aws` host cannot keep it
    running next to the base group).
 
 Memory: JobManager 768 MB + TaskManager 1 GB. The base group on `dev-aws` (4 GB) is capped at about 2.6 GB, so run

@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim verify-flink test-integration-flink clean perf-jar perf-image perf-baseline
+.PHONY: help verify test-integration dev-run device-sim verify-flink test-integration-flink iot-batch-verify clean perf-jar perf-image perf-baseline
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -34,13 +34,20 @@ device-sim: ## Run the MQTT device simulator, e.g. ARGS="--devices 20 --interval
 
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)
-FLINK_POM ?= spikes/flink-job/pom.xml
+# flink-jobs/ holds the real jobs (T104); the T007 spike still builds with FLINK_POM=spikes/flink-job/pom.xml.
+FLINK_POM ?= flink-jobs/pom.xml
+FLINK_JOBS_JAR ?= flink-jobs/target/flink-jobs-0.1.0-SNAPSHOT.jar
 
 verify-flink: ## Flink job: compile, unit tests on a local MiniCluster, enforcer (needs JDK 21 in JAVA21_HOME)
 	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) verify -DskipITs
 
-test-integration-flink: ## Flink job + Kafka/ClickHouse integration test (Testcontainers). Remote/CI only
+test-integration-flink: ## Flink job + Kafka/ClickHouse/SeaweedFS integration test (Testcontainers). Remote/CI only
 	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) verify
+
+# Recompute one IoT batch window from its original in S3 and compare with the root on chain (T104).
+# Needs TRUSTSCF_ENV, S3_* and TRUSTSCF_LEDGER_URL in the environment; build the jar first (make verify-flink).
+iot-batch-verify: ## Verify an IoT batch window against the chain, e.g. ARGS="--batch BATCH-00000 --window 20261209T0800Z"
+	$(JAVA21_HOME)/bin/java -cp $(FLINK_JOBS_JAR) io.github.yitingzhiqi.trustscf.flink.iot.VerifyBatchTool $(ARGS)
 
 # ---- Performance baseline (T012, tools/perf/README.md) ----
 PERF_MODULE ?= spikes/version-matrix/vm-web

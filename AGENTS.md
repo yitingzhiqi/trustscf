@@ -58,8 +58,9 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make test-integration` | 单元测试 + 集成测试（`*IT`，用 Testcontainers，在远程环境或 CI 运行，不在本机跑） | 已落地（T003） |
 | `make dev-run`（`S=<服务>`） | 安装该服务及公共模块后用 Testcontainers 临时依赖启动服务（`spring-boot:test-run`），只在云端会话或远程主机运行，见 `docs/cloud-debugging.md` | T101 落地 |
 | `make device-sim` | 运行设备模拟器（`ARGS="--devices 20 --interval 1s"`），向 EMQX 发签名的合成遥测，见 `tools/device-sim/README.md` | T103 落地 |
-| `make verify-flink` | Flink 作业（JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21 | 已落地（T007） |
-| `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse 集成测试（Testcontainers，远程或 CI） | 已落地（T007） |
+| `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |
+| `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse/SeaweedFS 集成测试（Testcontainers，远程或 CI） | 已落地（T007；T104 起指向 `flink-jobs/`） |
+| `make iot-batch-verify` | 校验一个 IoT 批次窗口：从 S3 取原文重算 Merkle Root 与链上比对（`ARGS="--batch <批次> --window 20261209T0800Z"`），见 `docs/iot/merkle-batches.md` | T104 落地 |
 | `make dependency-scan` | OWASP Dependency-Check（两套构建），需环境变量 `NVD_API_KEY`，CVSS ≥ 7 失败 | T009，未合并 |
 | `make clean` | 清理构建产物 | 已落地（T003） |
 | `make up-base` / `make up-data` / `make down` | 启停远程依赖（分组），作用于远程主机 | 已落地（T005） |

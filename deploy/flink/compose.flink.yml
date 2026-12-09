@@ -1,34 +1,41 @@
-# Flink application cluster for the T007 job, on the remote host (never on a laptop, AGENTS.md 5.1).
+# Flink application cluster for the T104 IoT batch job (flink-jobs/), on the remote host (never on a laptop, AGENTS.md 5.1).
 # Draft: T005 owns the dependency compose files; this joins their network and is started on demand,
 # because the 2 vCPU / 4 GB dev-aws host cannot keep Flink running next to the base group.
 #
 #   docker compose --env-file .env -f deploy/flink/compose.flink.yml up -d
 #
 # Every value comes from .env (not committed). Required: KAFKA_BOOTSTRAP_SERVERS, CLICKHOUSE_URL,
-# CLICKHOUSE_PASSWORD. The image is built by Jenkins (T009) or with deploy/flink/Dockerfile.
+# CLICKHOUSE_PASSWORD, S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, TRUSTSCF_LEDGER_URL. The settings are read
+# by the job's main() on the JobManager and shipped to the TaskManager with the job graph.
+# The image is built by Jenkins (T009) or with deploy/flink/Dockerfile.
 
 name: trustscf-flink
 
 x-flink-common: &flink-common
-  image: ${FLINK_JOB_IMAGE:-trustscf/flink-telemetry:dev}
+  image: ${FLINK_JOB_IMAGE:-trustscf/flink-jobs:dev}
   restart: unless-stopped
   networks: [trustscf]
 
 services:
   jobmanager:
     <<: *flink-common
-    command: standalone-job --job-classname io.github.yitingzhiqi.trustscf.flink.spike.IotTelemetryJob
+    command: standalone-job --job-classname io.github.yitingzhiqi.trustscf.flink.iot.IotBatchAnchorJob
     ports:
       # Web UI on the host loopback only; reach it through an SSH tunnel.
       - "127.0.0.1:8081:8081"
     environment:
+      TRUSTSCF_ENV: ${TRUSTSCF_ENV:-dev}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?set in .env}
-      KAFKA_TOPIC: ${KAFKA_TOPIC:-iot.telemetry.raw}
-      KAFKA_GROUP_ID: ${KAFKA_GROUP_ID:-trustscf-flink-telemetry}
       CLICKHOUSE_URL: ${CLICKHOUSE_URL:?set in .env}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in .env}
       CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-trustscf}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://seaweedfs:8333}
+      S3_BUCKET: ${S3_BUCKET:-trustscf-iot}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set in .env}
+      TRUSTSCF_LEDGER_URL: ${TRUSTSCF_LEDGER_URL:?set in .env}
+      ANCHOR_WINDOW: ${ANCHOR_WINDOW:-PT10M}
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
         jobmanager.memory.process.size: 768m
