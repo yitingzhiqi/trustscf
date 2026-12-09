@@ -188,8 +188,31 @@ class ModelClientTest {
                     assertThat(e.statusCode()).isEqualTo(401);
                     assertThat(e.retryable()).isFalse();
                     assertThat(e.getMessage()).doesNotContain("SECRET-PROMPT").doesNotContain("qwen-test-key");
+                    assertNothingLeaksInChain(e, "SECRET-PROMPT");
+                    // Class names and stack traces survive for debugging.
+                    assertThat(e.getCause()).isInstanceOf(ErrorTranslator.ScrubbedCause.class);
+                    assertThat(e.getCause().getStackTrace()).isNotEmpty();
                 });
         assertThat(qwen.requests()).hasSize(1);
+    }
+
+    @Test
+    void anthropicErrorBodyDoesNotReachTheCauseChain() {
+        claude.always(Reply.status(400,
+                "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad: SECRET-PROMPT\"}}"));
+
+        assertThatThrownBy(() -> client().chat(ChatRequest.of("SECRET-PROMPT").withProvider(ModelProvider.CLAUDE)))
+                .isInstanceOfSatisfying(ModelClientException.class, e -> {
+                    assertThat(e.kind()).isEqualTo(Kind.BAD_REQUEST);
+                    assertNothingLeaksInChain(e, "SECRET-PROMPT");
+                });
+    }
+
+    /** Walks message, causes and suppressed exceptions, as a logger printing the stack trace would. */
+    private static void assertNothingLeaksInChain(Throwable top, String secret) {
+        java.io.StringWriter printed = new java.io.StringWriter();
+        top.printStackTrace(new java.io.PrintWriter(printed));
+        assertThat(printed.toString()).doesNotContain(secret).doesNotContain("test-key");
     }
 
     @Test

@@ -33,7 +33,7 @@ P2 起业务代码要调模型（RAG 问答、向量化，P3 风控 Agent）。A
 - 千问细节：对话请求固定带 `enable_thinking=false`（Qwen3 混合思考模型非流式调用不允许开思考）；向量化固定 `encoding_format=float`（兼容模式只接受 float，OpenAI SDK 可能默认 base64）、每批最多 10 条（text-embedding-v4 的上限），结果按输入顺序返回，维度只接受 64–2048 的 8 个档位，默认 1024。
 - Key：`trustscf.ai.<厂商>.api-key` 为空时读 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY`。不用 `ANTHROPIC_API_KEY` 这类通用名：Claude Code 云端会话本身就设了 `ANTHROPIC_BASE_URL`，开发机上也可能有个人 Key。缺 Key 不阻止服务启动，调用时报 `NOT_CONFIGURED`。
 - base URL 和 Key 总是显式传给 Spring AI。为空时 Spring AI 会退回读 `OPENAI_BASE_URL`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_API_KEY` 环境变量，在云端会话里会把请求发到别处。
-- 错误：统一成 `ModelClientException`，`kind` 为 `NOT_CONFIGURED`、`AUTH`、`BAD_REQUEST`、`RATE_LIMITED`、`UNAVAILABLE`、`INVALID_RESPONSE`，前两类和 `BAD_REQUEST` 不可重试。重试交给厂商 SDK（`trustscf.ai.max-retries`，默认 2，带退避）。异常消息只含厂商、类别、HTTP 状态码，不含厂商返回的错误正文（可能回显提示词）。
+- 错误：统一成 `ModelClientException`，`kind` 为 `NOT_CONFIGURED`、`AUTH`、`BAD_REQUEST`、`RATE_LIMITED`、`UNAVAILABLE`、`INVALID_RESPONSE`，前两类和 `BAD_REQUEST` 不可重试。重试交给厂商 SDK（`trustscf.ai.max-retries`，默认 2，带退避）。异常消息只含厂商、类别、HTTP 状态码，不含厂商返回的错误正文（可能回显提示词）；原始异常也不作为 cause 保留（其消息带正文，日志会打印整条链），只保留去掉消息的类名与堆栈副本。
 - 日志：每次调用一行，记厂商、模型、耗时、token 数；不记提示词和回答（AGENTS.md 第 7 节）。
 - 超时默认 60 秒。连接由 SDK 的 OkHttp 连接池复用；从美国访问百炼北京节点仅 TLS 握手就约 1 秒（T201 实测），所以不要每次调用新建客户端。
 
