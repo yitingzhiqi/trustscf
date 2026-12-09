@@ -42,6 +42,7 @@ public class TelemetryProcessor {
     private final JsonMapper json;
     private final Clock clock;
     private final Map<IngestOutcome, Counter> counters = new EnumMap<>(IngestOutcome.class);
+    private final Counter lostClaims;
 
     public TelemetryProcessor(IotIngestProperties properties, DeviceKeyRegistry keys, IdempotencyGuard guard,
             TelemetryPublisher publisher, JsonMapper json, Clock clock, MeterRegistry meters) {
@@ -58,6 +59,9 @@ public class TelemetryProcessor {
                     .tag("outcome", outcome.name().toLowerCase())
                     .register(meters));
         }
+        lostClaims = Counter.builder("iot.ingest.claims.lost")
+                .description("Accepted readings whose idempotency claim expired before Kafka confirmed")
+                .register(meters);
     }
 
     public IngestOutcome process(String topic, byte[] payload, String signature) {
@@ -134,7 +138,13 @@ public class TelemetryProcessor {
             throw e;
         }
         // Keep DONE a little longer than the window, so a reading at the edge cannot sneak back in.
-        guard.complete(key, attempt.token(), properties.dedupeWindow().plus(properties.maxClockSkew()));
+        if (!guard.complete(key, attempt.token(), properties.dedupeWindow().plus(properties.maxClockSkew()))) {
+            // The claim expired before Kafka confirmed (should not happen with the configured bounds,
+            // see IotIngestProperties). Kafka has the record; a later resend may be written again, so
+            // make it visible instead of silently acknowledging.
+            lostClaims.increment();
+            log.warn("Idempotency claim for {} expired before the Kafka write was confirmed", eventId);
+        }
         return IngestOutcome.ACCEPTED;
     }
 }

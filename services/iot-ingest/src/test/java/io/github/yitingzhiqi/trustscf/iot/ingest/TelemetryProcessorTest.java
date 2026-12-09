@@ -147,6 +147,23 @@ class TelemetryProcessorTest {
     }
 
     @Test
+    void aSlowKafkaWriteThatOutlivesItsClaimIsCounted() {
+        var payload = payload(reading(1, NOW));
+        kafka.onPublish = () -> clock.advance(properties.processingTtl().plusSeconds(1));
+
+        assertThat(send(payload)).isEqualTo(IngestOutcome.ACCEPTED);
+
+        assertThat(meters.get("iot.ingest.claims.lost").counter().count()).isEqualTo(1);
+    }
+
+    @Test
+    void claimMustOutlastTheKafkaConfirmationWait() {
+        assertThatThrownBy(() -> new IotIngestProperties("dev", Duration.ofHours(24), Duration.ofMinutes(5),
+                Duration.ofSeconds(15), 4096, 3, Duration.ofSeconds(10), properties.mqtt()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("processing-ttl");
+    }
+
+    @Test
     void environmentsSharingOneRedisDoNotSeeEachOthersKeys() {
         var store = new InMemoryIdempotencyStore(clock);
         var ci = new IotIngestProperties("ci-1", properties.dedupeWindow(), properties.maxClockSkew(),
@@ -281,9 +298,11 @@ class TelemetryProcessorTest {
     static final class RecordingPublisher implements TelemetryPublisher {
         final List<TelemetryEvent> events = new ArrayList<>();
         boolean failNext;
+        Runnable onPublish = () -> { };
 
         @Override
         public void publish(TelemetryEvent event) {
+            onPublish.run();
             if (failNext) {
                 failNext = false;
                 throw new IllegalStateException("Kafka down");

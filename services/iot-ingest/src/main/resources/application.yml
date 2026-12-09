@@ -18,6 +18,9 @@ spring:
       properties:
         enable.idempotence: true
         max.in.flight.requests.per.connection: 5
+        # The whole send (metadata wait / full buffer, then delivery) must finish well inside the
+        # Redis processing claim (trustscf.iot.processing-ttl, 30s): 5s blocking + 10s confirmation wait.
+        max.block.ms: 5000
         delivery.timeout.ms: 9000
         request.timeout.ms: 5000
 

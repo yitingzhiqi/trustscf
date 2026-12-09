@@ -33,6 +33,12 @@ public record IotIngestProperties(
         if (!IotTopics.isValidId(env)) {
             throw new IllegalArgumentException("trustscf.iot.env must match [A-Za-z0-9_-]{1,64}");
         }
+        // A Kafka send that outlives its Redis claim could be written twice (the claim expires and a
+        // resend is processed). Producer max.block.ms (5s in application.yml) + this wait must stay
+        // inside the claim, so require the claim to be at least twice the confirmation wait.
+        if (processingTtl.compareTo(kafkaSendTimeout.multipliedBy(2)) < 0) {
+            throw new IllegalArgumentException("trustscf.iot.processing-ttl must be at least twice trustscf.iot.kafka-send-timeout");
+        }
     }
 
     /**
