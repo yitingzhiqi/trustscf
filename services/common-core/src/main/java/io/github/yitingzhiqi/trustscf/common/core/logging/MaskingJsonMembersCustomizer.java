@@ -16,18 +16,21 @@ public class MaskingJsonMembersCustomizer implements StructuredLoggingJsonMember
         members.applyingValueProcessor(new MaskingValueProcessor());
     }
 
-    /** A class, not a lambda, so that Spring Boot can see it only applies to strings. */
-    static final class MaskingValueProcessor implements JsonWriter.ValueProcessor<String> {
+    /**
+     * Typed on {@code Object} and checking for strings itself: a processor typed on
+     * {@code String} was silently skipped by Spring Boot 4.0.10 (see MaskingJsonMembersCustomizerTest).
+     */
+    static final class MaskingValueProcessor implements JsonWriter.ValueProcessor<Object> {
 
         @Override
-        public String processValue(JsonWriter.MemberPath path, String value) {
-            if (value == null) {
-                return null;
+        public Object processValue(JsonWriter.MemberPath path, Object value) {
+            if (!(value instanceof CharSequence text)) {
+                return value;
             }
             if (path != null && SensitiveDataMasker.isSensitiveKey(path.name())) {
                 return SensitiveDataMasker.MASK;
             }
-            return SensitiveDataMasker.maskText(value);
+            return SensitiveDataMasker.maskText(text.toString());
         }
     }
 }

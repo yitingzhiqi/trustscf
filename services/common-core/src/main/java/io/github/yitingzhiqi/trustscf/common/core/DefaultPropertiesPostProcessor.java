@@ -3,7 +3,6 @@ package io.github.yitingzhiqi.trustscf.common.core;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Properties;
-import java.util.function.Predicate;
 import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -33,12 +32,6 @@ public abstract class DefaultPropertiesPostProcessor implements EnvironmentPostP
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read " + resource, e);
         }
-        properties.keySet().removeIf(key -> skip(environment).test(key.toString()));
         environment.getPropertySources().addLast(new PropertiesPropertySource(name, properties));
-    }
-
-    /** Lets a subclass drop defaults that do not fit the current environment. */
-    protected Predicate<String> skip(ConfigurableEnvironment environment) {
-        return key -> false;
     }
 }

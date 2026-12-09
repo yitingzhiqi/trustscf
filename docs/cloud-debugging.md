@@ -21,7 +21,7 @@ curl -s -XPOST localhost:8080/api/demo/orders \
   -d '{"sku":"FRUIT-001","quantity":2}'                 # {"id":1}；同一个 key 再发一次返回 409
 ```
 
-日志是 ECS JSON；想看人类可读的格式，加 `-Dspring-boot.run.profiles=local`（直接改 Makefile 的第二条命令，或手动执行）。
+日志一律是 ECS JSON（任何 profile 都不切回纯文本，因为脱敏在 JSON 写出阶段做，纯文本会绕过它）。想读得舒服，把输出接到 `jq`：`make dev-run S=demo-service 2>&1 | jq -R "fromjson? | .message"`。
 
 新服务照抄 demo-service 的 `src/test/java/.../TestContainersConfig.java` 与 `Test*Application.java`，按需增删容器（Kafka 用 `org.testcontainers.kafka.KafkaContainer`，镜像与 `deploy/compose/compose.yml` 保持一致）。
 

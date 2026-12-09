@@ -87,7 +87,7 @@
 - 只暴露 `health`、`info`；不显示组件明细（`show-details=never`），避免泄露主机与版本。
 - 开启探针：`/actuator/health/liveness`、`/actuator/health/readiness`，以及 `/livez`、`/readyz`。
 - liveness 只反映进程本身；readiness 由服务在自己的 `application.yml` 里用 `management.endpoint.health.group.readiness.include` 列出硬依赖（如 `db`、`redis`），依赖不通时摘流量而不是重启。
-- 日志默认输出 ECS 格式 JSON（带 `service.name`、`requestId`），所有字符串字段经脱敏；`local` profile 下保持人类可读。
+- 日志默认输出 ECS 格式 JSON（带 `service.name`、`requestId`），所有字符串字段经脱敏；任何 profile 都不切回纯文本（纯文本会绕过脱敏），本地阅读用 `jq`。
 
 ## 后果
 

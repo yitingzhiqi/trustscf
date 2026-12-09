@@ -31,13 +31,12 @@ class LoggingDefaultsPostProcessorTest {
     }
 
     @Test
-    void localProfileKeepsHumanReadableConsole() {
+    void localProfileStillUsesStructuredLogsSoMaskingApplies() {
         var environment = new MockEnvironment();
         environment.setActiveProfiles("local");
 
         processor.postProcessEnvironment(environment, new SpringApplication());
 
-        assertThat(environment.getProperty("logging.structured.format.console")).isNull();
-        assertThat(environment.getProperty("logging.structured.json.customizer")).isNotNull();
+        assertThat(environment.getProperty("logging.structured.format.console")).isEqualTo("ecs");
     }
 }

@@ -60,6 +60,11 @@ class GlobalExceptionHandlerTest {
             throw new IllegalStateException("db password=hunter2 leaked in message");
         }
 
+        @GetMapping("/things/{id}")
+        String find(@org.springframework.web.bind.annotation.PathVariable long id) {
+            return Long.toString(id);
+        }
+
         @PostMapping("/things")
         String create(@Valid @RequestBody CreateThing body) {
             return body.name();
@@ -98,6 +103,16 @@ class GlobalExceptionHandlerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON.BAD_REQUEST"))
                 .andExpect(content().string(not(containsString("secret-value"))));
+    }
+
+    @Test
+    void malformedOrOverflowingPathArgumentIsABadRequest() throws Exception {
+        for (var id : new String[] {"not-a-number", "99999999999999999999"}) {
+            mvc.perform(get("/things/" + id))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON.BAD_REQUEST"))
+                    .andExpect(jsonPath("$.errors[0].field").value("id"));
+        }
     }
 
     @Test

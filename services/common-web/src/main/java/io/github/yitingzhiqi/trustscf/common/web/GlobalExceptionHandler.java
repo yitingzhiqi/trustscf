@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * Turns every exception into one error shape: RFC 9457 {@code application/problem+json} with
@@ -72,6 +74,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MissingRequestHeaderException.class)
     ResponseEntity<ProblemDetail> missingHeader(MissingRequestHeaderException e, HttpServletRequest request) {
         return respond(CommonErrorCode.BAD_REQUEST, "Missing request header " + e.getHeaderName(), request, null);
+    }
+
+    /** A path or query argument that does not convert, e.g. {@code /orders/abc} or an overflowing number for a long. */
+    @ExceptionHandler(TypeMismatchException.class)
+    ResponseEntity<ProblemDetail> typeMismatch(TypeMismatchException e, HttpServletRequest request) {
+        var name = e instanceof MethodArgumentTypeMismatchException m ? m.getName() : e.getPropertyName();
+        return respond(CommonErrorCode.BAD_REQUEST, "Invalid value for parameter " + name, request,
+                List.of(Map.of("field", String.valueOf(name), "message", "invalid value")));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
