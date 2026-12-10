@@ -7,10 +7,17 @@ import io.github.yitingzhiqi.trustscf.common.ai.FakeProvider.Reply;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.StandardEnvironment;
 
 class ModelClientAutoConfigurationTest {
 
+    /**
+     * The real process environment is removed so a developer's or CI's actual
+     * TRUSTSCF_*_API_KEY cannot change the outcome; the tests set those names as properties instead.
+     */
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withInitializer(ctx -> ctx.getEnvironment().getPropertySources()
+                    .remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME))
             .withConfiguration(AutoConfigurations.of(ModelClientAutoConfiguration.class));
 
     @Test
@@ -55,6 +62,12 @@ class ModelClientAutoConfigurationTest {
                     .run(ctx -> ctx.getBean(ModelClient.class).chat(ChatRequest.of("hi")));
             assertThat(qwen.requests().getFirst().header("Authorization")).isEqualTo("Bearer from-property");
         }
+    }
+
+    @Test
+    void realProcessEnvironmentIsIgnoredByTheseTests() {
+        runner.run(ctx -> assertThat(ctx.getEnvironment().getPropertySources()
+                .contains(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME)).isFalse());
     }
 
     @Test

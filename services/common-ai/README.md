@@ -18,4 +18,4 @@ EmbeddingResult vectors = modelClient.embed(new EmbeddingRequest(chunks, 1024));
 
 Key 只放 `.env` 或环境变量，不写进 YAML、Nacos 或提交。缺 Key 服务照常启动，调用时抛 `ModelClientException`（`kind=NOT_CONFIGURED`）。
 
-测试：`make verify` 跑单测（本地假服务器，不花钱）；有 Key 时 `ModelClientLiveIT` 随 `make test-integration` 做真实调用并打印延迟。
+测试：`make verify` 跑单测（本地假服务器，不花钱，也不受环境里真实 Key 的影响）。真实调用要显式打开：`./mvnw -pl services/common-ai verify -Dit.test=ModelClientLiveIT -Dtrustscf.ai.live=true`，只测设了 Key 的厂商，打印延迟。

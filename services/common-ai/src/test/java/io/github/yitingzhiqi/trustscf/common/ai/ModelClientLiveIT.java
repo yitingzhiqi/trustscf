@@ -11,8 +11,10 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /**
- * Calls the real vendors (T201 spike). Skipped unless {@code TRUSTSCF_DASHSCOPE_API_KEY} /
- * {@code TRUSTSCF_ANTHROPIC_API_KEY} are set, so CI without keys stays green and no money is spent.
+ * Calls the real vendors (T201 spike). Opt-in: runs only with {@code -Dtrustscf.ai.live=true} and
+ * only for the vendors whose {@code TRUSTSCF_DASHSCOPE_API_KEY} / {@code TRUSTSCF_ANTHROPIC_API_KEY}
+ * is set, so {@code make test-integration} never spends money or depends on a vendor account just
+ * because a key happens to be in the environment.
  * Each call is tiny (a few dozen tokens). Prints latency so the numbers can go into the T201 report;
  * the first call includes TLS set-up, later ones reuse the connection.
  */
@@ -21,6 +23,9 @@ class ModelClientLiveIT {
     private static final int ROUNDS = Integer.getInteger("trustscf.ai.live.rounds", 5);
 
     private static String env(String name) {
+        if (!Boolean.getBoolean("trustscf.ai.live")) {
+            return null;
+        }
         String v = System.getenv(name);
         return v == null || v.isBlank() ? null : v;
     }
@@ -32,7 +37,7 @@ class ModelClientLiveIT {
     @Test
     void qwenChat() {
         String key = env(ModelClientAutoConfiguration.QWEN_KEY_ENV);
-        assumeTrue(key != null, "no DashScope key");
+        assumeTrue(key != null, "live calls off or no DashScope key");
         measure("qwen chat", () -> {
             ChatResult r = client(key, null).chat(ChatRequest.of("Answer with one word.", "1+1=? 只回答数字")
                     .withMaxTokens(16).withTemperature(0.0));
@@ -44,7 +49,7 @@ class ModelClientLiveIT {
     @Test
     void qwenEmbedding() {
         String key = env(ModelClientAutoConfiguration.QWEN_KEY_ENV);
-        assumeTrue(key != null, "no DashScope key");
+        assumeTrue(key != null, "live calls off or no DashScope key");
         ModelClient client = client(key, null);
         measure("qwen embedding x12 @1024", () -> {
             List<String> texts = IntStream.range(0, 12).mapToObj(i -> "冷链水果第 " + i + " 批次发货单").toList();
@@ -64,7 +69,7 @@ class ModelClientLiveIT {
     @Test
     void claudeChat() {
         String key = env(ModelClientAutoConfiguration.CLAUDE_KEY_ENV);
-        assumeTrue(key != null, "no Anthropic key");
+        assumeTrue(key != null, "live calls off or no Anthropic key");
         ModelClient client = client(null, key);
         measure("claude chat", () -> {
             ChatResult r = client.chat(ChatRequest.of("Answer with one word.", "1+1=? Reply with the digit only.")
