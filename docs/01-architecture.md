@@ -76,6 +76,12 @@ public interface LedgerService {
 - IoT 接入：设备用 Ed25519 对 MQTT 负载签名（MQTT 5 用户属性 `sig`），iot-ingest 验签后按 `deviceId:seq` 去重、写 Kafka 成功后才 PUBACK；Kafka 消息带原始负载与签名，下游可复核并按 `eventId` 去重。主题与格式见 `docs/iot/telemetry-messages.md`，取舍见 ADR-0011。
 - 错误与日志：所有服务返回统一错误格式（RFC 9457 + `code` + `requestId`）；日志为 ECS JSON，带 `requestId`，字符串字段统一脱敏（ADR-005）。
 - 文档存证（T203，ADR-0015）：knowledge 把文档原文按内容寻址存进 S3（`documents/<文档>/<SHA-256>`），版本登记在自己的库里，SHA-256 经 ledger 存证（业务键 `DOC:<文档>:v<版本>`）；同一文档同样字节再导入是重放，内容变了就是下一版本。核验时从 S3 读回原文重算哈希再与链上比对，不信任库里记录的哈希。
+- 文档切片与索引（T204，ADR-0016）：每个版本导入后由后台任务处理（版本行兼做 outbox，租约认领、指数退避），流程如下：
+  - 从 S3 读回原文，先核对哈希，不符就记为 FAILED。
+  - 按 Markdown 标题分节切片（默认 500 字、重叠 80 字）。
+  - 经 `ModelClient` 向量化后写入两处：Milvus（`<env>_trustscf_kn_chunks_<维度>`，HNSW + COSINE）和 ES（`<env>-trustscf-kn-chunks`，`cjk` 分析器）。
+  - 片 id 为 `<文档>:v<版本>:<序号>`，重跑只会覆盖。
+  - 只有每个文档的最新版本可以被检索，新版本建好后删除旧版本的片。
 - 服务边界：每个服务独立库与独立账号；构建期 enforcer 禁止服务依赖其他服务实现（ADR-005）。
 - 最终一致：链上写入不与数据库事务强绑定，采用本地消息表加重试与补偿。
 - 并发安全：同一笔应收账款、订单的状态变更用乐观锁（`version` 列，MyBatis-Plus 插件）；跨行不变量（T106 融资额度）优先用条件更新，分布式锁只在无法写成条件更新时用，且要有数据库兜底（ADR-0006）。
