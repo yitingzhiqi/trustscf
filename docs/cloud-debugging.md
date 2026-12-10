@@ -39,6 +39,8 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/scf/x   # 转发；
 
 新服务照抄 demo-service 的 `src/test/java/.../TestContainersConfig.java` 与 `Test*Application.java`，按需增删容器（Kafka 用 `org.testcontainers.kafka.KafkaContainer`，镜像与 `deploy/compose/compose.yml` 保持一致）。
 
+knowledge（T203）：`SERVER_PORT=8083 make dev-run S=knowledge` 临时起 MySQL 与 SeaweedFS，没设 `TRUSTSCF_KNOWLEDGE_LEDGER_BASE_URL` 时用进程内的假 ledger；再 `make doc-datagen ARGS="--knowledge-url http://localhost:8083"` 导入合成文档，接口见 `services/knowledge/README.md`。
+
 iot-ingest（T103）同样可以 `make dev-run S=iot-ingest`，临时起 EMQX、Kafka、Redis。EMQX 的端口是随机映射的，日志里 `Subscribed to ... on <host>:<port>` 一行给出地址，模拟器用 `make device-sim ARGS="--mqtt-port <port>"` 连上去。
 
 ## 2. 跑测试
