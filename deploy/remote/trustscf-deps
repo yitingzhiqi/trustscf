@@ -24,6 +24,7 @@ usage: sudo trustscf-deps <command> [service]
   env          create .env with random secrets (once)
   up-base      start MySQL, Redis, SeaweedFS, Kafka, Nacos, EMQX
   up-data      start ClickHouse, Elasticsearch, Milvus
+  up-search    start Elasticsearch, Milvus only (dev-kamatera)
   down         stop all dependency containers (volumes kept)
   ps           show containers and health
   logs [svc]   follow logs, optionally of one service (e.g. kafka)
@@ -80,7 +81,7 @@ case "$cmd" in
     [[ $# -eq 0 ]] || die "env takes no arguments"
     need_checkout
     "$DEPLOY_DIR/deploy/remote/gen-env.sh" ;;
-  up-base|up-data|down|ps|deps-config|mysql-accounts)
+  up-base|up-data|up-search|down|ps|deps-config|mysql-accounts)
     [[ $# -eq 0 ]] || die "$cmd takes no arguments"
     need_checkout
     make --no-print-directory -C "$DEPLOY_DIR" "$cmd" ;;

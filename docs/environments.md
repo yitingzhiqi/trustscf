@@ -8,8 +8,8 @@
 |---|---|---|---|
 | dev-aws（AWS EC2，美东 us-east-1） | 2 vCPU、4 GB 内存 + 2 GB swap、80 GB 磁盘，Ubuntu 22.04 | **主开发依赖主机**：base 组（见第 2 节） | 已初始化（2026-12-08），$200 额度约用到 2027-03 初 |
 | dev-aliyun（阿里云 ECS，广州） | 2 vCPU、2 GB 内存 + 2 GB swap、40 GB 磁盘，Ubuntu 22.04 | 备用（国内访问、对比实验），暂不部署中间件 | 已初始化（2026-12-07），免费试用至 2027-03-07 |
-| 按量主机（待开） | 8 vCPU、16–32 GB | data 组（ClickHouse、Milvus、Elasticsearch）、Flink | P1 用到时再开，用完关机 |
-| 交付主机（待开） | 4 vCPU、16 GB | Jenkins、k3s、压测发起端 | T009、T010 时再定 |
+| dev-kamatera（Kamatera，纽约） | 4 vCPU、8 GB 内存 + 4 GB swap、100 GB NVMe，Ubuntu 22.04 | **交付/CI 主机**（Jenkins、k3s）+ **search 组常驻**（Elasticsearch、Milvus，见第 2.1 节，ADR-0017） | 已初始化（2026-12-09），到期 2027-01-09，到期前决定续费或迁移 |
+| 按量主机（待开） | 8 vCPU、16–32 GB | ClickHouse、Flink 常驻（如需要） | 用到时再开，用完关机 |
 
 选美东为主机的原因：可直接拉取 Docker Hub 镜像、可直接访问海外大模型 API；广州主机两者都不通（个人镜像加速器已不代理 Docker Hub）。
 
@@ -42,6 +42,47 @@
 合计峰值约 1.4 GiB（空载加最小读写，不代表业务负载）。临时环境的打开文件数上限为 20000，且不能锁内存，测试时用覆盖文件把 ClickHouse、Elasticsearch 的 nofile 降到 20000 并去掉 memlock，其余配置与 compose.yml 相同；在 dev-aws 或按量主机上按原配置运行。
 
 对象存储原计划用 MinIO，但其社区版已归档、镜像已从 Docker Hub 和 Quay 下架，2026-12-08 改用 SeaweedFS。业务代码只使用标准 S3 API（AWS SDK v2），存储可替换。
+
+## 2.1 dev-kamatera 上的 search 组（T202，ADR-0017）
+
+`search` profile 只含 Elasticsearch 9.5.7 与 Milvus 2.6.27（standalone，内嵌 etcd，本地盘），供 knowledge（T204 起）常驻使用。ClickHouse 仍只属于 `data` 组，不在这台启动。
+
+| 组件 | 内存上限 | 端口（只绑 127.0.0.1） | 鉴权 | 关键参数 |
+|---|---|---|---|---|
+| Elasticsearch 9.5.7 | 1 GB（堆 512 MB） | 9200 | 用户 `elastic` / `ELASTIC_PASSWORD` | 单节点，关闭 ML、HTTP 不加 TLS（只经隧道），中文用内置 `cjk` 分析器（ADR-0016） |
+| Milvus 2.6.27 | 2 GB | 19530（gRPC 与 REST）、9091（健康检查） | 用户 `root` / `MILVUS_ROOT_PASSWORD`，令牌 `root:<密码>` | 密码只在初始化空数据卷时生效 |
+
+同机常驻：Jenkins 控制器约 0.9 GB（127.0.0.1:8080）；k3s 目前没有常驻运行。实测占用见下文“部署记录”。
+
+**主机准备（管理员 `ubuntu`，一次）**：ES 需要 `vm.max_map_count ≥ 262144`（系统默认 65530）：
+
+```bash
+echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-trustscf-es.conf && sudo sysctl --system
+```
+
+**部署目录**：`/opt/trustscf/deploy` 在这台上放的是 Jenkins 的 `jenkins.env`、`japi.sh`，所以 search 组用单独的 main 检出 `/opt/trustscf/search`（`.env` 在里面，600）。这台主机没有 `trustscf` 代理账号，由 `ubuntu` 直接运行 make：
+
+```bash
+cd /opt/trustscf/search && git pull --ff-only     # 只跟踪 main
+make env                                           # 首次：生成 .env（随机密钥，600）
+make up-search                                     # 起 ES 与 Milvus，等到 healthy
+make ps / make logs S=milvus / make down           # down 会停掉本检出能看到的全部依赖，数据卷保留
+```
+
+**从开发机或 knowledge 访问**（Windows PowerShell 同样适用）：
+
+```bash
+ssh -N -L 9200:127.0.0.1:9200 -L 19530:127.0.0.1:19530 ubuntu@<dev-kamatera>
+# knowledge 的环境变量（密码从该主机的 .env 取，不进聊天、不进仓库）
+MILVUS_URL=http://127.0.0.1:19530
+MILVUS_TOKEN=root:<MILVUS_ROOT_PASSWORD>
+ELASTICSEARCH_URL=http://127.0.0.1:9200
+ELASTIC_PASSWORD=<ELASTIC_PASSWORD>
+```
+
+开发与 CI 共用这一套时，用 `trustscf.knowledge.index.prefix` 区分集合名与索引名（ADR-0016）。k3s 里的 pod 访问不到宿主机回环端口，knowledge 部署进 k3s 时另行决定（ADR-0017）。索引都能从 S3 原文重建，所以不备份。
+
+**部署记录**：待 T202 实测回填。
 
 ### 日常操作（在 dev-aws 上）
 
@@ -104,7 +145,7 @@ Host trustscf-dev
   |---|---|
   | `sync` | 把 `/opt/trustscf/deploy` 更新到最新的 main |
   | `env` | 首次生成 `.env`（root 所有，600） |
-  | `up-base` / `up-data` / `down` / `ps` / `deps-config` | 对应 make 目标 |
+  | `up-base` / `up-data` / `up-search` / `down` / `ps` / `deps-config` | 对应 make 目标（`up-search` 为 T202 新增，已装的旧版脚本要重新安装才有） |
   | `logs [服务名]` | 查看日志，服务名只允许小写字母、数字、连字符 |
   | `backup` | 立即备份，产物归 trustscf 所有，可 scp 拉回 |
   | `mysql-accounts` | 在运行中的 MySQL 上创建或更新每服务账号（幂等，T102） |
