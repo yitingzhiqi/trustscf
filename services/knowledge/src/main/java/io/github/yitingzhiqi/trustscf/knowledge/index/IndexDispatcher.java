@@ -133,15 +133,17 @@ public class IndexDispatcher {
             log.warn("Document {} v{} not indexed: the original no longer matches its recorded hash", docId, version);
             return;
         }
-        List<Chunk> chunks = chunker.chunk(docId, version, new String(original.get(), StandardCharsets.UTF_8));
+        String text = new String(original.get(), StandardCharsets.UTF_8);
+        List<Chunk> chunks = chunker.chunk(docId, version, text);
+        DocumentLead lead = chunker.lead(text, v.title());
         for (ChunkStore store : stores) {
             store.ensureReady();
         }
         for (int from = 0; from < chunks.size(); from += sliceSize) {
             List<Chunk> slice = chunks.subList(from, Math.min(from + sliceSize, chunks.size()));
             List<float[]> vectors = model.embed(new EmbeddingRequest(
-                    slice.stream().map(c -> embeddingInput(v, c)).toList(), dimensions)).vectors();
-            var batch = new ChunkBatch(v, slice, vectors);
+                    slice.stream().map(c -> embeddingInput(v, c, lead)).toList(), dimensions)).vectors();
+            var batch = new ChunkBatch(v, slice, vectors, lead);
             for (ChunkStore store : stores) {
                 store.upsert(batch);
             }
@@ -205,17 +207,21 @@ public class IndexDispatcher {
     }
 
     /**
-     * What is embedded: title and heading path give a short chunk its context ("付款方式" alone says little),
-     * the stored chunk text stays exactly the original's characters.
+     * What is embedded: title and heading path give a short chunk its context ("付款方式" alone says little), and
+     * the document's opening says whose document it is (ADR-0019), unless the chunk already contains it. The
+     * stored chunk text stays exactly the original's characters.
      */
-    public static String embeddingInput(DocumentVersion v, Chunk c) {
+    public static String embeddingInput(DocumentVersion v, Chunk c, DocumentLead lead) {
         List<String> path = c.sectionPath();
         // The top heading is usually the title itself; say it once.
         if (!path.isEmpty() && path.getFirst().equals(v.title())) {
             path = path.subList(1, path.size());
         }
         String context = path.isEmpty() ? v.title() : v.title() + " / " + String.join(" / ", path);
-        return context + "\n" + c.text();
+        if (lead.isEmpty() || lead.coveredBy(c)) {
+            return context + "\n" + c.text();
+        }
+        return context + "\n" + DocumentLead.LABEL + lead.text() + "\n" + c.text();
     }
 
     private void retry(IndexState state, String token, int attempt, String code, String message) {

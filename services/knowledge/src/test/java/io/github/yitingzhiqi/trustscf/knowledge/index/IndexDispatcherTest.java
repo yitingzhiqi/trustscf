@@ -35,6 +35,8 @@ import org.springframework.transaction.support.TransactionOperations;
 
 class IndexDispatcherTest {
 
+    private static final DocumentLead NO_LEAD = DocumentLead.of("", null, 0);
+
     private static final Instant NOW = Instant.parse("2026-12-10T08:00:00Z");
     private static final long ID = 7;
     private static final String DOC = "contract-1";
@@ -53,6 +55,7 @@ class IndexDispatcherTest {
 
             - 交付地点：广州冷库
             """;
+    private static final DocumentLead LEAD = DocumentLead.of(TEXT, "采购合同", DocumentLead.DEFAULT_MAX_CHARS);
     private static final String HASH = Digest.sha256(TEXT.getBytes(StandardCharsets.UTF_8)).toHex();
 
     private final IndexRepository index = mock(IndexRepository.class);
@@ -97,7 +100,8 @@ class IndexDispatcherTest {
         assertThat(first.chunk().text()).isEqualTo("- 货物：海南金煌芒");
         assertThat(first.vector()).hasSize(64);
         assertThat(Arrays.equals(first.vector(), FakeModelClient.vector(
-                IndexDispatcher.embeddingInput(version(), first.chunk()), 64))).isTrue();
+                IndexDispatcher.embeddingInput(version(), first.chunk(), LEAD), 64))).isTrue();
+        assertThat(LEAD.text()).isEqualTo("第一条 标的 货物：海南金煌芒 第二条 付款 单价：8600 元/吨 第三条 交付 交付地点：广州冷库");
         verify(index).lockDocument(DOC);
         verify(index).markIndexed(eq(ID), anyString(), eq(1), eq(3), eq(NOW));
         verify(index).supersedeOlderIndexed(DOC, 2);
@@ -117,9 +121,19 @@ class IndexDispatcherTest {
     @Test
     void theEmbeddedTextCarriesTitleAndHeadingsButTheChunkKeepsTheOriginalCharacters() {
         Chunk c = new Chunk(DOC, 2, 0, List.of("采购合同", "第二条 付款"), "- 单价：8600 元/吨", 0, 13);
-        assertThat(IndexDispatcher.embeddingInput(version(), c)).isEqualTo("采购合同 / 第二条 付款\n- 单价：8600 元/吨");
+        assertThat(IndexDispatcher.embeddingInput(version(), c, NO_LEAD)).isEqualTo("采购合同 / 第二条 付款\n- 单价：8600 元/吨");
         Chunk preface = new Chunk(DOC, 2, 0, List.of(), "前言", 0, 2);
-        assertThat(IndexDispatcher.embeddingInput(version(), preface)).isEqualTo("采购合同\n前言");
+        assertThat(IndexDispatcher.embeddingInput(version(), preface, NO_LEAD)).isEqualTo("采购合同\n前言");
+    }
+
+    @Test
+    void theEmbeddedTextCarriesTheDocumentOpeningUnlessTheChunkAlreadyHoldsIt() {
+        var lead = new DocumentLead("买方：甲果业有限公司 卖方：乙农产品有限公司", 10, 40);
+        Chunk price = new Chunk(DOC, 2, 3, List.of("采购合同", "第二条 付款"), "- 单价：8600 元/吨", 100, 113);
+        assertThat(IndexDispatcher.embeddingInput(version(), price, lead))
+                .isEqualTo("采购合同 / 第二条 付款\n文档开头：买方：甲果业有限公司 卖方：乙农产品有限公司\n- 单价：8600 元/吨");
+        Chunk parties = new Chunk(DOC, 2, 0, List.of("采购合同"), "x".repeat(50), 0, 50);
+        assertThat(IndexDispatcher.embeddingInput(version(), parties, lead)).isEqualTo("采购合同\n" + "x".repeat(50));
     }
 
     @Test

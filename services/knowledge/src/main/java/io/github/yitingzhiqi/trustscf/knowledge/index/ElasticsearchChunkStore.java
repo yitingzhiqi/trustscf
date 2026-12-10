@@ -62,7 +62,9 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
             HttpStatusCode status = http.head().uri("/{index}", index).exchange((req, res) -> res.getStatusCode());
             if (status.value() == 404) {
                 create();
-            } else if (!status.is2xxSuccessful()) {
+            } else if (status.is2xxSuccessful()) {
+                addContextField();
+            } else {
                 throw new IndexUnavailableException(ERROR, "Elasticsearch answered " + status + " for index " + index,
                         null);
             }
@@ -84,6 +86,7 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         properties.put("title", cjkText);
         properties.put("section", cjkText);
         properties.put("text", cjkText);
+        properties.put("context", cjkText);
         properties.put("start_offset", Map.of("type", "integer", "index", false));
         properties.put("end_offset", Map.of("type", "integer", "index", false));
         // One shard, no replica: a single-node cluster (deploy/compose) holding a few thousand chunks.
@@ -98,6 +101,16 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
                 throw e;
             }
         }
+    }
+
+    /**
+     * Indexes created before T208 lack the {@code context} field and are strict, so writing it would fail. Adding a
+     * field to a mapping is allowed and idempotent; chunks written before keep an empty context until their
+     * document is indexed again (ADR-0019).
+     */
+    private void addContextField() {
+        var body = Map.of("properties", Map.of("context", Map.of("type", "text", "analyzer", "cjk")));
+        http.put().uri("/{index}/_mapping", index).body(body).retrieve().toBodilessEntity();
     }
 
     @Override
@@ -119,6 +132,7 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
             doc.put("title", batch.version().title());
             doc.put("section", c.section());
             doc.put("text", c.text());
+            doc.put("context", batch.lead().text());
             doc.put("start_offset", c.startOffset());
             doc.put("end_offset", c.endOffset());
             ndjson.append(json.writeValueAsString(doc)).append('\n');
@@ -163,9 +177,10 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
     }
 
     /**
-     * BM25 over the chunk text, its section path and the document title (T205). {@code multi_match} treats the
-     * query as plain text, never as query syntax, so user input cannot change the query's shape. The title is
-     * weighted down because it is the same on every chunk of a document.
+     * BM25 over the chunk text, its section path, the document title (T205) and the document's opening (T208,
+     * ADR-0019). {@code multi_match} treats the query as plain text, never as query syntax, so user input cannot
+     * change the query's shape. Title and opening are weighted down because they are the same on every chunk of a
+     * document: they pick the document, the text picks the clause.
      */
     @Override
     public List<KeywordHit> searchKeywords(String query, int limit, SearchFilter filter) {
@@ -177,7 +192,7 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         if (!filter.docIds().isEmpty()) {
             filters.add(Map.of("terms", Map.of("doc_id", filter.docIds())));
         }
-        var multiMatch = Map.of("multi_match", Map.of("query", query, "fields", List.of("text", "section", "title^0.5")));
+        var multiMatch = Map.of("multi_match", Map.of("query", query, "fields", List.of("text", "section", "title^0.5", "context^0.5")));
         var body = Map.of("size", limit, "query", Map.of("bool", Map.of("must", multiMatch, "filter", filters)));
         JsonNode response = send(() -> http.post().uri("/{index}/_search", index).body(body).retrieve()
                 .body(JsonNode.class));
@@ -215,7 +230,7 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         return new StoredChunk(s.path("chunk_id").asString(), s.path("doc_id").asString(), s.path("version").asInt(),
                 s.path("seq").asInt(), s.path("doc_type").asString(), s.path("content_hash").asString(),
                 s.path("title").asString(), s.path("section").asString(), s.path("text").asString(),
-                s.path("start_offset").asInt(), s.path("end_offset").asInt());
+                s.path("start_offset").asInt(), s.path("end_offset").asInt(), s.path("context").asString(""));
     }
 
     private static Map<String, Object> term(String field, Object value) {

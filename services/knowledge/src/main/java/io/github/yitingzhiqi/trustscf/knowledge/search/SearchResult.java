@@ -9,8 +9,14 @@ import java.util.List;
  * @param degraded steps that were skipped and why, e.g. {@code VECTOR: MODEL_NOT_CONFIGURED}; empty when the
  *                 full pipeline ran
  * @param staleDropped fused hits left out because their version is no longer the indexed one (ADR-0016 fence)
+ * @param debug every route's candidates, only when the request asked for it; otherwise {@code null}
  */
-public record SearchResult(List<SearchHit> hits, boolean reranked, List<Degradation> degraded, int staleDropped) {
+public record SearchResult(List<SearchHit> hits, boolean reranked, List<Degradation> degraded, int staleDropped,
+        Debug debug) {
+
+    public SearchResult(List<SearchHit> hits, boolean reranked, List<Degradation> degraded, int staleDropped) {
+        this(hits, reranked, degraded, staleDropped, null);
+    }
 
     public SearchResult {
         hits = List.copyOf(hits);
@@ -18,7 +24,38 @@ public record SearchResult(List<SearchHit> hits, boolean reranked, List<Degradat
     }
 
     public enum Stage {
-        VECTOR, RERANK
+        VECTOR, RERANK, DOCUMENT_RERANK
+    }
+
+    /**
+     * What each step of the search saw (T209), for evaluation and debugging. Holds chunk ids and scores, never
+     * the query.
+     *
+     * @param vector the vector route's candidates, best first (cosine similarity)
+     * @param keyword the BM25 route's candidates, best first (BM25 score)
+     * @param fused the RRF fusion of both, best first; {@code stale} marks hits dropped by the version fence
+     * @param reranked the rerank window, in final order; empty when not reranked
+     */
+    public record Debug(List<RouteHit> vector, List<RouteHit> keyword, List<FusedHit> fused,
+            List<Reranked> reranked) {
+
+        public Debug {
+            vector = List.copyOf(vector);
+            keyword = List.copyOf(keyword);
+            fused = List.copyOf(fused);
+            reranked = List.copyOf(reranked);
+        }
+    }
+
+    /** @param rank 1-based within its route */
+    public record RouteHit(int rank, String chunkId, double score) {
+    }
+
+    public record FusedHit(String chunkId, double rrfScore, Integer vectorRank, Integer keywordRank, boolean stale) {
+    }
+
+    /** @param documentScore {@code null} without a document rerank; {@code combined} is what the order is by */
+    public record Reranked(String chunkId, double chunkScore, Double documentScore, double combined) {
     }
 
     /** @param reason an error code such as {@code MODEL_UNAVAILABLE} or {@code MILVUS_UNAVAILABLE} */

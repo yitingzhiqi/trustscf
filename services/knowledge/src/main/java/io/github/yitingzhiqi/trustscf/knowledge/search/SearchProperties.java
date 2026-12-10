@@ -35,7 +35,16 @@ public record SearchProperties(@DefaultValue("30") int candidates, @DefaultValue
      * call fails, the fused order is kept and the response says so.
      *
      * @param candidates how many of the best fused chunks are sent to the reranker
+     * @param documentWeight weight of the document-level score (title and opening, T209, ADR-0019) added to each
+     *                       chunk's score; 0 skips the document rerank call
      */
-    public record Rerank(@DefaultValue("true") boolean enabled, @DefaultValue("20") int candidates) {
+    public record Rerank(@DefaultValue("true") boolean enabled, @DefaultValue("20") int candidates,
+            @DefaultValue("0.5") double documentWeight) {
+
+        public Rerank {
+            if (documentWeight < 0 || documentWeight > 10) {
+                throw new IllegalArgumentException("trustscf.knowledge.search.rerank.document-weight must be 0..10");
+            }
+        }
     }
 }
