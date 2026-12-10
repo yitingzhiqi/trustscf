@@ -1,0 +1,93 @@
+package io.github.yitingzhiqi.trustscf.rageval;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
+
+import io.github.yitingzhiqi.trustscf.rageval.EvalQuestion.Category;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class ReportTest {
+
+    private static QuestionResult result(String id, Category category, Double score, boolean answered,
+            String refusal, boolean ruleCorrect, Boolean judgeCorrect, Integer goldRank) {
+        return new QuestionResult(id, category, "q", "e", List.of(), score, score != null, goldRank, goldRank, null,
+                null, 10, answered, refusal, answered ? "a [1]" : "refused", List.of(), List.of(), 100, ruleCorrect,
+                answered && category != Category.UNANSWERABLE ? Boolean.TRUE : null,
+                answered && category != Category.UNANSWERABLE ? 1.0 : null, judgeCorrect, null, null);
+    }
+
+    private static final List<QuestionResult> RESULTS = List.of(
+            result("a1", Category.FACT, 0.95, true, null, true, true, 1),
+            result("a2", Category.FACT, 0.45, true, null, false, true, 3),
+            result("a3", Category.FACT, 0.20, false, "NO_EVIDENCE", false, false, null),
+            result("u1", Category.UNANSWERABLE, 0.60, false, "MODEL_DECLINED", true, true, null),
+            result("u2", Category.UNANSWERABLE, 0.35, true, null, false, false, null),
+            result("u3", Category.UNANSWERABLE, 0.10, false, "NO_EVIDENCE", true, true, null));
+
+    @Test
+    void sweepKeepsObservedOutcomesAndCountsNeverAskedQuestionsAsUnknown() {
+        List<Report.CalibrationRow> rows = Report.calibrate(RESULTS, true);
+
+        Report.CalibrationRow t0 = row(rows, 0.0);
+        assertThat(t0.answerableGated()).isZero();
+        assertThat(t0.answerableCorrectKnown()).isEqualTo(2);
+        assertThat(t0.answerableUnknown()).as("a3 never reached the model").isEqualTo(1);
+        assertThat(t0.unanswerableRefused()).as("u1 declined by the model").isEqualTo(1);
+        assertThat(t0.unanswerableUnknown()).as("u3 never reached the model").isEqualTo(1);
+        assertThat(t0.unanswerableGated()).isZero();
+
+        Report.CalibrationRow t30 = row(rows, 0.30);
+        assertThat(t30.answerableGated()).isEqualTo(1);
+        assertThat(t30.unanswerableRefused()).isEqualTo(2);
+        assertThat(t30.unanswerableUnknown()).isZero();
+
+        Report.CalibrationRow t50 = row(rows, 0.50);
+        assertThat(t50.answerableGated()).isEqualTo(2);
+        assertThat(t50.answerableCorrectKnown()).isEqualTo(1);
+        assertThat(t50.unanswerableRefused()).as("u2 now gated").isEqualTo(3);
+        assertThat(t50.unanswerableGated()).as("u2 and u3, before any model call").isEqualTo(2);
+    }
+
+    @Test
+    void rulesOnlySweepUsesTheRuleVerdict() {
+        assertThat(row(Report.calibrate(RESULTS, false), 0.0).answerableCorrectKnown()).isEqualTo(1);
+    }
+
+    @Test
+    void summaryCountsRecallRefusalsAndAgreement() {
+        Map<String, Object> s = Report.summary(RESULTS, true);
+
+        assertThat(s.get("questions")).isEqualTo(6);
+        assertThat((double) s.get("recall@1")).isCloseTo(1 / 3.0, within(1e-9));
+        assertThat((double) s.get("recall@3")).isCloseTo(2 / 3.0, within(1e-9));
+        assertThat((double) s.get("mrr@10")).isCloseTo((1 + 1 / 3.0) / 3, within(1e-9));
+        assertThat((double) s.get("unanswerableRefused")).isCloseTo(2 / 3.0, within(1e-9));
+        assertThat((double) s.get("answerableJudgeCorrect")).isCloseTo(2 / 3.0, within(1e-9));
+        assertThat((double) s.get("ruleJudgeAgreement")).as("a1 and u2 agree, a2 differs")
+                .isCloseTo(2 / 3.0, within(1e-9));
+        @SuppressWarnings("unchecked")
+        Map<String, Long> refusals = (Map<String, Long>) s.get("refusals");
+        assertThat(refusals).containsEntry("answerable.NO_EVIDENCE", 1L)
+                .containsEntry("unanswerable.MODEL_DECLINED", 1L);
+    }
+
+    @Test
+    void markdownListsEveryQuestionThatFailedEitherCheck() {
+        String md = Report.markdown(Report.summary(RESULTS, true), RESULTS, Report.calibrate(RESULTS, true), "h");
+
+        assertThat(md).contains("`a2`").contains("`a3`").contains("`u2`").doesNotContain("`a1`")
+                .doesNotContain("`u1`").contains("| 0.30 |");
+    }
+
+    @Test
+    void percentileOfAnEmptyListIsZero() {
+        assertThat(Report.percentile(new long[0], 50)).isZero();
+        assertThat(Report.percentile(new long[] {5, 1, 3}, 50)).isEqualTo(3);
+    }
+
+    private static Report.CalibrationRow row(List<Report.CalibrationRow> rows, double t) {
+        return rows.stream().filter(r -> Math.abs(r.threshold() - t) < 1e-9).findFirst().orElseThrow();
+    }
+}

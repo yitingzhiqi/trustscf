@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify dependency-scan clean perf-jar perf-image perf-baseline ai-probe
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -91,6 +91,12 @@ perf-baseline: ## k6 baseline against PERF_IMAGE on this Docker host (remote hos
 # keys come from the environment or ARGS="--env-file <path>" and are never printed.
 ai-probe: ## Time DashScope/Anthropic reachability and tiny model calls, e.g. ARGS="--rounds 5 --env-file .env"
 	tools/ai-probe/probe.sh $(ARGS)
+
+# RAG evaluation (T207). Needs a running knowledge with the doc-datagen documents imported. Build it first:
+#   ./mvnw -B -ntp -q install -DskipTests -pl tools/rag-eval -am
+# Rules only by default; --judge openai also grades with another vendor's model (TRUSTSCF_OPENAI_API_KEY).
+rag-eval: ## Evaluate knowledge question answering, e.g. ARGS="--manifest target/doc-datagen/manifest.json --judge openai" (see tools/rag-eval/README.md)
+	java -jar tools/rag-eval/target/rag-eval-0.1.0-SNAPSHOT.jar $(ARGS)
 
 clean: ## Remove build output
 	$(MVN) $(MVN_FLAGS) clean
