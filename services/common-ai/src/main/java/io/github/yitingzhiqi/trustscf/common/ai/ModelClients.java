@@ -29,6 +29,12 @@ public final class ModelClients {
      * @param claudeApiKey Anthropic key, or blank to leave Claude unwired
      */
     public static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey) {
+        return create(props, qwenApiKey, claudeApiKey, null);
+    }
+
+    /** As {@link #create(ModelClientProperties, String, String)}, plus an OpenAI key (blank leaves OpenAI unwired). */
+    public static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey,
+            String openAiApiKey) {
         List<ChatBackend> chat = new ArrayList<>();
         EmbeddingBackend embedding = null;
         RerankBackend rerank = null;
@@ -41,6 +47,9 @@ public final class ModelClients {
         }
         if (hasText(claudeApiKey)) {
             chat.add(claudeChat(props, claudeApiKey));
+        }
+        if (hasText(openAiApiKey)) {
+            chat.add(openAiChat(props, openAiApiKey));
         }
         if (!EmbeddingRequest.SUPPORTED_DIMENSIONS.contains(props.getQwen().getEmbeddingDimensions())) {
             throw new IllegalArgumentException("trustscf.ai.qwen.embedding-dimensions must be one of "
@@ -108,6 +117,29 @@ public final class ModelClients {
                         .model(claude.getChatModel())
                         .maxTokens(maxTokens)
                         .temperature(temperature)
+                        .build());
+    }
+
+    private static ChatBackend openAiChat(ModelClientProperties props, String apiKey) {
+        ModelClientProperties.OpenAi openai = props.getOpenai();
+        OpenAiChatModel model = OpenAiChatModel.builder()
+                .options(OpenAiChatOptions.builder()
+                        .baseUrl(openai.getBaseUrl())
+                        .apiKey(apiKey)
+                        .model(openai.getChatModel())
+                        .timeout(props.getTimeout())
+                        .maxRetries(props.getMaxRetries())
+                        .build())
+                .build();
+        String effort = hasText(openai.getReasoningEffort()) ? openai.getReasoningEffort() : null;
+        return new ChatBackend(ModelProvider.OPENAI, model, openai.getChatModel(),
+                (maxTokens, temperature) -> OpenAiChatOptions.builder()
+                        .model(openai.getChatModel())
+                        // GPT-5 family rejects max_tokens; the limit includes reasoning tokens.
+                        .maxCompletionTokens(maxTokens)
+                        // Reasoning models only accept the default temperature, so send one only when asked.
+                        .temperature(temperature)
+                        .reasoningEffort(effort)
                         .build());
     }
 

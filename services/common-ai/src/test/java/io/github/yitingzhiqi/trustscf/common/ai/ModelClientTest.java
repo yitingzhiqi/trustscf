@@ -20,15 +20,18 @@ class ModelClientTest {
 
     private FakeProvider qwen;
     private FakeProvider claude;
+    private FakeProvider openai;
     private ModelClientProperties props;
 
     @BeforeEach
     void setUp() {
         qwen = new FakeProvider();
         claude = new FakeProvider();
+        openai = new FakeProvider();
         props = new ModelClientProperties();
         props.getQwen().setBaseUrl(qwen.url("/compatible-mode/v1"));
         props.getClaude().setBaseUrl(claude.url(""));
+        props.getOpenai().setBaseUrl(openai.url("/v1"));
         props.setMaxRetries(0);
         props.setTimeout(Duration.ofSeconds(5));
     }
@@ -37,6 +40,7 @@ class ModelClientTest {
     void tearDown() {
         qwen.close();
         claude.close();
+        openai.close();
     }
 
     private ModelClient client() {
@@ -100,6 +104,48 @@ class ModelClientTest {
         assertThat(messages.size()).isEqualTo(1);
         assertThat(messages.get(0).get("role").asString()).isEqualTo("user");
         assertThat(qwen.requests()).isEmpty();
+    }
+
+    @Test
+    void openAiChatSendsReasoningModelParameters() {
+        openai.then(Reply.ok(FakeProvider.openAiChat("{\"correct\":true}", "stop", 30, 90)));
+        ModelClient client = ModelClients.create(props, "qwen-test-key", null, "openai-test-key");
+
+        ChatResult r = client.chat(ChatRequest.of("You are a strict grader.", "评分")
+                .withProvider(ModelProvider.OPENAI).withMaxTokens(4000));
+
+        assertThat(r.text()).isEqualTo("{\"correct\":true}");
+        assertThat(r.provider()).isEqualTo(ModelProvider.OPENAI);
+        FakeProvider.Recorded req = openai.requests().getFirst();
+        assertThat(req.path()).isEqualTo("/v1/chat/completions");
+        assertThat(req.header("Authorization")).isEqualTo("Bearer openai-test-key");
+        assertThat(req.body().get("model").asString()).isEqualTo("gpt-5.5");
+        assertThat(req.body().get("max_completion_tokens").asInt()).isEqualTo(4000);
+        assertThat(req.body().has("max_tokens")).isFalse();
+        assertThat(req.body().has("temperature")).isFalse();
+        assertThat(req.body().has("enable_thinking")).isFalse();
+        assertThat(req.body().get("reasoning_effort").asString()).isEqualTo("medium");
+        assertThat(qwen.requests()).isEmpty();
+    }
+
+    @Test
+    void openAiIsNotWiredWithoutItsKey() {
+        assertThatThrownBy(() -> client().chat(ChatRequest.of("hi").withProvider(ModelProvider.OPENAI)))
+                .isInstanceOfSatisfying(ModelClientException.class,
+                        e -> assertThat(e.kind()).isEqualTo(Kind.NOT_CONFIGURED));
+        assertThat(openai.requests()).isEmpty();
+    }
+
+    @Test
+    void openAiUnauthorizedLeaksNoKey() {
+        openai.then(Reply.status(401, "{\"error\":{\"message\":\"Incorrect API key provided: openai-test-key\"}}"));
+        ModelClient client = ModelClients.create(props, null, null, "openai-test-key");
+
+        assertThatThrownBy(() -> client.chat(ChatRequest.of("hi").withProvider(ModelProvider.OPENAI)))
+                .isInstanceOfSatisfying(ModelClientException.class, e -> {
+                    assertThat(e.kind()).isEqualTo(Kind.AUTH);
+                    assertNothingLeaksInChain(e, "openai-test-key");
+                });
     }
 
     @Test
