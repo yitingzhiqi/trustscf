@@ -1,0 +1,91 @@
+package io.github.yitingzhiqi.trustscf.common.ai;
+
+import java.time.Duration;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Routes chat requests to the requested (or default) provider and embeddings to the embedding
+ * backend, measures latency, translates failures and logs one line per call with provider, model,
+ * latency and token counts. Prompts and answers are never logged.
+ */
+public final class DefaultModelClient implements ModelClient {
+
+    private static final Logger log = LoggerFactory.getLogger(DefaultModelClient.class);
+
+    private final Map<ModelProvider, ChatBackend> chat = new EnumMap<>(ModelProvider.class);
+    private final EmbeddingBackend embedding;
+    private final ModelProvider defaultChatProvider;
+    private final int defaultMaxTokens;
+    private final int defaultDimensions;
+
+    DefaultModelClient(Iterable<ChatBackend> chatBackends, EmbeddingBackend embedding,
+            ModelProvider defaultChatProvider, int defaultMaxTokens, int defaultDimensions) {
+        for (ChatBackend backend : chatBackends) {
+            chat.put(backend.provider(), backend);
+        }
+        this.embedding = embedding;
+        this.defaultChatProvider = defaultChatProvider;
+        this.defaultMaxTokens = defaultMaxTokens;
+        this.defaultDimensions = defaultDimensions;
+    }
+
+    /** Providers that have a key and can be called. */
+    public java.util.Set<ModelProvider> configuredChatProviders() {
+        return java.util.Collections.unmodifiableSet(chat.keySet());
+    }
+
+    @Override
+    public ChatResult chat(ChatRequest request) {
+        ModelProvider provider = request.provider() != null ? request.provider() : defaultChatProvider;
+        ChatBackend backend = chat.get(provider);
+        if (backend == null) {
+            throw notConfigured(provider);
+        }
+        int maxTokens = request.maxTokens() != null ? request.maxTokens() : defaultMaxTokens;
+        Timed<ChatResult> timed = timed(provider, () -> backend.call(request, maxTokens));
+        ChatResult r = timed.value();
+        log.info("model chat provider={} model={} latencyMs={} inputTokens={} outputTokens={} finish={}",
+                provider, r.model(), timed.latency().toMillis(), r.usage().inputTokens(), r.usage().outputTokens(),
+                r.finishReason());
+        return new ChatResult(r.text(), r.provider(), r.model(), r.finishReason(), r.usage(), timed.latency());
+    }
+
+    @Override
+    public EmbeddingResult embed(EmbeddingRequest request) {
+        if (embedding == null) {
+            throw notConfigured(ModelProvider.QWEN);
+        }
+        int dimensions = request.dimensions() != null ? request.dimensions() : defaultDimensions;
+        Timed<EmbeddingResult> timed = timed(embedding.provider(), () -> embedding.call(request.texts(), dimensions));
+        EmbeddingResult r = timed.value();
+        log.info("model embed provider={} model={} latencyMs={} texts={} dimensions={} inputTokens={}",
+                r.provider(), r.model(), timed.latency().toMillis(), r.vectors().size(), dimensions,
+                r.usage().inputTokens());
+        return new EmbeddingResult(r.vectors(), r.provider(), r.model(), r.dimensions(), r.usage(), timed.latency());
+    }
+
+    private record Timed<T>(T value, Duration latency) {
+    }
+
+    private static <T> Timed<T> timed(ModelProvider provider, Supplier<T> call) {
+        long start = System.nanoTime();
+        try {
+            T value = call.get();
+            return new Timed<>(value, Duration.ofNanos(System.nanoTime() - start));
+        } catch (RuntimeException e) {
+            ModelClientException translated = ErrorTranslator.translate(provider, e);
+            log.warn("model call failed provider={} kind={} status={} latencyMs={}", provider, translated.kind(),
+                    translated.statusCode(), Duration.ofNanos(System.nanoTime() - start).toMillis());
+            throw translated;
+        }
+    }
+
+    private static ModelClientException notConfigured(ModelProvider provider) {
+        return new ModelClientException(ModelClientException.Kind.NOT_CONFIGURED, provider, 0,
+                "no API key configured (see ADR-0014)", null);
+    }
+}

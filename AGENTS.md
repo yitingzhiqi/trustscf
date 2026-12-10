@@ -38,7 +38,7 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 
 ```
 services/        各微服务（gateway-edge、iot-ingest、scf-core、reconcile、ledger、knowledge、risk-agent、llm-gateway）
-                 与公共模块 common-core / common-web / common-idempotency、模板 demo-service（ADR-005）
+                 与公共模块 common-core / common-web / common-idempotency / common-ai（ModelClient，ADR-0014）、模板 demo-service（ADR-005）
 flink-jobs/      流处理作业（JDK 21）
 contracts/       Solidity 合约与合约接口说明
 spikes/          一次性验证工程（兼容性、对比实验），不得被 services 依赖
@@ -59,6 +59,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make dev-run`（`S=<服务>`） | 安装该服务及公共模块后用 Testcontainers 临时依赖启动服务（`spring-boot:test-run`），只在云端会话或远程主机运行，见 `docs/cloud-debugging.md` | T101 落地 |
 | `make device-sim` | 运行设备模拟器（`ARGS="--devices 20 --interval 1s"`），向 EMQX 发签名的合成遥测，见 `tools/device-sim/README.md` | T103 落地 |
 | `make recon-datagen` | 生成四类对账凭据合成数据：先经 ledger 存证原件，再注入差异并提交到 reconcile（`ARGS="--orders 12 --run"`），见 `tools/recon-datagen/README.md` | T107 落地 |
+| `make demo-p1` / `make demo-p1-down` | P1 端到端演示：一次性起依赖与服务，跑完设备上报→Merkle 上链→应收确权→融资放款→结清→四方对账，含两处篡改校验，结束即删（`KEEP=1` 保留，`demo-p1-down` 清理）；云端会话或 ≥5 GB 空闲的远程主机，需 `JAVA21_HOME`，见 `docs/demo/p1.md` | T109 落地 |
 | `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse/SeaweedFS 集成测试（Testcontainers，远程或 CI） | 已落地（T007；T104 起指向 `flink-jobs/`） |
 | `make iot-batch-verify` | 校验一个 IoT 批次窗口：从 S3 取原文重算 Merkle Root 与链上比对（`ARGS="--batch <批次> --window 20261209T0800Z"`），见 `docs/iot/merkle-batches.md` | T104 落地 |
@@ -69,6 +70,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make perf-jar` | 构建被测服务的 jar（需 JDK 25） | T012 落地 |
 | `make perf-image` | 在 Docker 主机把 jar 打成 `trustscf/vm-web:perf` 镜像 | T012 落地 |
 | `make perf-baseline` | 在远程 Docker 主机跑 k6 基线压测，参数见 `tools/perf/README.md` | T012 落地 |
+| `make ai-probe` | 测本机到百炼、Anthropic 的连通性与延迟，有 Key 时再测真实小调用（`ARGS="--rounds 5 --env-file .env"`），只需 bash 与 curl，见 `tools/ai-probe/README.md` | T201 落地 |
 
 在远程主机上，代理账号 `trustscf` 不直接执行这些 make 目标，而是经 `sudo trustscf-deps <命令>` 调用（白名单脚本，只运行 main 上已合并的配置，见 `docs/environments.md` 第 5 节）。新增目标后同步更新本表，`tools/docs/check-agent-docs.sh` 会检查 Makefile 里的每个目标都在本节出现。
 
@@ -99,7 +101,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 - 链上数据：只存哈希、状态与关键事件，原文放对象存储（SeaweedFS，S3 API）。
 - 配置：来自环境变量与 Nacos，不写死；密钥只放 `.env`，仓库只提交 `.env.example`。
 - 日志：结构化日志；不得打印密钥、个人信息、含敏感内容的完整提示词。
-- 模型调用：业务代码通过 `ModelClient` 抽象调用，不直接依赖某家模型 SDK（P4 切换到 llm-gateway）。
+- 模型调用：业务代码通过 `ModelClient` 抽象调用（`services/common-ai`，ADR-0014），不直接依赖某家模型 SDK 或 Spring AI 类型（P4 切换到 llm-gateway）。模型 Key 只用 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY` 环境变量。
 
 ## 8. 禁止事项
 
