@@ -37,6 +37,11 @@ public class ModelClientProperties {
         private int embeddingDimensions = 1024;
         /** text-embedding-v4 accepts at most 10 texts per request. */
         private int embeddingBatchSize = 10;
+        /** OpenAI-style rerank endpoint (ADR-0007); the client appends {@code /reranks}. */
+        private String rerankBaseUrl = "https://dashscope.aliyuncs.com/compatible-api/v1";
+        private String rerankModel = "qwen3-rerank";
+        /** Rerank sits on the search path and has a fallback, so it gets a short timeout and no retries. */
+        private Duration rerankTimeout = Duration.ofSeconds(10);
 
         public String getApiKey() { return apiKey; }
         public void setApiKey(String apiKey) { this.apiKey = apiKey; }
@@ -50,6 +55,12 @@ public class ModelClientProperties {
         public void setEmbeddingDimensions(int embeddingDimensions) { this.embeddingDimensions = embeddingDimensions; }
         public int getEmbeddingBatchSize() { return embeddingBatchSize; }
         public void setEmbeddingBatchSize(int embeddingBatchSize) { this.embeddingBatchSize = embeddingBatchSize; }
+        public String getRerankBaseUrl() { return rerankBaseUrl; }
+        public void setRerankBaseUrl(String rerankBaseUrl) { this.rerankBaseUrl = rerankBaseUrl; }
+        public String getRerankModel() { return rerankModel; }
+        public void setRerankModel(String rerankModel) { this.rerankModel = rerankModel; }
+        public Duration getRerankTimeout() { return rerankTimeout; }
+        public void setRerankTimeout(Duration rerankTimeout) { this.rerankTimeout = rerankTimeout; }
     }
 
     public static class Claude {

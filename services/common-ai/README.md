@@ -5,15 +5,17 @@
 ```java
 ChatResult answer = modelClient.chat(ChatRequest.of("你是供应链金融助手。", question).withMaxTokens(512));
 EmbeddingResult vectors = modelClient.embed(new EmbeddingRequest(chunks, 1024));
+RerankResult ranked = modelClient.rerank(new RerankRequest(question, candidates, 5)); // 最相关的在前
 ```
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
-| `TRUSTSCF_DASHSCOPE_API_KEY` | 空 | 百炼 Key（北京地域）；空则千问对话和向量化都不可用 |
+| `TRUSTSCF_DASHSCOPE_API_KEY` | 空 | 百炼 Key（北京地域）；空则千问对话、向量化和重排都不可用 |
 | `TRUSTSCF_ANTHROPIC_API_KEY` | 空 | Claude Key；空则 Claude 不可用 |
 | `trustscf.ai.default-chat-provider` | `QWEN` | 请求未指定厂商时用哪家 |
 | `trustscf.ai.timeout` / `max-retries` / `max-tokens` | 60s / 2 / 1024 | |
 | `trustscf.ai.qwen.chat-model` / `embedding-model` / `embedding-dimensions` | `qwen-plus` / `text-embedding-v4` / 1024 | |
+| `trustscf.ai.qwen.rerank-model` / `rerank-base-url` / `rerank-timeout` | `qwen3-rerank` / `https://dashscope.aliyuncs.com/compatible-api/v1` / 10s | 重排（ADR-0007）：JDK HttpClient 直连，不重试，调用方失败时自己退回 |
 | `trustscf.ai.claude.chat-model` | `claude-haiku-5-5` | |
 
 Key 只放 `.env` 或环境变量，不写进 YAML、Nacos 或提交。缺 Key 服务照常启动，调用时抛 `ModelClientException`（`kind=NOT_CONFIGURED`）。

@@ -31,9 +31,13 @@ public final class ModelClients {
     public static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey) {
         List<ChatBackend> chat = new ArrayList<>();
         EmbeddingBackend embedding = null;
+        RerankBackend rerank = null;
         if (hasText(qwenApiKey)) {
             chat.add(qwenChat(props, qwenApiKey));
             embedding = qwenEmbedding(props, qwenApiKey);
+            ModelClientProperties.Qwen qwen = props.getQwen();
+            rerank = new RerankBackend(ModelProvider.QWEN, qwen.getRerankBaseUrl(), qwenApiKey,
+                    qwen.getRerankModel(), qwen.getRerankTimeout());
         }
         if (hasText(claudeApiKey)) {
             chat.add(claudeChat(props, claudeApiKey));
@@ -42,7 +46,7 @@ public final class ModelClients {
             throw new IllegalArgumentException("trustscf.ai.qwen.embedding-dimensions must be one of "
                     + EmbeddingRequest.SUPPORTED_DIMENSIONS);
         }
-        return new DefaultModelClient(chat, embedding, props.getDefaultChatProvider(), props.getMaxTokens(),
+        return new DefaultModelClient(chat, embedding, rerank, props.getDefaultChatProvider(), props.getMaxTokens(),
                 props.getQwen().getEmbeddingDimensions());
     }
 

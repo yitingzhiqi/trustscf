@@ -67,6 +67,20 @@ class ModelClientLiveIT {
     }
 
     @Test
+    void qwenRerank() {
+        String key = env(ModelClientAutoConfiguration.QWEN_KEY_ENV);
+        assumeTrue(key != null, "live calls off or no DashScope key");
+        ModelClient client = client(key, null);
+        List<String> docs = List.of("今天天气晴朗，适合出游", "买方应在验收合格后 30 日内支付货款", "运输途中厢内温度应保持在 2 至 8 摄氏度");
+        measure("qwen rerank x3", () -> {
+            RerankResult r = client.rerank(RerankRequest.of("货款什么时候付", docs));
+            assertThat(r.results()).hasSize(3);
+            assertThat(r.results().getFirst().index()).isEqualTo(1);
+            return r.latency();
+        });
+    }
+
+    @Test
     void claudeChat() {
         String key = env(ModelClientAutoConfiguration.CLAUDE_KEY_ENV);
         assumeTrue(key != null, "live calls off or no Anthropic key");

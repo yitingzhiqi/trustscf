@@ -82,6 +82,11 @@ class ModelClientAutoConfigurationTest {
             public EmbeddingResult embed(EmbeddingRequest request) {
                 throw new UnsupportedOperationException();
             }
+
+            @Override
+            public RerankResult rerank(RerankRequest request) {
+                throw new UnsupportedOperationException();
+            }
         };
         runner.withBean(ModelClient.class, () -> custom)
                 .run(ctx -> assertThat(ctx.getBean(ModelClient.class)).isSameAs(custom));

@@ -18,16 +18,18 @@ public final class DefaultModelClient implements ModelClient {
 
     private final Map<ModelProvider, ChatBackend> chat = new EnumMap<>(ModelProvider.class);
     private final EmbeddingBackend embedding;
+    private final RerankBackend rerank;
     private final ModelProvider defaultChatProvider;
     private final int defaultMaxTokens;
     private final int defaultDimensions;
 
-    DefaultModelClient(Iterable<ChatBackend> chatBackends, EmbeddingBackend embedding,
+    DefaultModelClient(Iterable<ChatBackend> chatBackends, EmbeddingBackend embedding, RerankBackend rerank,
             ModelProvider defaultChatProvider, int defaultMaxTokens, int defaultDimensions) {
         for (ChatBackend backend : chatBackends) {
             chat.put(backend.provider(), backend);
         }
         this.embedding = embedding;
+        this.rerank = rerank;
         this.defaultChatProvider = defaultChatProvider;
         this.defaultMaxTokens = defaultMaxTokens;
         this.defaultDimensions = defaultDimensions;
@@ -66,6 +68,19 @@ public final class DefaultModelClient implements ModelClient {
                 r.provider(), r.model(), timed.latency().toMillis(), r.vectors().size(), dimensions,
                 r.usage().inputTokens());
         return new EmbeddingResult(r.vectors(), r.provider(), r.model(), r.dimensions(), r.usage(), timed.latency());
+    }
+
+    @Override
+    public RerankResult rerank(RerankRequest request) {
+        if (rerank == null) {
+            throw notConfigured(ModelProvider.QWEN);
+        }
+        Timed<RerankResult> timed = timed(rerank.provider(), () -> rerank.call(request));
+        RerankResult r = timed.value();
+        log.info("model rerank provider={} model={} latencyMs={} documents={} returned={} inputTokens={}",
+                r.provider(), r.model(), timed.latency().toMillis(), request.documents().size(), r.results().size(),
+                r.usage().inputTokens());
+        return new RerankResult(r.results(), r.provider(), r.model(), r.usage(), timed.latency());
     }
 
     private record Timed<T>(T value, Duration latency) {
