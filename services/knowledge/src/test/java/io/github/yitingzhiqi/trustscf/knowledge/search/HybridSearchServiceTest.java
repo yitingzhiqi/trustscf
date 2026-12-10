@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.knowledge.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException.Kind;
 import io.github.yitingzhiqi.trustscf.knowledge.FakeModelClient;
@@ -231,6 +232,38 @@ class HybridSearchServiceTest {
             assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
             assertThat(ids(r)).containsExactly(pay.chunkId());
             assertThat(r.degraded()).containsExactly(new Degradation(Stage.VECTOR, "TIMEOUT"));
+            // The abandoned task is interrupted, not left running (and calling the model) in the background.
+            await().atMost(Duration.ofSeconds(2)).until(() -> vectors.interrupted);
+        }
+    }
+
+    @Test
+    void aKeywordFailureCancelsTheVectorTask() {
+        vectors.delay = Duration.ofSeconds(5);
+        // Fail BM25 only once the vector task is really running, so there is a running task to cancel.
+        keywords.beforeSearch = () -> await().atMost(Duration.ofSeconds(2)).until(() -> vectors.sleeping);
+        keywords.searchFailure = new IndexUnavailableException("ELASTICSEARCH_UNAVAILABLE", "down", null);
+
+        assertThatThrownBy(() -> service.search("付款", 5, SearchFilter.NONE))
+                .isInstanceOf(SearchUnavailableException.class);
+        await().atMost(Duration.ofSeconds(2)).until(() -> vectors.interrupted);
+    }
+
+    @Test
+    void aMissingVectorOnlyHitIsReplacedByTheNextFusedHit() {
+        try (HybridSearchService plain = service(false, Duration.ofSeconds(5))) {
+            StoredChunk gone = chunk("c1", 1, 0, "刚被删除");
+            StoredChunk kept = chunk("c1", 1, 1, "仍然存在");
+            indexed.put("c1", 1);
+            vectors.hits(gone);
+            keywords.hits(kept);
+            keywords.store(kept);
+
+            // RRF ties at rank 1; "c1:v1:0" sorts first, has no text, and must not leave the answer empty.
+            SearchResult r = plain.search("存在", 1, SearchFilter.NONE);
+
+            assertThat(ids(r)).containsExactly(kept.chunkId());
+            assertThat(keywords.fetched).containsExactly(gone.chunkId());
         }
     }
 
@@ -307,6 +340,8 @@ class HybridSearchServiceTest {
         private List<VectorHit> hits = List.of();
         volatile RuntimeException failure;
         volatile Duration delay;
+        volatile boolean interrupted;
+        volatile boolean sleeping;
         int calls;
         SearchFilter lastFilter;
         int lastLimit;
@@ -328,9 +363,12 @@ class HybridSearchServiceTest {
             lastFilter = filter;
             if (delay != null) {
                 try {
+                    sleeping = true;
                     Thread.sleep(delay);
                 } catch (InterruptedException e) {
+                    interrupted = true;
                     Thread.currentThread().interrupt();
+                    throw new IndexUnavailableException("MILVUS_UNAVAILABLE", "interrupted", e);
                 }
             }
             if (failure != null) {
@@ -345,6 +383,7 @@ class HybridSearchServiceTest {
         private final Map<String, StoredChunk> store = new LinkedHashMap<>();
         final List<String> fetched = new ArrayList<>();
         RuntimeException searchFailure;
+        Runnable beforeSearch;
         RuntimeException fetchFailure;
         SearchFilter lastFilter;
         int lastLimit;
@@ -369,6 +408,9 @@ class HybridSearchServiceTest {
             lastQuery = query;
             lastLimit = limit;
             lastFilter = filter;
+            if (beforeSearch != null) {
+                beforeSearch.run();
+            }
             if (searchFailure != null) {
                 throw searchFailure;
             }

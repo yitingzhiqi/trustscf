@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentType;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,12 @@ class SearchFilterTest {
             assertThatThrownBy(() -> new SearchFilter(null, List.of(bad)))
                     .as(bad).isInstanceOf(IllegalArgumentException.class);
         }
+    }
+
+    @Test
+    void aNullDocIdIsAValidationErrorNotANullPointer() {
+        assertThatThrownBy(() -> new SearchFilter(null, Arrays.asList("a", null)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

@@ -18,14 +18,18 @@ public record SearchFilter(DocumentType docType, List<String> docIds) {
     public static final int MAX_DOC_IDS = 20;
 
     public SearchFilter {
-        docIds = docIds == null ? List.of() : List.copyOf(docIds);
+        if (docIds == null) {
+            docIds = List.of();
+        }
         if (docIds.size() > MAX_DOC_IDS) {
             throw new IllegalArgumentException("at most " + MAX_DOC_IDS + " docIds");
         }
+        // Checked before List.copyOf, which would throw NullPointerException (a 500) on a null element.
         for (String id : docIds) {
-            if (!DocumentIds.isValid(id)) {
+            if (id == null || !DocumentIds.isValid(id)) {
                 throw new IllegalArgumentException("docId must match " + DocumentIds.DOC_ID.pattern());
             }
         }
+        docIds = List.copyOf(docIds);
     }
 }

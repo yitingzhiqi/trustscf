@@ -16,10 +16,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
@@ -86,8 +86,9 @@ public class HybridSearchService implements AutoCloseable {
         long start = System.nanoTime();
         List<Degradation> degraded = new ArrayList<>();
 
-        CompletableFuture<List<VectorHit>> vectorSide = CompletableFuture.supplyAsync(() -> vectorSearch(q, filter),
-                executor);
+        // A plain executor Future, not CompletableFuture: cancelling it interrupts the running task, so a search
+        // that gave up on the vector side does not leave model calls and retries running behind it.
+        Future<List<VectorHit>> vectorSide = executor.submit(() -> vectorSearch(q, filter));
         List<KeywordHit> keywordHits;
         try {
             keywordHits = keywords.searchKeywords(q, properties.candidates(), filter);
@@ -116,9 +117,9 @@ public class HybridSearchService implements AutoCloseable {
         int stale = fused.size() - live.size();
 
         boolean rerank = properties.rerank().enabled();
-        List<Fused> window = live.subList(0, Math.min(live.size(), rerank ? properties.rerank().candidates() : topK));
-        Map<String, StoredChunk> chunks = chunks(window, keywordHits);
-        window = window.stream().filter(f -> chunks.containsKey(f.chunkId())).toList();
+        Map<String, StoredChunk> chunks = new HashMap<>();
+        keywordHits.forEach(h -> chunks.put(h.chunk().chunkId(), h.chunk()));
+        List<Fused> window = window(live, rerank ? properties.rerank().candidates() : topK, chunks);
 
         List<SearchHit> hits = new ArrayList<>();
         boolean reranked = false;
@@ -162,7 +163,7 @@ public class HybridSearchService implements AutoCloseable {
         return vectors.searchVectors(vector, properties.candidates(), filter);
     }
 
-    private static List<VectorHit> awaitVectors(CompletableFuture<List<VectorHit>> future, Duration timeout,
+    private static List<VectorHit> awaitVectors(Future<List<VectorHit>> future, Duration timeout,
             List<Degradation> degraded) {
         String reason;
         try {
@@ -191,19 +192,28 @@ public class HybridSearchService implements AutoCloseable {
         return List.of();
     }
 
-    /** Keyword hits already carry their chunk; vector-only hits are fetched from Elasticsearch. */
-    private Map<String, StoredChunk> chunks(List<Fused> window, List<KeywordHit> keywordHits) {
-        Map<String, StoredChunk> chunks = new HashMap<>();
-        keywordHits.forEach(h -> chunks.put(h.chunk().chunkId(), h.chunk()));
-        List<String> missing = window.stream().map(Fused::chunkId).filter(id -> !chunks.containsKey(id)).toList();
-        if (!missing.isEmpty()) {
-            try {
-                chunks.putAll(keywords.fetch(missing));
-            } catch (IndexUnavailableException e) {
-                throw new SearchUnavailableException("chunk lookup failed: " + e.errorCode(), e);
+    /**
+     * The best {@code size} fused hits that have text. Keyword hits already carry their chunk; vector-only hits
+     * are fetched from Elasticsearch. A vector-only hit whose chunk is gone (deleted between the two searches)
+     * is skipped and the next fused hit takes its place, so the window is only short when candidates run out.
+     */
+    private List<Fused> window(List<Fused> live, int size, Map<String, StoredChunk> chunks) {
+        List<Fused> window = new ArrayList<>(size);
+        int next = 0;
+        while (window.size() < size && next < live.size()) {
+            List<Fused> batch = live.subList(next, Math.min(live.size(), next + size - window.size()));
+            next += batch.size();
+            List<String> missing = batch.stream().map(Fused::chunkId).filter(id -> !chunks.containsKey(id)).toList();
+            if (!missing.isEmpty()) {
+                try {
+                    chunks.putAll(keywords.fetch(missing));
+                } catch (IndexUnavailableException e) {
+                    throw new SearchUnavailableException("chunk lookup failed: " + e.errorCode(), e);
+                }
             }
+            batch.stream().filter(f -> chunks.containsKey(f.chunkId())).forEach(window::add);
         }
-        return chunks;
+        return window;
     }
 
     private RerankResult rerank(String query, List<Fused> window, Map<String, StoredChunk> chunks, int topK,

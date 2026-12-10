@@ -14,6 +14,7 @@ import io.github.yitingzhiqi.trustscf.knowledge.index.MilvusChunkStore;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -234,6 +235,10 @@ class SearchIT extends ContainersIT {
         assertThat(searchRaw(Map.of("query", "付款", "docIds", List.of("Bad\""))).getStatusCode().value())
                 .isEqualTo(400);
         assertThat(searchRaw(Map.of("query", "长".repeat(501))).getStatusCode().value()).isEqualTo(400);
+        Map<String, Object> nullDocId = new LinkedHashMap<>();
+        nullDocId.put("query", "付款");
+        nullDocId.put("docIds", Arrays.asList(contract, null));
+        assertThat(searchRaw(nullDocId).getStatusCode().value()).as("not a 500").isEqualTo(400);
         ResponseEntity<String> ok = searchRaw(Map.of("query", "付款"));
         assertThat(ok.getStatusCode().value()).isEqualTo(200);
         assertThat(JSON.readTree(ok.getBody()).path("hits").size()).isLessThanOrEqualTo(5);
