@@ -14,7 +14,8 @@
 #
 # Profiles:
 #   base  MySQL, Redis, SeaweedFS (S3), Kafka, Nacos, EMQX      (~2.7 GB limit, ~1.6 GB used; fits dev-aws)
-#   data  ClickHouse, Elasticsearch, Milvus            (~4.5 GB limit, needs a bigger host)
+#   data    ClickHouse, Elasticsearch, Milvus          (~4 GB limit, needs a bigger host)
+#   search  Elasticsearch, Milvus only                 (~3 GB limit; resident on dev-kamatera, T202, ADR-0017)
 
 name: trustscf
 
@@ -250,13 +251,14 @@ services:
 
   elasticsearch:
     <<: *defaults
-    profiles: [data]
+    profiles: [data, search]
     image: elasticsearch:9.5.7
     container_name: trustscf-elasticsearch
-    mem_limit: 1536m
+    # Half the limit goes to the heap, the rest to Lucene's off-heap and the page cache (ADR-0017).
+    mem_limit: 1g
     environment:
       discovery.type: single-node
-      ES_JAVA_OPTS: -Xms768m -Xmx768m
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
       ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?set in .env}
       xpack.security.enabled: "true"
       # Plain HTTP is acceptable only because the port is loopback-bound and tunnelled.
@@ -279,7 +281,7 @@ services:
 
   milvus:
     <<: *defaults
-    profiles: [data]
+    profiles: [data, search]
     image: milvusdb/milvus:v2.6.27
     container_name: trustscf-milvus
     mem_limit: 2g
@@ -291,6 +293,13 @@ services:
       ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
       COMMON_STORAGETYPE: local
       DEPLOY_MODE: STANDALONE
+      # Authentication on (ADR-0017). The root password is applied only when Milvus initialises
+      # an empty volume; changing it later needs the Milvus API, not this variable.
+      # Clients send the token "root:<password>" (knowledge: MILVUS_TOKEN).
+      # Not ":?": hosts whose .env predates T202 (dev-aws) must still run base-only commands;
+      # up-data / up-search refuse to start without the password instead (deps.mk).
+      COMMON_SECURITY_AUTHORIZATIONENABLED: "true"
+      COMMON_SECURITY_DEFAULTROOTPASSWORD: ${MILVUS_ROOT_PASSWORD:-}
     security_opt: ["seccomp:unconfined"]
     ports:
       - "127.0.0.1:19530:19530"   # gRPC

@@ -66,7 +66,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make iot-batch-verify` | 校验一个 IoT 批次窗口：从 S3 取原文重算 Merkle Root 与链上比对（`ARGS="--batch <批次> --window 20261209T0800Z"`），见 `docs/iot/merkle-batches.md` | T104 落地 |
 | `make dependency-scan` | OWASP Dependency-Check（两套构建），需环境变量 `NVD_API_KEY`，CVSS ≥ 7 失败 | 已落地（T009） |
 | `make clean` | 清理构建产物 | 已落地（T003） |
-| `make up-base` / `make up-data` / `make down` | 启停远程依赖（分组），作用于远程主机 | 已落地（T005） |
+| `make up-base` / `make up-data` / `make up-search` / `make down` | 启停远程依赖（分组），作用于远程主机；`up-search` 只起 ES 与 Milvus（常驻 dev-kamatera），要求 `.env` 有 `MILVUS_ROOT_PASSWORD` | 已落地（T005；`up-search` T202） |
 | `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` / `make mysql-accounts` | 生成 `.env`、查看状态与日志、校验 compose、备份数据、补建每服务 MySQL 账号（T102）；同样只在远程主机执行 | 已落地（T005） |
 | `make perf-jar` | 构建被测服务的 jar（需 JDK 25） | T012 落地 |
 | `make perf-image` | 在 Docker 主机把 jar 打成 `trustscf/vm-web:perf` 镜像 | T012 落地 |
