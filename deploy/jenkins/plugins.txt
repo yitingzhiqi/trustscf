@@ -1,0 +1,18 @@
+# Jenkins plugins, installed at image build time by jenkins-plugin-cli.
+# Unpinned on purpose for the first build (resolves the latest versions compatible with the pinned
+# LTS core). After the first successful build, freeze them with
+#   docker run --rm <controller-image> jenkins-plugin-cli --list --output txt
+# and commit the exact versions here (see docs/ci-jenkins.md, section 2, step 5).
+configuration-as-code
+job-dsl
+workflow-aggregator
+git
+github-branch-source
+docker-workflow
+pipeline-stage-view
+junit
+timestamper
+ws-cleanup
+credentials-binding
+dependency-check-jenkins-plugin
+matrix-auth

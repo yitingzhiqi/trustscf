@@ -1,0 +1,94 @@
+# Jenkins Configuration as Code. Secrets come from environment variables set by compose from .env
+# (never committed): JENKINS_ADMIN_PASSWORD, NVD_API_KEY, GITHUB_TOKEN, DOCKER_GID, REGISTRY_MIRROR (optional,
+# a registry prefix ending in "/"; empty means Docker Hub).
+jenkins:
+  systemMessage: "TrustSCF CI (configured as code: deploy/jenkins)"
+  # Builds run in Docker agents started from this controller; two at a time fit the delivery host.
+  numExecutors: 2
+  # EXCLUSIVE: only builds that ask for this label run here. Every stage in the Jenkinsfile asks for
+  # it explicitly, so nothing else (e.g. an unlabelled job) can grab the trusted Docker host.
+  labelString: "docker-host"
+  mode: EXCLUSIVE
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          password: "${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    globalMatrix:
+      entries:
+        - user:
+            name: "admin"
+            permissions: ["Overall/Administer"]
+        - group:
+            name: "anonymous"
+            permissions: []
+  globalNodeProperties:
+    - envVars:
+        env:
+          - key: "DOCKER_GID"
+            value: "${DOCKER_GID}"
+          - key: "REGISTRY_MIRROR"
+            value: "${REGISTRY_MIRROR:-}"
+  # CSRF protection stays on with the default crumb issuer (excludeClientIPFromCrumb was removed
+  # from recent Jenkins cores, so it is not configured here).
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - string:
+              scope: GLOBAL
+              id: "nvd-api-key"
+              description: "NVD API key for OWASP Dependency-Check"
+              secret: "${NVD_API_KEY}"
+          # Read-only fine-grained token (public repositories): 5000 GitHub API calls an hour
+          # instead of 60 anonymous ones, which one branch scan already uses up.
+          - usernamePassword:
+              scope: GLOBAL
+              id: "github-readonly"
+              description: "GitHub read-only token for branch and PR scans"
+              username: "trustscf-jenkins"
+              password: "${GITHUB_TOKEN}"
+
+unclassified:
+  # The default limiter spreads API calls evenly and makes a scan sleep for minutes even with
+  # quota left; only throttle when the quota is actually used up.
+  githubConfiguration:
+    apiRateLimitChecker: ThrottleOnOver
+  location:
+    # Reached through an SSH tunnel only; there is no public URL.
+    url: "http://localhost:8080/"
+
+jobs:
+  - script: >
+      multibranchPipelineJob('trustscf') {
+        displayName('TrustSCF')
+        branchSources {
+          branchSource {
+            source {
+              github {
+                id('trustscf-github')
+                credentialsId('github-readonly')
+                repoOwner('yitingzhiqi')
+                repository('trustscf')
+                repositoryUrl('https://github.com/yitingzhiqi/trustscf')
+                configuredByUrl(true)
+                traits {
+                  gitHubBranchDiscovery { strategyId(1) }
+                  gitHubPullRequestDiscovery { strategyId(1) }
+                }
+              }
+            }
+          }
+        }
+        // Jenkins has no public address (AGENTS.md 5.1), so GitHub webhooks cannot reach it.
+        // Poll instead: scan branches and pull requests every 5 minutes.
+        triggers {
+          periodicFolderTrigger { interval('5m') }
+        }
+        orphanedItemStrategy {
+          discardOldItems { numToKeep(20) }
+        }
+      }
