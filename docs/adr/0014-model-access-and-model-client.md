@@ -48,5 +48,5 @@ P2 起业务代码要调模型（RAG 问答、向量化，P3 风控 Agent）。A
 ## 验证
 
 - 单测 `services/common-ai`（`make verify`）：两种协议的请求格式、多轮对话、默认厂商路由、批量向量化与顺序、维度校验、401/429/5xx/529/400/超时/空回答的错误映射、不泄露提示词与 Key、缺 Key 时的行为、自动配置读 Key 的优先级。
-- 真实调用 `ModelClientLiveIT`：有 Key 时随 `make test-integration` 运行，打印首次与 p50 延迟；无 Key 时跳过。
+- 真实调用 `ModelClientLiveIT`：需显式加 `-Dtrustscf.ai.live=true` 且有 Key 才运行，打印首次与 p50 延迟；否则跳过，`make test-integration` 不会因为环境里有 Key 就花钱或依赖厂商账号状态。
 - 连通性与延迟：`make ai-probe`（`tools/ai-probe/probe.sh`），结果记在 `docs/tasks/T201.md`。
