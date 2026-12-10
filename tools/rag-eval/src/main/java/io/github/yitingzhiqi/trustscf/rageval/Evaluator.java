@@ -13,7 +13,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.node.JsonNodeFactory;
 
 /** Runs every question through search, answer, the rule check and (when given) the judge. */
 public final class Evaluator {
@@ -114,9 +113,18 @@ public final class Evaluator {
             if (q.category() != EvalQuestion.Category.CROSS && debug.isObject()) {
                 // Each route's own rank of the best gold chunk, whether or not it reached the returned hits.
                 Set<String> gold = goldChunks(q);
-                goldVector = bestRank(debug.path("vector"), gold);
-                goldKeyword = bestRank(debug.path("keyword"), gold);
-                goldFused = fusedRank(debug.path("fused"), gold);
+                if (gold == null) {
+                    // Without the gold chunks the route ranks are unknown, not misses.
+                    goldVector = null;
+                    goldKeyword = null;
+                    if (error == null) {
+                        error = "chunks lookup failed";
+                    }
+                } else {
+                    goldVector = bestRank(debug.path("vector"), gold);
+                    goldKeyword = bestRank(debug.path("keyword"), gold);
+                    goldFused = fusedRank(debug.path("fused"), gold);
+                }
             }
             if (q.category() == EvalQuestion.Category.CROSS) {
                 allDocs = q.expectedDocs().stream().allMatch(d -> seen.contains(d.docId() + ":v" + d.version()));
@@ -179,14 +187,23 @@ public final class Evaluator {
                 verdict, error);
     }
 
-    /** Chunk ids of the expected versions whose text satisfies the matchers; cached per version. */
+    /**
+     * Chunk ids of the expected versions whose text satisfies the matchers, or {@code null} when a chunk list
+     * could not be read. Only successful lookups are cached, so a transient failure costs one question, not the
+     * rest of the run.
+     */
     private Set<String> goldChunks(EvalQuestion q) {
         Set<String> gold = new HashSet<>();
         for (DocRef ref : q.expectedDocs()) {
-            JsonNode chunks = chunkCache.computeIfAbsent(ref, r -> {
-                KnowledgeClient.Timed t = knowledge.chunks(r.docId(), r.version());
-                return t.status() == 200 ? t.body() : JsonNodeFactory.instance.arrayNode();
-            });
+            JsonNode chunks = chunkCache.get(ref);
+            if (chunks == null) {
+                KnowledgeClient.Timed t = knowledge.chunks(ref.docId(), ref.version());
+                if (t.status() != 200 || !t.body().isArray()) {
+                    return null;
+                }
+                chunks = t.body();
+                chunkCache.put(ref, chunks);
+            }
             for (JsonNode c : chunks) {
                 if (AnswerMatcher.matches(c.path("text").asString(), q.matchers())) {
                     gold.add(c.path("chunkId").asString());

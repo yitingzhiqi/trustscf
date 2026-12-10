@@ -42,6 +42,12 @@ class DocumentLeadTest {
     }
 
     @Test
+    void stopsWhenOnlyTheSeparatorWouldFit() {
+        assertThat(DocumentLead.of("a".repeat(199) + "\nb", null, 200).text()).isEqualTo("a".repeat(199));
+        assertThat(DocumentLead.of("a".repeat(198) + "\nbc", null, 200).text()).isEqualTo("a".repeat(198) + " b");
+    }
+
+    @Test
     void keepsAHeadingThatIsNotTheTitle() {
         DocumentLead lead = DocumentLead.of("# 另一个标题\n\n正文", "保理合同", 200);
         assertThat(lead.text()).isEqualTo("另一个标题 正文");

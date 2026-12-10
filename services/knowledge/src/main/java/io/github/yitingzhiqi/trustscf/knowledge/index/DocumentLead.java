@@ -69,6 +69,10 @@ public record DocumentLead(String text, int startOffset, int endOffset) {
             }
             if (!content.isEmpty()) {
                 if (!lead.isEmpty()) {
+                    if (lead.length() + 1 >= maxChars) {
+                        // No room for even one character after the separator.
+                        break;
+                    }
                     lead.append(' ');
                 }
                 int room = maxChars - lead.length();
