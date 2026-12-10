@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -55,6 +56,20 @@ public class MarkdownChunker {
             }
         }
         return chunks;
+    }
+
+    /**
+     * The heading path above {@code [start, end)} of {@code text}, as {@link #chunk} assigns it, or empty when the
+     * range is not inside one section's body. Does not depend on the chunk size settings, so T206 can recompute a
+     * passage's headings from a verified original instead of trusting the index (ADR-0018).
+     */
+    public static Optional<List<String>> sectionPath(String text, int start, int end) {
+        for (Section section : sections(text)) {
+            if (section.start() <= start && end <= section.end()) {
+                return Optional.of(section.path());
+            }
+        }
+        return Optional.empty();
     }
 
     private record Section(List<String> path, int start, int end) {

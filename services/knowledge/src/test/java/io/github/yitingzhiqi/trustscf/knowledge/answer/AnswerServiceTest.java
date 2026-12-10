@@ -32,6 +32,8 @@ import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentType;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentVersion;
 import io.github.yitingzhiqi.trustscf.knowledge.document.InMemoryObjectStore;
+import io.github.yitingzhiqi.trustscf.knowledge.index.Chunk;
+import io.github.yitingzhiqi.trustscf.knowledge.index.MarkdownChunker;
 import io.github.yitingzhiqi.trustscf.knowledge.search.HybridSearchService;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchFilter;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchHit;
@@ -111,7 +113,8 @@ class AnswerServiceTest {
     private static SearchHit hit(int rank, String docId, String content, String text, Double score) {
         int start = content.indexOf(text);
         String hash = Digest.sha256(content.getBytes(StandardCharsets.UTF_8)).toHex();
-        return new SearchHit(rank, docId + ":v1:" + rank, docId, 1, rank, "CONTRACT", docId, "第" + rank + "条", text,
+        String section = Chunk.section(MarkdownChunker.sectionPath(content, start, start + text.length()).orElseThrow());
+        return new SearchHit(rank, docId + ":v1:" + rank, docId, 1, rank, "CONTRACT", docId, section, text,
                 start, start + text.length(), hash, 0.03, score, 1, 1);
     }
 
@@ -274,6 +277,47 @@ class AnswerServiceTest {
         assertThat(r.refusalReason()).isEqualTo(RefusalReason.EVIDENCE_REJECTED);
         assertThat(r.warnings()).extracting(AnswerResult.Warning::type)
                 .containsExactly(WarningType.PASSAGE_MISMATCH, WarningType.PASSAGE_MISMATCH);
+    }
+
+    @Test
+    void headingsAndTitleComeFromTheVerifiedOriginalNotTheIndex() {
+        found(true, PAY);
+        model.reply("30 日内[1]。");
+
+        AnswerResult r = service.answer("q", SearchFilter.NONE);
+
+        assertThat(r.citations().getFirst().section()).isEqualTo("采购合同 / 第二条 价格与付款");
+        assertThat(r.citations().getFirst().title()).isEqualTo("contract-1");
+        assertThat(model.last.messages().getFirst().text())
+                .contains("文档=\"contract-1\" 章节=\"采购合同 / 第二条 价格与付款\"");
+    }
+
+    @Test
+    void aChangedHeadingInTheIndexIsLeftOut() {
+        // Text, offsets and hash are authentic; only the indexed heading was changed, which alters the meaning.
+        SearchHit relabelled = new SearchHit(1, PAY.chunkId(), PAY.docId(), 1, 1, "CONTRACT", PAY.title(),
+                "采购合同 / 第九条 融资期限", PAY.text(), PAY.startOffset(), PAY.endOffset(), PAY.contentHash(), 0.03,
+                0.9, 1, 1);
+        found(true, relabelled, LIMIT);
+        model.reply("须委员会审批[1]。");
+
+        AnswerResult r = service.answer("q", SearchFilter.NONE);
+
+        assertThat(r.citations()).extracting(AnswerResult.Citation::docId).containsExactly("policy-1");
+        assertThat(r.warnings()).extracting(AnswerResult.Warning::type).containsExactly(WarningType.PASSAGE_MISMATCH);
+        assertThat(model.last.messages().getFirst().text()).doesNotContain("融资期限").doesNotContain("30 日");
+    }
+
+    @Test
+    void aChangedTitleInTheIndexIsLeftOut() {
+        SearchHit retitled = new SearchHit(1, PAY.chunkId(), PAY.docId(), 1, 1, "CONTRACT", "融资合同",
+                PAY.section(), PAY.text(), PAY.startOffset(), PAY.endOffset(), PAY.contentHash(), 0.03, 0.9, 1, 1);
+        found(true, retitled);
+
+        AnswerResult r = service.answer("q", SearchFilter.NONE);
+
+        assertThat(r.refusalReason()).isEqualTo(RefusalReason.EVIDENCE_REJECTED);
+        assertThat(r.warnings()).extracting(AnswerResult.Warning::type).containsExactly(WarningType.PASSAGE_MISMATCH);
     }
 
     @Test

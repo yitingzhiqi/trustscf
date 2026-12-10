@@ -12,7 +12,8 @@ import io.github.yitingzhiqi.trustscf.knowledge.answer.AnswerResult.Verification
 import io.github.yitingzhiqi.trustscf.knowledge.answer.AnswerResult.Warning;
 import io.github.yitingzhiqi.trustscf.knowledge.answer.AnswerResult.WarningType;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentRepository;
-import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentVersion;
+import io.github.yitingzhiqi.trustscf.knowledge.index.Chunk;
+import io.github.yitingzhiqi.trustscf.knowledge.index.MarkdownChunker;
 import io.github.yitingzhiqi.trustscf.knowledge.search.HybridSearchService;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchFilter;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchHit;
@@ -89,8 +90,8 @@ public class AnswerService {
 
         List<AnswerPrompt.Passage> passages = new ArrayList<>();
         for (int i = 0; i < evidence.size(); i++) {
-            SearchHit h = evidence.get(i).hit();
-            passages.add(new AnswerPrompt.Passage(i + 1, h.title(), h.section(), h.text()));
+            Evidence e = evidence.get(i);
+            passages.add(new AnswerPrompt.Passage(i + 1, e.title(), e.section(), e.hit().text()));
         }
         ChatResult chat;
         try {
@@ -120,8 +121,8 @@ public class AnswerService {
         for (int given : parsed.cited()) {
             Evidence e = evidence.get(given - 1);
             SearchHit h = e.hit();
-            citations.add(new Citation(citations.size() + 1, h.chunkId(), h.docId(), h.version(), h.title(),
-                    h.section(), h.text(), h.startOffset(), h.endOffset(), h.contentHash(), e.verification()));
+            citations.add(new Citation(citations.size() + 1, h.chunkId(), h.docId(), h.version(), e.title(),
+                    e.section(), h.text(), h.startOffset(), h.endOffset(), h.contentHash(), e.verification()));
         }
         // Only warn about unanchored documents that the answer actually rests on.
         citations.stream().filter(c -> c.verification() == Verification.NOT_ANCHORED)
@@ -134,7 +135,11 @@ public class AnswerService {
         return finish(result, found, evidence.size(), start);
     }
 
-    private record Evidence(SearchHit hit, Verification verification) {
+    /**
+     * A usable passage. {@code title} comes from the document registry and {@code section} is recomputed from the
+     * verified original: the index's copies of both are not covered by the hash and are never shown to the model.
+     */
+    private record Evidence(SearchHit hit, Verification verification, String title, String section) {
     }
 
     private record VersionKey(String docId, int version) {
@@ -150,23 +155,13 @@ public class AnswerService {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             byVersion.keySet().forEach(k -> checks.put(k, executor.submit(() -> documents
                     .findVersion(k.docId(), k.version()).map(verifier::check))));
-            Map<String, Verification> passed = new LinkedHashMap<>();
+            Map<String, Evidence> passed = new LinkedHashMap<>();
             for (var entry : checks.entrySet()) {
                 VersionKey k = entry.getKey();
                 Optional<DocumentVerifier.Checked> checked = await(entry.getValue());
-                Verification status = judge(k, checked, byVersion.get(k), warnings);
-                if (status != null) {
-                    passed.put(k.docId() + ":" + k.version(), status);
-                }
+                judge(k, checked, byVersion.get(k), warnings).forEach(e -> passed.put(e.hit().chunkId(), e));
             }
-            List<Evidence> evidence = new ArrayList<>();
-            for (SearchHit h : hits) {
-                Verification v = passed.get(h.docId() + ":" + h.version());
-                if (v != null) {
-                    evidence.add(new Evidence(h, v));
-                }
-            }
-            return evidence;
+            return hits.stream().map(h -> passed.get(h.chunkId())).filter(java.util.Objects::nonNull).toList();
         }
     }
 
@@ -184,13 +179,13 @@ public class AnswerService {
         }
     }
 
-    /** The verdict for one version's passages, or null (with a warning) when they must not be used. */
-    private static Verification judge(VersionKey k, Optional<DocumentVerifier.Checked> checked, List<SearchHit> hits,
+    /** One version's passages that may be used, or none (with a warning) when the version must not be used. */
+    private static List<Evidence> judge(VersionKey k, Optional<DocumentVerifier.Checked> checked, List<SearchHit> hits,
             List<Warning> warnings) {
         if (checked.isEmpty()) {
             warnings.add(new Warning(WarningType.VERSION_UNKNOWN, k.docId(), k.version(),
                     "The version is not in the document registry; its passages were left out"));
-            return null;
+            return List.of();
         }
         DocumentVerifier.Verification v = checked.get().verification();
         switch (v.status()) {
@@ -198,29 +193,39 @@ public class AnswerService {
                 warnings.add(new Warning(WarningType.DOCUMENT_TAMPERED, k.docId(), k.version(),
                         "The stored original no longer matches the hash anchored on chain; it was changed after "
                                 + "import and its passages were left out"));
-                return null;
+                return List.of();
             }
             case ORIGINAL_MISSING -> {
                 warnings.add(new Warning(WarningType.ORIGINAL_MISSING, k.docId(), k.version(),
                         "The original is missing from the object store; its passages were left out"));
-                return null;
+                return List.of();
             }
             default -> {
                 // MATCH or NOT_ANCHORED: the original is what it is; now check the indexed passages against it.
             }
         }
         String original = new String(checked.get().original(), StandardCharsets.UTF_8);
+        String title = checked.get().verification().version().title();
+        Verification verification = v.status() == DocumentVerifier.Status.MATCH
+                ? Verification.VERIFIED : Verification.NOT_ANCHORED;
+        List<Evidence> usable = new ArrayList<>();
         for (SearchHit h : hits) {
             boolean inRange = h.startOffset() >= 0 && h.startOffset() <= h.endOffset()
                     && h.endOffset() <= original.length();
-            if (!v.storedHash().equals(h.contentHash()) || !inRange
-                    || !original.substring(h.startOffset(), h.endOffset()).equals(h.text())) {
+            Optional<List<String>> path = inRange
+                    ? MarkdownChunker.sectionPath(original, h.startOffset(), h.endOffset()) : Optional.empty();
+            // The text, its position and its headings must all be the original's; the index's own title and
+            // section are not covered by the hash, so a changed heading counts as a changed passage.
+            if (!v.storedHash().equals(h.contentHash()) || path.isEmpty()
+                    || !original.substring(h.startOffset(), h.endOffset()).equals(h.text())
+                    || !Chunk.section(path.get()).equals(h.section()) || !title.equals(h.title())) {
                 warnings.add(new Warning(WarningType.PASSAGE_MISMATCH, k.docId(), k.version(),
-                        "An indexed passage is not the original's text at its position; the version was left out"));
-                return null;
+                        "An indexed passage or its headings differ from the original; the version was left out"));
+                return List.of();
             }
+            usable.add(new Evidence(h, verification, title, Chunk.section(path.get())));
         }
-        return v.status() == DocumentVerifier.Status.MATCH ? Verification.VERIFIED : Verification.NOT_ANCHORED;
+        return usable;
     }
 
     private static AnswerResult refusal(RefusalReason reason, List<Warning> warnings, SearchResult found) {

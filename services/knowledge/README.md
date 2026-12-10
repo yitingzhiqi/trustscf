@@ -100,7 +100,8 @@ curl -s localhost:8083/api/knowledge/answer -H 'Content-Type: application/json' 
    `min-rerank-score` (0.3; skipped when the search was not reranked).
 3. Verify each document version once, in parallel: the original is read from S3, hashed and compared with
    the chain (`DocumentVerifier`), and every passage must be exactly the original's text at its offsets
-   with the same `contentHash`. Changed (`DOCUMENT_TAMPERED`), missing (`ORIGINAL_MISSING`) or mismatching
+   with the same `contentHash`; its section is recomputed from the original (`MarkdownChunker.sectionPath`)
+   and its title read from the registry, and both must match the index. Changed (`DOCUMENT_TAMPERED`), missing (`ORIGINAL_MISSING`) or mismatching
    (`PASSAGE_MISMATCH`) versions are left out and listed in `warnings`; versions not on chain yet are used
    and their citations say `NOT_ANCHORED`. Nothing left: refusal `EVIDENCE_REJECTED`.
 4. `ModelClient.chat` (temperature 0) answers from the numbered passages only, citing them as `[n]`, or

@@ -36,6 +36,11 @@ public record Chunk(String docId, int version, int seq, List<String> sectionPath
 
     /** Headings joined with " / ", for display and for the keyword index. */
     public String section() {
+        return section(sectionPath);
+    }
+
+    /** How a heading path is shown and indexed: headings joined with " / ". */
+    public static String section(List<String> sectionPath) {
         return String.join(" / ", sectionPath);
     }
 }
