@@ -1,0 +1,40 @@
+package io.github.yitingzhiqi.trustscf.knowledge;
+
+import io.github.yitingzhiqi.trustscf.common.core.error.ErrorCode;
+
+/** Error codes of knowledge. Clients branch on {@link #code()}; never change the meaning of a released code. */
+public enum KnowledgeErrorCode implements ErrorCode {
+
+    DOCUMENT_NOT_FOUND(404, "Document not found"),
+    VERSION_NOT_FOUND(404, "Document version not found"),
+    /** Only UTF-8 Markdown and plain text are imported in T203. */
+    UNSUPPORTED_MEDIA_TYPE(415, "Only text/markdown and text/plain in UTF-8 are accepted"),
+    DOCUMENT_TOO_LARGE(413, "The document is larger than the configured limit"),
+    /** Concurrent imports of different contents kept taking the next version number; retry. */
+    VERSION_CONTENDED(409, "Another version of this document was being imported at the same time; retry"),
+    STORAGE_UNAVAILABLE(503, "The object store could not be reached; retry later"),
+    LEDGER_UNAVAILABLE(503, "The ledger could not be asked; retry later");
+
+    private final int httpStatus;
+    private final String defaultMessage;
+
+    KnowledgeErrorCode(int httpStatus, String defaultMessage) {
+        this.httpStatus = httpStatus;
+        this.defaultMessage = defaultMessage;
+    }
+
+    @Override
+    public String code() {
+        return "KNOWLEDGE." + name();
+    }
+
+    @Override
+    public int httpStatus() {
+        return httpStatus;
+    }
+
+    @Override
+    public String defaultMessage() {
+        return defaultMessage;
+    }
+}

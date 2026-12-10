@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: knowledge
+  # SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD come from the environment (deploy: database
+  # trustscf_knowledge, account trustscf_knowledge, see deploy/compose/mysql/init), or from Testcontainers
+  # @ServiceConnection under `make dev-run S=knowledge`. Nothing is hard-coded.
+  flyway:
+    locations: classpath:db/migration
+
+trustscf:
+  knowledge:
+    # Largest accepted original. Contracts and policies are text; anything bigger is refused with 413.
+    max-document-size: 1MB
+    ledger:
+      # Base URL of the ledger service, e.g. http://ledger:8080 (TRUSTSCF_KNOWLEDGE_LEDGER_BASE_URL). Required.
+      base-url: ${TRUSTSCF_KNOWLEDGE_LEDGER_BASE_URL:}
+    storage:
+      # SeaweedFS S3 gateway, e.g. http://seaweedfs:8333. The same S3_* variables as flink-jobs; the
+      # secret only ever comes from the environment (.env), never from this file or Nacos.
+      endpoint: ${S3_ENDPOINT:}
+      region: ${S3_REGION:us-east-1}
+      bucket: ${TRUSTSCF_KNOWLEDGE_S3_BUCKET:trustscf-knowledge}
+      access-key: ${S3_ACCESS_KEY:}
+      secret-key: ${S3_SECRET_KEY:}
+
+management:
+  endpoint:
+    health:
+      group:
+        # Ready when its own database answers. The ledger is not a readiness dependency: versions wait as
+        # PENDING and are anchored once it is back. S3 failures answer 503 on the import call itself.
+        readiness:
+          include: readinessState,db
