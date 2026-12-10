@@ -6,8 +6,8 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 
 /**
  * knowledge: document import for the RAG question answering of P2. T203 stores each version's original in
- * S3 and anchors its SHA-256 through the ledger (ADR-0015); chunking, indexing and answering follow in
- * T204-T206.
+ * S3 and anchors its SHA-256 through the ledger (ADR-0015); T204 chunks, embeds and indexes it in Milvus and
+ * Elasticsearch (ADR-0016); retrieval and answering follow in T205-T206.
  */
 @SpringBootApplication
 @ConfigurationPropertiesScan

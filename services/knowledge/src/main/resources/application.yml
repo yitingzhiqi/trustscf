@@ -6,6 +6,11 @@ spring:
   # @ServiceConnection under `make dev-run S=knowledge`. Nothing is hard-coded.
   flyway:
     locations: classpath:db/migration
+  task:
+    scheduling:
+      pool:
+        # Anchoring and indexing each run on their own thread: a slow embedding call must not hold up anchors.
+        size: 2
 
 trustscf:
   knowledge:
@@ -22,12 +27,26 @@ trustscf:
       bucket: ${TRUSTSCF_KNOWLEDGE_S3_BUCKET:trustscf-knowledge}
       access-key: ${S3_ACCESS_KEY:}
       secret-key: ${S3_SECRET_KEY:}
+    index:
+      # Prefix of the Elasticsearch index and Milvus collection names, so environments sharing a store stay apart.
+      env: ${TRUSTSCF_ENV:dev}
+      milvus:
+        # Milvus RESTful API v2, e.g. http://milvus:19530 (MILVUS_URL). Required. Token only when auth is on.
+        url: ${MILVUS_URL:}
+        token: ${MILVUS_TOKEN:}
+      elasticsearch:
+        # e.g. http://elasticsearch:9200 (ELASTICSEARCH_URL). Required. The password is the one compose starts
+        # Elasticsearch with (ELASTIC_PASSWORD), from the environment only.
+        url: ${ELASTICSEARCH_URL:}
+        username: ${ELASTICSEARCH_USERNAME:elastic}
+        password: ${ELASTIC_PASSWORD:}
 
 management:
   endpoint:
     health:
       group:
         # Ready when its own database answers. The ledger is not a readiness dependency: versions wait as
-        # PENDING and are anchored once it is back. S3 failures answer 503 on the import call itself.
+        # PENDING and are anchored once it is back. Nor are Milvus, Elasticsearch and the embedding model:
+        # versions stay index PENDING until they are back. S3 failures answer 503 on the import call itself.
         readiness:
           include: readinessState,db
