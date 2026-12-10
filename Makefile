@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -49,6 +49,15 @@ demo-p1: ## Run the P1 end-to-end demo with throwaway dependencies (KEEP=1 leave
 
 demo-p1-down: ## Stop what KEEP=1 make demo-p1 left running and delete its containers
 	MVN=$(MVN) tools/demo/run-p1-demo.sh down
+
+# P2 end-to-end demo (T208): throwaway MySQL, SeaweedFS, Elasticsearch and Milvus + ledger and knowledge;
+# import, three questions, retrieval debug, one tampered original. Cloud session or a remote host with ~3 GB
+# free, never a laptop. Needs TRUSTSCF_DASHSCOPE_API_KEY. See docs/demo/p2.md.
+demo-p2: ## Run the P2 document Q&A demo with throwaway dependencies (KEEP=1 leaves it running; see docs/demo/p2.md)
+	MVN=$(MVN) tools/demo/run-p2-demo.sh
+
+demo-p2-down: ## Stop what KEEP=1 make demo-p2 left running and delete its containers
+	MVN=$(MVN) tools/demo/run-p2-demo.sh down
 
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)

@@ -61,6 +61,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make recon-datagen` | 生成四类对账凭据合成数据：先经 ledger 存证原件，再注入差异并提交到 reconcile（`ARGS="--orders 12 --run"`），见 `tools/recon-datagen/README.md` | T107 落地 |
 | `make doc-datagen` | 生成合成的中文合同、制度文档与事实清单（`manifest.json`，供 T207 出评测题），加 `--knowledge-url` 时导入 knowledge（原文进 S3、哈希经 ledger 存证）（`ARGS="--contracts 2 --revise 1 --knowledge-url http://localhost:8083"`），见 `tools/doc-datagen/README.md` | T203 落地 |
 | `make demo-p1` / `make demo-p1-down` | P1 端到端演示：一次性起依赖与服务，跑完设备上报→Merkle 上链→应收确权→融资放款→结清→四方对账，含两处篡改校验，结束即删（`KEEP=1` 保留，`demo-p1-down` 清理）；云端会话或 ≥5 GB 空闲的远程主机，需 `JAVA21_HOME`，见 `docs/demo/p1.md` | T109 落地 |
+| `make demo-p2` / `make demo-p2-down` | P2 端到端演示：一次性起 MySQL、SeaweedFS、ES、Milvus 与 ledger、knowledge，导入合成合同与制度（哈希上链），演示带引用的问答、冲突并列作答、拒答、检索调试输出，再篡改一份原文验证答案不再采用它；结束即删（`KEEP=1` 保留，`demo-p2-down` 清理）；云端会话或约 3 GB 空闲的远程主机，需 `TRUSTSCF_DASHSCOPE_API_KEY`，见 `docs/demo/p2.md` | T208 落地 |
 | `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse/SeaweedFS 集成测试（Testcontainers，远程或 CI） | 已落地（T007；T104 起指向 `flink-jobs/`） |
 | `make iot-batch-verify` | 校验一个 IoT 批次窗口：从 S3 取原文重算 Merkle Root 与链上比对（`ARGS="--batch <批次> --window 20261209T0800Z"`），见 `docs/iot/merkle-batches.md` | T104 落地 |
