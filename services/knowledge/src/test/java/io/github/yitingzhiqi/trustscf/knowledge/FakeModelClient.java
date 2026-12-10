@@ -50,10 +50,54 @@ public final class FakeModelClient implements ModelClient {
         return embeddedTexts.get();
     }
 
+    public int chatCalls() {
+        return chatCalls.get();
+    }
+
+    /** The last chat request, so tests can check what reached the model. */
+    public ChatRequest lastChat() {
+        return lastChat;
+    }
+
+    /**
+     * Answers like an obedient grounded model: picks the given passage that shares the most character bigrams with
+     * the question and quotes it with its {@code [n]}; outputs {@code NO_ANSWER} when no passage shares enough.
+     */
     @Override
     public ChatResult chat(ChatRequest request) {
-        throw new UnsupportedOperationException("chat is not used by knowledge yet");
+        ModelClientException.Kind kind = failure;
+        if (kind != null) {
+            throw new ModelClientException(kind, ModelProvider.QWEN, 0, "simulated", null);
+        }
+        chatCalls.incrementAndGet();
+        lastChat = request;
+        String user = request.messages().getLast().text();
+        java.util.regex.Matcher q = QUESTION.matcher(user);
+        String question = q.find() ? q.group(1) : "";
+        java.util.regex.Matcher p = PASSAGE.matcher(user);
+        String best = null;
+        String bestText = null;
+        double bestScore = 0;
+        while (p.find()) {
+            double score = overlap(question, p.group(2));
+            if (score > bestScore) {
+                bestScore = score;
+                best = p.group(1);
+                bestText = p.group(2);
+            }
+        }
+        String answer = best == null || bestScore < 0.3 ? "NO_ANSWER"
+                : "依据资料：" + bestText.strip().lines().findFirst().orElse("") + "[" + best + "]";
+        return new ChatResult(answer, ModelProvider.QWEN, "fake-chat", "stop", TokenUsage.NONE, Duration.ZERO);
     }
+
+    private static final java.util.regex.Pattern QUESTION =
+            java.util.regex.Pattern.compile("<问题>\\n(.*?)\\n</问题>", java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern PASSAGE = java.util.regex.Pattern.compile(
+            "<资料 编号=\"(\\d+)\"[^>]*>\\n(.*?)\\n</资料>",
+            java.util.regex.Pattern.DOTALL);
+    private final AtomicInteger chatCalls = new AtomicInteger();
+    private volatile ChatRequest lastChat;
 
     @Override
     public EmbeddingResult embed(EmbeddingRequest request) {

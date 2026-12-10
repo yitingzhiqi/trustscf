@@ -4,8 +4,8 @@ Document store for the P2 question answering (US-4). T203: each version's origin
 its SHA-256 is anchored through the ledger under `DOC:<docId>:v<version>`, and a version can be verified
 against the chain at any time. T204: each version is chunked, embedded and indexed in Milvus (vectors) and
 Elasticsearch (BM25) in the background. T205: hybrid search over the latest indexed version of every
-document (vector + BM25, RRF fusion, model rerank). Answers (T206) build on it. Design: ADR-0015, ADR-0016,
-ADR-0007.
+document (vector + BM25, RRF fusion, model rerank). T206: grounded answers that cite verified passages.
+Design: ADR-0015, ADR-0016, ADR-0007, ADR-0018.
 
 ## API
 
@@ -85,6 +85,33 @@ The answer has `hits` (each with `rank`, `chunkId`, `docId`, `version`, `seq`, `
 | Elasticsearch down | 503 `KNOWLEDGE.SEARCH_UNAVAILABLE` (the chunk text lives only there) |
 
 Read-only and idempotent. The query text is never logged, only its length.
+
+## Answers (T206, ADR-0018)
+
+`POST /api/knowledge/answer` with `question` (1 to 500 characters) and optional `docType`, `docIds`:
+
+```bash
+curl -s localhost:8083/api/knowledge/answer -H 'Content-Type: application/json' \
+  -d '{"question":"冷链水果采购合同（芒果，第 1 号）的单价是多少？"}'
+```
+
+1. Search (above) for the best 8 passages (`trustscf.knowledge.answer.passages`).
+2. Refuse with `NO_EVIDENCE`, without the chat model, when nothing is found or the best rerank score is below
+   `min-rerank-score` (0.3; skipped when the search was not reranked).
+3. Verify each document version once, in parallel: the original is read from S3, hashed and compared with
+   the chain (`DocumentVerifier`), and every passage must be exactly the original's text at its offsets
+   with the same `contentHash`. Changed (`DOCUMENT_TAMPERED`), missing (`ORIGINAL_MISSING`) or mismatching
+   (`PASSAGE_MISMATCH`) versions are left out and listed in `warnings`; versions not on chain yet are used
+   and their citations say `NOT_ANCHORED`. Nothing left: refusal `EVIDENCE_REJECTED`.
+4. `ModelClient.chat` (temperature 0) answers from the numbered passages only, citing them as `[n]`, or
+   outputs `NO_ANSWER` (refusal `MODEL_DECLINED`). An answer without a valid citation is refused
+   (`NO_CITATION`); unknown numbers are removed (`UNKNOWN_CITATION`). Citations are renumbered 1..m.
+
+The answer has `answered`, `answer`, `refusalReason`, `citations` (`number`, `chunkId`, `docId`, `version`,
+`title`, `section`, `text`, `startOffset`/`endOffset`, `contentHash`, `verification`), `warnings`, `reranked`
+and `degraded`. Ledger or S3 down: 503 `KNOWLEDGE.LEDGER_UNAVAILABLE` / `STORAGE_UNAVAILABLE`; chat model
+down: 503 `KNOWLEDGE.ANSWER_UNAVAILABLE`; Elasticsearch down: 503 as for search. Read-only; question and
+answer text are never logged.
 
 ## Chunking and indexing (T204, ADR-0016)
 

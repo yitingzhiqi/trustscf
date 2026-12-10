@@ -15,7 +15,9 @@ public enum KnowledgeErrorCode implements ErrorCode {
     STORAGE_UNAVAILABLE(503, "The object store could not be reached; retry later"),
     LEDGER_UNAVAILABLE(503, "The ledger could not be asked; retry later"),
     /** Elasticsearch holds the chunk text: without it a search has nothing to return (T205). */
-    SEARCH_UNAVAILABLE(503, "The keyword index could not be reached; retry later");
+    SEARCH_UNAVAILABLE(503, "The keyword index could not be reached; retry later"),
+    /** The chat model failed; no answer is made up in its place (T206). */
+    ANSWER_UNAVAILABLE(503, "The answer model could not be reached; retry later");
 
     private final int httpStatus;
     private final String defaultMessage;

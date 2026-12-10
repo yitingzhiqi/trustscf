@@ -52,6 +52,13 @@ trustscf:
         # Qwen qwen3-rerank over the best fused chunks; without a key or on failure the RRF order is kept.
         enabled: true
         candidates: 20
+    answer:
+      # Grounded answers (T206, ADR-0018): this many search hits are verified against the chain and offered as
+      # evidence. Below min-rerank-score (best reranked hit) the question is refused without calling the model.
+      passages: 8
+      min-rerank-score: 0.3
+      max-tokens: 800
+      temperature: 0
 
 management:
   endpoint:
