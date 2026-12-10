@@ -92,11 +92,16 @@ public final class Report {
         s.put("mrr@10", single.isEmpty() ? 0.0 : single.stream()
                 .mapToDouble(r -> r.goldRank() == null || r.goldRank() > 10 ? 0 : 1.0 / r.goldRank()).sum()
                 / single.size());
-        // Lower bounds: only hits knowledge returned are seen (see QuestionResult#goldVectorRank).
-        s.put("vectorRoute@10LowerBound", ratio(count(single, r -> r.goldVectorRank() != null && r.goldVectorRank() <= 10),
-                single.size()));
-        s.put("keywordRoute@10LowerBound", ratio(count(single, r -> r.goldKeywordRank() != null && r.goldKeywordRank() <= 10),
-                single.size()));
+        // Each route measured on its own candidates (T209 search debug output), then the fusion before reranking.
+        for (int k : new int[] {1, 5, 10, 30}) {
+            int n = k;
+            s.put("vectorRoute@" + k, ratio(count(single, r -> r.goldVectorRank() != null && r.goldVectorRank() <= n),
+                    single.size()));
+            s.put("keywordRoute@" + k, ratio(count(single,
+                    r -> r.goldKeywordRank() != null && r.goldKeywordRank() <= n), single.size()));
+            s.put("fused@" + k, ratio(count(single, r -> r.goldFusedRank() != null && r.goldFusedRank() <= n),
+                    single.size()));
+        }
         List<QuestionResult> cross = filter(results, r -> r.category() == Category.CROSS);
         s.put("crossAllDocsFound", ratio(count(cross, r -> Boolean.TRUE.equals(r.allDocsFound())), cross.size()));
 

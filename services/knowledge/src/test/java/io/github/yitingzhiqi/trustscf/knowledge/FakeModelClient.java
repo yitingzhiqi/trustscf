@@ -38,6 +38,13 @@ public final class FakeModelClient implements ModelClient {
         this.rerankFailure = kind;
     }
 
+    private volatile java.util.function.Predicate<RerankRequest> rerankFailureWhen = r -> false;
+
+    /** Makes only the rerank calls that match fail (e.g. only the document-level one). */
+    public void failRerankWhen(java.util.function.Predicate<RerankRequest> when) {
+        this.rerankFailureWhen = when;
+    }
+
     public int rerankCalls() {
         return rerankCalls.get();
     }
@@ -123,6 +130,9 @@ public final class FakeModelClient implements ModelClient {
     @Override
     public RerankResult rerank(RerankRequest request) {
         ModelClientException.Kind kind = rerankFailure != null ? rerankFailure : failure;
+        if (kind == null && rerankFailureWhen.test(request)) {
+            kind = ModelClientException.Kind.UNAVAILABLE;
+        }
         if (kind != null) {
             throw new ModelClientException(kind, ModelProvider.QWEN, 0, "simulated", null);
         }

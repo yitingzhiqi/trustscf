@@ -59,7 +59,22 @@ class RagEvalTest {
                     .put("rerankScore", 0.5);
             ObjectNode out = JSON.createObjectNode().put("reranked", true);
             out.putArray("hits").add(hit).add(hit2);
+            // Route ranks from the debug output win over the hit's: the gold chunk is 3rd in the vector route.
+            ObjectNode debug = out.putObject("debug");
+            debug.putArray("vector").add(route(1, "other:v1:0")).add(route(3, "policy-cold-chain-0001:v1:4"));
+            debug.putArray("keyword").add(route(1, "policy-cold-chain-0001:v1:4"));
+            debug.putArray("fused").add(route(1, "old:v1:0").put("stale", true))
+                    .add(route(2, "other:v1:0")).add(route(3, "policy-cold-chain-0001:v1:4"));
+            debug.putArray("reranked");
             reply(ex, 200, out);
+        });
+        server.createContext("/api/knowledge/documents/", ex -> {
+            var chunks = JSON.createArrayNode();
+            if (ex.getRequestURI().getPath().contains("policy-cold-chain-0001/versions/1/chunks")) {
+                chunks.addObject().put("chunkId", "policy-cold-chain-0001:v1:3").put("text", "无关");
+                chunks.addObject().put("chunkId", "policy-cold-chain-0001:v1:4").put("text", "- 温度记录保存期限：4 年");
+            }
+            reply(ex, 200, chunks);
         });
         server.createContext("/api/knowledge/answer", ex -> {
             String q = body(ex).path("question").asString();
@@ -86,6 +101,10 @@ class RagEvalTest {
     @AfterEach
     void tearDown() {
         server.stop(0);
+    }
+
+    private static ObjectNode route(int rank, String chunkId) {
+        return JSON.createObjectNode().put("rank", rank).put("chunkId", chunkId).put("score", 1.0 / rank);
     }
 
     private static JsonNode body(HttpExchange ex) throws IOException {
@@ -131,8 +150,10 @@ class RagEvalTest {
         assertThat(fact.ruleCorrect()).isTrue();
         assertThat(fact.judgeCorrect()).isTrue();
         assertThat(fact.goldRank()).isEqualTo(1);
-        assertThat(fact.goldVectorRank()).as("best over every gold hit").isEqualTo(1);
+        assertThat(fact.goldVectorRank()).isEqualTo(3);
         assertThat(fact.goldKeywordRank()).isEqualTo(1);
+        // The stale fused hit does not count.
+        assertThat(fact.goldFusedRank()).isEqualTo(2);
         assertThat(fact.citesExpected()).isTrue();
         assertThat(fact.topRerankScore()).isEqualTo(0.9);
         assertThat(fact.warnings()).containsExactly("DOCUMENT_NOT_ANCHORED");

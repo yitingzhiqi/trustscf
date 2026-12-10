@@ -79,7 +79,9 @@ public class AnswerService {
         List<Warning> warnings = new ArrayList<>();
 
         List<SearchHit> hits = found.hits();
-        if (hits.isEmpty() || found.reranked() && hits.getFirst().rerankScore() < properties.minRerankScore()) {
+        // The best chunk score among the passages, not the first hit's: since T209 hits are ordered by chunk plus
+        // document score, and the threshold is about whether any passage is relevant at all.
+        if (hits.isEmpty() || found.reranked() && bestRerankScore(hits) < properties.minRerankScore()) {
             return finish(refusal(RefusalReason.NO_EVIDENCE, warnings, found), found, 0, start);
         }
 
@@ -238,5 +240,10 @@ public class AnswerService {
                 result.citations().size(), result.warnings().stream().map(Warning::type).toList(),
                 found.degraded(), (System.nanoTime() - start) / 1_000_000);
         return result;
+    }
+
+    private static double bestRerankScore(List<SearchHit> hits) {
+        return hits.stream().map(SearchHit::rerankScore).filter(java.util.Objects::nonNull)
+                .mapToDouble(Double::doubleValue).max().orElse(0);
     }
 }

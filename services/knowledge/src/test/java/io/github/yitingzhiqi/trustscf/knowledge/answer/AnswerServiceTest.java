@@ -85,7 +85,7 @@ class AnswerServiceTest {
     @BeforeEach
     void setUp() {
         when(search.properties()).thenReturn(new SearchProperties(30, 60, 5, 20, 500, Duration.ofSeconds(5),
-                new SearchProperties.Rerank(true, 20)));
+                new SearchProperties.Rerank(true, 20, 0)));
         when(ledger.verify(any(), any())).thenAnswer(inv -> {
             Digest given = inv.getArgument(1);
             String key = inv.getArgument(0).toString();
@@ -115,7 +115,7 @@ class AnswerServiceTest {
         String hash = Digest.sha256(content.getBytes(StandardCharsets.UTF_8)).toHex();
         String section = Chunk.section(MarkdownChunker.sectionPath(content, start, start + text.length()).orElseThrow());
         return new SearchHit(rank, docId + ":v1:" + rank, docId, 1, rank, "CONTRACT", docId, section, text,
-                start, start + text.length(), hash, 0.03, score, 1, 1);
+                start, start + text.length(), hash, 0.03, score, null, 1, 1);
     }
 
     private static final SearchHit PAY = hit(1, "contract-1", CONTRACT, "单价：8600 元/吨。付款期限：验收合格后 30 日内。", 0.9);
@@ -267,9 +267,9 @@ class AnswerServiceTest {
     @Test
     void indexedPassageThatDiffersFromTheOriginalIsLeftOut() {
         SearchHit forged = new SearchHit(1, PAY.chunkId(), PAY.docId(), 1, 1, "CONTRACT", "t", "s",
-                PAY.text().replace("30", "90"), PAY.startOffset(), PAY.endOffset(), PAY.contentHash(), 0.03, 0.9, 1, 1);
+                PAY.text().replace("30", "90"), PAY.startOffset(), PAY.endOffset(), PAY.contentHash(), 0.03, 0.9, null, 1, 1);
         SearchHit outOfRange = new SearchHit(1, "policy-1:v1:9", "policy-1", 1, 9, "POLICY", "t", "s", "x",
-                10_000, 10_001, LIMIT.contentHash(), 0.03, 0.8, 1, 1);
+                10_000, 10_001, LIMIT.contentHash(), 0.03, 0.8, null, 1, 1);
         found(true, forged, outOfRange);
 
         AnswerResult r = service.answer("q", SearchFilter.NONE);
@@ -297,7 +297,7 @@ class AnswerServiceTest {
         // Text, offsets and hash are authentic; only the indexed heading was changed, which alters the meaning.
         SearchHit relabelled = new SearchHit(1, PAY.chunkId(), PAY.docId(), 1, 1, "CONTRACT", PAY.title(),
                 "采购合同 / 第九条 融资期限", PAY.text(), PAY.startOffset(), PAY.endOffset(), PAY.contentHash(), 0.03,
-                0.9, 1, 1);
+                0.9, null, 1, 1);
         found(true, relabelled, LIMIT);
         model.reply("须委员会审批[1]。");
 
@@ -311,7 +311,7 @@ class AnswerServiceTest {
     @Test
     void aChangedTitleInTheIndexIsLeftOut() {
         SearchHit retitled = new SearchHit(1, PAY.chunkId(), PAY.docId(), 1, 1, "CONTRACT", "融资合同",
-                PAY.section(), PAY.text(), PAY.startOffset(), PAY.endOffset(), PAY.contentHash(), 0.03, 0.9, 1, 1);
+                PAY.section(), PAY.text(), PAY.startOffset(), PAY.endOffset(), PAY.contentHash(), 0.03, 0.9, null, 1, 1);
         found(true, retitled);
 
         AnswerResult r = service.answer("q", SearchFilter.NONE);
@@ -323,7 +323,7 @@ class AnswerServiceTest {
     @Test
     void passageCutFromAnotherContentIsLeftOut() {
         SearchHit otherHash = new SearchHit(1, PAY.chunkId(), PAY.docId(), 1, 1, "CONTRACT", "t", "s", PAY.text(),
-                PAY.startOffset(), PAY.endOffset(), "0".repeat(64), 0.03, 0.9, 1, 1);
+                PAY.startOffset(), PAY.endOffset(), "0".repeat(64), 0.03, 0.9, null, 1, 1);
         found(true, otherHash);
 
         assertThat(service.answer("q", SearchFilter.NONE).warnings()).extracting(AnswerResult.Warning::type)
@@ -420,6 +420,18 @@ class AnswerServiceTest {
         assertThat(r.refusalReason()).isEqualTo(RefusalReason.NO_EVIDENCE);
         assertThat(model.calls).isZero();
         org.mockito.Mockito.verifyNoInteractions(ledger);
+    }
+
+    @Test
+    void theRelevanceGateLooksAtTheBestChunkScoreNotTheFirstHit() {
+        // Since T209 the first hit can be first for its document score while its own chunk score is low.
+        found(true, hit(1, "contract-1", CONTRACT, PAY.text(), 0.2), hit(2, "contract-1", CONTRACT, PAY.text(), 0.8));
+        model.reply("账期 30 天 [2]");
+
+        AnswerResult r = service.answer("q", SearchFilter.NONE);
+
+        assertThat(r.refusalReason()).isNotEqualTo(RefusalReason.NO_EVIDENCE);
+        assertThat(model.calls).isEqualTo(1);
     }
 
     @Test

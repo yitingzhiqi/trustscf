@@ -5,7 +5,9 @@ import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -18,6 +20,7 @@ public final class Evaluator {
     private final KnowledgeClient knowledge;
     private final Judge judge;
     private final int topK;
+    private final Map<DocRef, JsonNode> chunkCache = new ConcurrentHashMap<>();
 
     /** @param judge null to score by rules only */
     public Evaluator(KnowledgeClient knowledge, Judge judge, int topK) {
@@ -76,11 +79,20 @@ public final class Evaluator {
 
         JsonNode hits = search.status() == 200 ? search.body().path("hits") : null;
         boolean reranked = hits != null && search.body().path("reranked").asBoolean();
-        Double topScore = reranked && !hits.isEmpty() && hits.get(0).path("rerankScore").isNumber()
-                ? hits.get(0).path("rerankScore").asDouble() : null;
+        // The best chunk score, not the first hit's: since T209 hits are ordered by chunk plus document score.
+        Double topScore = null;
+        if (reranked) {
+            for (JsonNode h : hits) {
+                if (h.path("rerankScore").isNumber()) {
+                    topScore = topScore == null ? h.path("rerankScore").asDouble()
+                            : Math.max(topScore, h.path("rerankScore").asDouble());
+                }
+            }
+        }
         Integer goldRank = null;
         Integer goldVector = null;
         Integer goldKeyword = null;
+        Integer goldFused = null;
         Boolean allDocs = null;
         if (hits != null && q.category() != EvalQuestion.Category.UNANSWERABLE) {
             Set<String> seen = new HashSet<>();
@@ -95,6 +107,23 @@ public final class Evaluator {
                     // Each route's best rank over every matching hit, not only the first one after reranking.
                     goldVector = min(goldVector, h.path("vectorRank"));
                     goldKeyword = min(goldKeyword, h.path("keywordRank"));
+                }
+            }
+            JsonNode debug = search.body().path("debug");
+            if (q.category() != EvalQuestion.Category.CROSS && debug.isObject()) {
+                // Each route's own rank of the best gold chunk, whether or not it reached the returned hits.
+                Set<String> gold = goldChunks(q);
+                if (gold == null) {
+                    // Without the gold chunks the route ranks are unknown, not misses.
+                    goldVector = null;
+                    goldKeyword = null;
+                    if (error == null) {
+                        error = "chunks lookup failed";
+                    }
+                } else {
+                    goldVector = bestRank(debug.path("vector"), gold);
+                    goldKeyword = bestRank(debug.path("keyword"), gold);
+                    goldFused = fusedRank(debug.path("fused"), gold);
                 }
             }
             if (q.category() == EvalQuestion.Category.CROSS) {
@@ -153,8 +182,58 @@ public final class Evaluator {
             }
         }
         return new QuestionResult(q.id(), q.category(), q.question(), q.expectedAnswer(), q.expectedDocs(), topScore,
-                reranked, goldRank, goldVector, goldKeyword, allDocs, search.millis(), answered, refusal, text,
-                citations, warnings, answer.millis(), ruleCorrect, citesExpected, precision, judgeCorrect, verdict,
-                error);
+                reranked, goldRank, goldVector, goldKeyword, goldFused, allDocs, search.millis(), answered, refusal,
+                text, citations, warnings, answer.millis(), ruleCorrect, citesExpected, precision, judgeCorrect,
+                verdict, error);
+    }
+
+    /**
+     * Chunk ids of the expected versions whose text satisfies the matchers, or {@code null} when a chunk list
+     * could not be read. Only successful lookups are cached, so a transient failure costs one question, not the
+     * rest of the run.
+     */
+    private Set<String> goldChunks(EvalQuestion q) {
+        Set<String> gold = new HashSet<>();
+        for (DocRef ref : q.expectedDocs()) {
+            JsonNode chunks = chunkCache.get(ref);
+            if (chunks == null) {
+                KnowledgeClient.Timed t = knowledge.chunks(ref.docId(), ref.version());
+                if (t.status() != 200 || !t.body().isArray()) {
+                    return null;
+                }
+                chunks = t.body();
+                chunkCache.put(ref, chunks);
+            }
+            for (JsonNode c : chunks) {
+                if (AnswerMatcher.matches(c.path("text").asString(), q.matchers())) {
+                    gold.add(c.path("chunkId").asString());
+                }
+            }
+        }
+        return gold;
+    }
+
+    static Integer bestRank(JsonNode route, Set<String> gold) {
+        for (JsonNode h : route) {
+            if (gold.contains(h.path("chunkId").asString())) {
+                return h.path("rank").asInt();
+            }
+        }
+        return null;
+    }
+
+    /** Rank among the fused hits that survived the version fence. */
+    static Integer fusedRank(JsonNode fused, Set<String> gold) {
+        int rank = 0;
+        for (JsonNode h : fused) {
+            if (h.path("stale").asBoolean(false)) {
+                continue;
+            }
+            rank++;
+            if (gold.contains(h.path("chunkId").asString())) {
+                return rank;
+            }
+        }
+        return null;
     }
 }

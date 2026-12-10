@@ -30,8 +30,11 @@ public record IndexProperties(@DefaultValue("dev") String env, @DefaultValue Chu
     /**
      * @param maxChars longest chunk in characters
      * @param overlapChars characters a chunk repeats from the end of the previous one in the same section
+     * @param leadChars length of the document opening (parties, number, scope) every chunk carries for
+     *                  retrieval (T208, ADR-0019); 0 turns it off
      */
-    public record Chunking(@DefaultValue("500") int maxChars, @DefaultValue("80") int overlapChars) {
+    public record Chunking(@DefaultValue("500") int maxChars, @DefaultValue("80") int overlapChars,
+            @DefaultValue("200") int leadChars) {
     }
 
     /**

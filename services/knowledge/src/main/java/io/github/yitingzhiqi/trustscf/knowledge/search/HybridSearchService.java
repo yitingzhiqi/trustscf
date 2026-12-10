@@ -11,7 +11,10 @@ import io.github.yitingzhiqi.trustscf.knowledge.search.SearchResult.Degradation;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchResult.Stage;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +76,14 @@ public class HybridSearchService implements AutoCloseable {
      * @throws SearchUnavailableException when Elasticsearch cannot be reached
      */
     public SearchResult search(String query, int topK, SearchFilter filter) {
+        return search(query, topK, filter, false);
+    }
+
+    /**
+     * @param debug also return every route's candidates with their ranks and scores ({@link SearchResult.Debug}),
+     *              so an evaluation can measure each route on its own (T209)
+     */
+    public SearchResult search(String query, int topK, SearchFilter filter, boolean debug) {
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("query must not be blank");
         }
@@ -122,17 +133,19 @@ public class HybridSearchService implements AutoCloseable {
         List<Fused> window = window(live, rerank ? properties.rerank().candidates() : topK, chunks);
 
         List<SearchHit> hits = new ArrayList<>();
+        List<SearchResult.Reranked> rerankDebug = new ArrayList<>();
         boolean reranked = false;
         if (rerank && !window.isEmpty()) {
-            RerankResult r = rerank(q, window, chunks, topK, degraded);
-            if (r != null) {
+            List<Scored> scored = rerank(q, window, chunks, degraded);
+            if (scored != null) {
                 reranked = true;
-                for (RerankResult.Ranked ranked : r.results()) {
-                    if (hits.size() == topK) {
-                        break;
+                for (Scored s : scored) {
+                    rerankDebug.add(new SearchResult.Reranked(s.fused().chunkId(), s.chunkScore(), s.documentScore(),
+                            s.combined()));
+                    if (hits.size() < topK) {
+                        hits.add(hit(hits.size() + 1, s.fused(), chunks.get(s.fused().chunkId()), s.chunkScore(),
+                                s.documentScore()));
                     }
-                    Fused f = window.get(ranked.index());
-                    hits.add(hit(hits.size() + 1, f, chunks.get(f.chunkId()), ranked.score()));
                 }
             }
         }
@@ -141,13 +154,30 @@ public class HybridSearchService implements AutoCloseable {
                 if (hits.size() == topK) {
                     break;
                 }
-                hits.add(hit(hits.size() + 1, f, chunks.get(f.chunkId()), null));
+                hits.add(hit(hits.size() + 1, f, chunks.get(f.chunkId()), null, null));
             }
         }
         log.info("knowledge search queryChars={} vectorHits={} keywordHits={} fused={} stale={} reranked={} "
                         + "returned={} degraded={} tookMs={}", q.length(), vectorHits.size(), keywordHits.size(),
                 fused.size(), stale, reranked, hits.size(), degraded, (System.nanoTime() - start) / 1_000_000);
-        return new SearchResult(hits, reranked, degraded, stale);
+        SearchResult.Debug debugView = null;
+        if (debug) {
+            List<SearchResult.RouteHit> vectorView = new ArrayList<>();
+            for (int i = 0; i < vectorHits.size(); i++) {
+                vectorView.add(new SearchResult.RouteHit(i + 1, vectorHits.get(i).chunkId(), vectorHits.get(i).score()));
+            }
+            List<SearchResult.RouteHit> keywordView = new ArrayList<>();
+            for (int i = 0; i < keywordHits.size(); i++) {
+                keywordView.add(new SearchResult.RouteHit(i + 1, keywordHits.get(i).chunk().chunkId(),
+                        keywordHits.get(i).score()));
+            }
+            Set<String> liveIds = new HashSet<>();
+            live.forEach(f -> liveIds.add(f.chunkId()));
+            List<SearchResult.FusedHit> fusedView = fused.stream().map(f -> new SearchResult.FusedHit(f.chunkId(),
+                    f.score(), f.vectorRank(), f.keywordRank(), !liveIds.contains(f.chunkId()))).toList();
+            debugView = new SearchResult.Debug(vectorView, keywordView, fusedView, rerankDebug);
+        }
+        return new SearchResult(hits, reranked, degraded, stale, debugView);
     }
 
     private record Version(String docId, int version) {
@@ -216,16 +246,89 @@ public class HybridSearchService implements AutoCloseable {
         return window;
     }
 
-    private RerankResult rerank(String query, List<Fused> window, Map<String, StoredChunk> chunks, int topK,
+    /** One reranked candidate: the chunk's own relevance, its document's, and what the order is by. */
+    private record Scored(Fused fused, double chunkScore, Double documentScore, double combined) {
+    }
+
+    /**
+     * Two-level rerank (T209, ADR-0019). The chunks are scored on "title / section + text"; in parallel the
+     * documents they belong to are scored once each on "title + opening" (who the document is about). The order
+     * is {@code chunk + documentWeight * document}: the document score picks the right one of two look-alike
+     * contracts, the chunk score the right clause within it. Putting the opening into every chunk's input
+     * instead made all chunks of a document look alike to the reranker. Without the document score (weight 0,
+     * or its call failed) the order is the chunk score alone; without the chunk score the search is not
+     * reranked.
+     *
+     * @return best first, or {@code null} when the chunk rerank failed
+     */
+    private List<Scored> rerank(String query, List<Fused> window, Map<String, StoredChunk> chunks,
             List<Degradation> degraded) {
+        double weight = properties.rerank().documentWeight();
+        List<String> docIds = new ArrayList<>();
+        Map<String, String> docTexts = new LinkedHashMap<>();
+        for (Fused f : window) {
+            StoredChunk c = chunks.get(f.chunkId());
+            docTexts.putIfAbsent(c.docId(), documentText(c));
+        }
+        docIds.addAll(docTexts.keySet());
+        Future<RerankResult> documentSide = weight > 0 && docIds.size() > 1
+                ? executor.submit(() -> model.rerank(new RerankRequest(query, List.copyOf(docTexts.values()),
+                        docIds.size())))
+                : null;
         List<String> texts = window.stream().map(f -> rerankText(chunks.get(f.chunkId()))).toList();
+        RerankResult chunkSide;
         try {
-            return model.rerank(new RerankRequest(query, texts, topK));
+            chunkSide = model.rerank(new RerankRequest(query, texts, texts.size()));
         } catch (ModelClientException e) {
+            if (documentSide != null) {
+                documentSide.cancel(true);
+            }
             log.warn("knowledge search without rerank: {}", e.kind());
             degraded.add(new Degradation(Stage.RERANK, "MODEL_" + e.kind()));
             return null;
         }
+        Map<String, Double> documentScores = documentSide == null ? Map.of()
+                : awaitDocumentScores(documentSide, docIds, degraded);
+        List<Scored> scored = new ArrayList<>();
+        for (RerankResult.Ranked r : chunkSide.results()) {
+            Fused f = window.get(r.index());
+            Double doc = documentScores.get(chunks.get(f.chunkId()).docId());
+            scored.add(new Scored(f, r.score(), doc, doc == null ? r.score() : r.score() + weight * doc));
+        }
+        // Stable on ties: the reranker's own order, which follows the fused order on equal scores.
+        scored.sort(Comparator.comparingDouble(Scored::combined).reversed());
+        return scored;
+    }
+
+    private Map<String, Double> awaitDocumentScores(Future<RerankResult> future, List<String> docIds,
+            List<Degradation> degraded) {
+        try {
+            RerankResult r = future.get(properties.vectorTimeout().toMillis(), TimeUnit.MILLISECONDS);
+            Map<String, Double> scores = new HashMap<>();
+            r.results().forEach(ranked -> scores.put(docIds.get(ranked.index()), ranked.score()));
+            // A document the model left out of its answer gets no bonus rather than a guess.
+            return scores;
+        } catch (ExecutionException e) {
+            String reason = e.getCause() instanceof ModelClientException m ? "MODEL_" + m.kind()
+                    : e.getCause().getClass().getSimpleName();
+            log.warn("knowledge search without document rerank: {}", reason);
+            degraded.add(new Degradation(Stage.DOCUMENT_RERANK, reason));
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            log.warn("knowledge search without document rerank: TIMEOUT");
+            degraded.add(new Degradation(Stage.DOCUMENT_RERANK, "TIMEOUT"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            future.cancel(true);
+            degraded.add(new Degradation(Stage.DOCUMENT_RERANK, "INTERRUPTED"));
+        }
+        return Map.of();
+    }
+
+    /** What the document-level rerank reads: the title and the document's opening (ADR-0019). */
+    static String documentText(StoredChunk c) {
+        String title = c.title() == null ? "" : c.title();
+        return c.context() == null || c.context().isBlank() ? title : title + "\n" + c.context();
     }
 
     /** Title and section give the reranker the context the chunk text alone lacks (e.g. which clause). */
@@ -240,9 +343,9 @@ public class HybridSearchService implements AutoCloseable {
         return heading.isEmpty() ? c.text() : String.join(" / ", heading) + "\n" + c.text();
     }
 
-    private static SearchHit hit(int rank, Fused f, StoredChunk c, Double rerankScore) {
+    private static SearchHit hit(int rank, Fused f, StoredChunk c, Double rerankScore, Double documentScore) {
         return new SearchHit(rank, c.chunkId(), c.docId(), c.version(), c.seq(), c.docType(), c.title(), c.section(),
-                c.text(), c.startOffset(), c.endOffset(), c.contentHash(), f.score(), rerankScore, f.vectorRank(),
-                f.keywordRank());
+                c.text(), c.startOffset(), c.endOffset(), c.contentHash(), f.score(), rerankScore, documentScore,
+                f.vectorRank(), f.keywordRank());
     }
 }

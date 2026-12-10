@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.rageval;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -32,7 +33,17 @@ public class KnowledgeClient {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("query", query);
         body.put("topK", topK);
+        // Every route's candidates with ranks and scores (T209), so each route's recall is measured on its own.
+        body.put("debug", true);
         return post("/api/knowledge/search", body);
+    }
+
+    /** The chunk list of one version ({@code GET .../versions/{v}/chunks}), to find which chunks hold an answer. */
+    public Timed chunks(String docId, int version) {
+        var request = HttpRequest.newBuilder(URI.create(baseUrl + "/api/knowledge/documents/"
+                        + URLEncoder.encode(docId, StandardCharsets.UTF_8) + "/versions/" + version + "/chunks"))
+                .timeout(Duration.ofSeconds(60)).GET().build();
+        return send(request);
     }
 
     public Timed answer(String question) {
@@ -45,6 +56,10 @@ public class KnowledgeClient {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body), StandardCharsets.UTF_8))
                 .build();
+        return send(request);
+    }
+
+    private Timed send(HttpRequest request) {
         long start = System.nanoTime();
         HttpResponse<String> response;
         try {

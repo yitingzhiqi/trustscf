@@ -9,6 +9,7 @@ import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentVersion;
 import io.github.yitingzhiqi.trustscf.knowledge.index.Chunk;
 import io.github.yitingzhiqi.trustscf.knowledge.index.ChunkBatch;
 import io.github.yitingzhiqi.trustscf.knowledge.index.ElasticsearchChunkStore;
+import io.github.yitingzhiqi.trustscf.knowledge.index.DocumentLead;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexDispatcher;
 import io.github.yitingzhiqi.trustscf.knowledge.index.MilvusChunkStore;
 import java.nio.charset.StandardCharsets;
@@ -201,8 +202,9 @@ class SearchIT extends ContainersIT {
         // Simulate the ADR-0016 residual race: a v1 chunk written back to both stores after v2 was published.
         Chunk ghost = new Chunk(contract, 1, 99, List.of("冷链水果采购合同", "第二条 价格与付款"), "单价：8600 元/吨，旧版本残留",
                 0, "单价：8600 元/吨，旧版本残留".length());
-        float[] vector = FakeModelClient.vector(IndexDispatcher.embeddingInput(v1, ghost), 1024);
-        ChunkBatch batch = new ChunkBatch(v1, List.of(ghost), List.of(vector));
+        DocumentLead lead = DocumentLead.of(contract(8600), v1.title(), DocumentLead.DEFAULT_MAX_CHARS);
+        float[] vector = FakeModelClient.vector(IndexDispatcher.embeddingInput(v1, ghost, lead), 1024);
+        ChunkBatch batch = new ChunkBatch(v1, List.of(ghost), List.of(vector), lead);
         milvus.upsert(batch);
         elasticsearch.upsert(batch);
 

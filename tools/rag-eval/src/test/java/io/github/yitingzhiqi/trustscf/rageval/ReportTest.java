@@ -13,7 +13,7 @@ class ReportTest {
     private static QuestionResult result(String id, Category category, Double score, boolean answered,
             String refusal, boolean ruleCorrect, Boolean judgeCorrect, Integer goldRank) {
         return new QuestionResult(id, category, "q", "e", List.of(), score, score != null, goldRank, goldRank, null,
-                null, 10, answered, refusal, answered ? "a [1]" : "refused", List.of(), List.of(), 100, ruleCorrect,
+                null, null, 10, answered, refusal, answered ? "a [1]" : "refused", List.of(), List.of(), 100, ruleCorrect,
                 answered && category != Category.UNANSWERABLE ? Boolean.TRUE : null,
                 answered && category != Category.UNANSWERABLE ? 1.0 : null, judgeCorrect, null, null);
     }
@@ -96,8 +96,8 @@ class ReportTest {
     }
 
     private static QuestionResult withJudge(String id, Judge.Verdict verdict) {
-        return new QuestionResult(id, Category.CROSS, "q", "e", List.of(), 0.9, true, null, null, null, true, 10, true,
-                null, "a [1][2]", List.of(), List.of(), 100, true, true, 1.0, verdict.answerCorrect(), verdict, null);
+        return new QuestionResult(id, Category.CROSS, "q", "e", List.of(), 0.9, true, null, null, null, null, true, 10,
+                true, null, "a [1][2]", List.of(), List.of(), 100, true, true, 1.0, verdict.answerCorrect(), verdict, null);
     }
 
     @Test

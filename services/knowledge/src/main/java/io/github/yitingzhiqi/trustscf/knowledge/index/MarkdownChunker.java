@@ -35,8 +35,14 @@ public class MarkdownChunker {
 
     private final int maxChars;
     private final int overlapChars;
+    private final int leadChars;
 
     public MarkdownChunker(int maxChars, int overlapChars) {
+        this(maxChars, overlapChars, DocumentLead.DEFAULT_MAX_CHARS);
+    }
+
+    /** @param leadChars length of the document opening attached to every chunk for retrieval; 0 turns it off */
+    public MarkdownChunker(int maxChars, int overlapChars, int leadChars) {
         if (maxChars < 50) {
             throw new IllegalArgumentException("maxChars must be at least 50");
         }
@@ -45,6 +51,15 @@ public class MarkdownChunker {
         }
         this.maxChars = maxChars;
         this.overlapChars = overlapChars;
+        if (leadChars < 0) {
+            throw new IllegalArgumentException("leadChars must not be negative");
+        }
+        this.leadChars = leadChars;
+    }
+
+    /** The opening of {@code text} that every chunk of it carries for retrieval (T208, ADR-0019). */
+    public DocumentLead lead(String text, String title) {
+        return DocumentLead.of(text, title, leadChars);
     }
 
     public List<Chunk> chunk(String docId, int version, String text) {

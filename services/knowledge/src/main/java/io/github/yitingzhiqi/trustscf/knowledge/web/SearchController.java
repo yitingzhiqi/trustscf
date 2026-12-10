@@ -32,8 +32,9 @@ class SearchController {
      * @param topK results wanted; {@code null} means the configured default
      * @param docType only this type of document, or {@code null} for all
      * @param docIds only these documents, or {@code null}/empty for all
+     * @param debug {@code true} to also get every route's candidates with ranks and scores (T209)
      */
-    record SearchBody(String query, Integer topK, DocumentType docType, List<String> docIds) {
+    record SearchBody(String query, Integer topK, DocumentType docType, List<String> docIds, Boolean debug) {
     }
 
     @PostMapping("/search")
@@ -41,7 +42,7 @@ class SearchController {
         try {
             SearchFilter filter = new SearchFilter(body.docType(), body.docIds());
             int topK = body.topK() != null ? body.topK() : search.properties().defaultTopK();
-            return search.search(body.query(), topK, filter);
+            return search.search(body.query(), topK, filter, Boolean.TRUE.equals(body.debug()));
         } catch (IllegalArgumentException e) {
             throw new BusinessException(CommonErrorCode.VALIDATION_FAILED, e.getMessage());
         } catch (SearchUnavailableException e) {

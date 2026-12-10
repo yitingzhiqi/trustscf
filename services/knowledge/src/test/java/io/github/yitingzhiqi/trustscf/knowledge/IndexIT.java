@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.index.Chunk;
+import io.github.yitingzhiqi.trustscf.knowledge.index.DocumentLead;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexDispatcher;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexProperties;
 import java.nio.charset.StandardCharsets;
@@ -182,7 +183,9 @@ class IndexIT extends ContainersIT {
         Chunk chunk = new Chunk(docId, 1, payment.path("seq").asInt(),
                 List.of(payment.path("sectionPath").get(0).asString(), payment.path("sectionPath").get(1).asString()),
                 payment.path("text").asString(), payment.path("startOffset").asInt(), payment.path("endOffset").asInt());
-        float[] query = FakeModelClient.vector(IndexDispatcher.embeddingInput(version, chunk), 1024);
+        DocumentLead lead = DocumentLead.of(content, version.title(), DocumentLead.DEFAULT_MAX_CHARS);
+        assertThat(lead.isEmpty()).isFalse();
+        float[] query = FakeModelClient.vector(IndexDispatcher.embeddingInput(version, chunk, lead), 1024);
         JsonNode hits = milvus.post().uri("/v2/vectordb/entities/search")
                 .body(Map.of("collectionName", properties.vectorCollectionName(), "data", List.of(query),
                         "annsField", "vector", "limit", 1, "filter", "doc_id == \"" + docId + "\"",

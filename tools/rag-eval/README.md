@@ -43,8 +43,10 @@ rule and judge verdicts), `summary.json` (headline numbers and the threshold swe
 ## Scores
 
 - Retrieval: the gold hit is the first hit from an expected document version whose text contains the value. Recall@k,
-  MRR@10, and each route's best rank over all returned gold hits (`vectorRank`/`keywordRank`). The search API only
-  returns the fused, reranked top-k, so route recall is a lower bound.
+  MRR@10. Each route is measured on its own (T209): the search is called with `debug: true`, the gold chunks are found
+  in the expected versions' chunk lists (`GET .../versions/{v}/chunks`), and `vectorRoute@k`, `keywordRoute@k` and
+  `fused@k` (k = 1, 5, 10, 30) count questions whose gold chunk is within the first k of that route's candidates.
+  `topRerankScore` is the best chunk rerank score among the hits.
 - Rules: values are normalised (spaces, digit-grouping commas, `2027年1月10日` → `2027-01-10`, `10天` → `10日`,
   full-width digits); every number with its unit must appear, not glued to other digits; sentence values use key phrases.
 - Judge: `answer_correct` against the reference, `answer_supported` (all cited passages together support every claim)

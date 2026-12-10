@@ -42,8 +42,12 @@ class HybridSearchServiceTest {
     }
 
     private HybridSearchService service(boolean rerank, Duration vectorTimeout) {
+        return service(rerank, vectorTimeout, 0);
+    }
+
+    private HybridSearchService service(boolean rerank, Duration vectorTimeout, double documentWeight) {
         SearchProperties props = new SearchProperties(30, 60, 5, 20, 500, vectorTimeout,
-                new SearchProperties.Rerank(rerank, 20));
+                new SearchProperties.Rerank(rerank, 20, documentWeight));
         return new HybridSearchService(vectors, keywords, ids -> {
             indexedQueries.add(Set.copyOf(ids));
             Map<String, Integer> out = new HashMap<>(indexed);
@@ -54,7 +58,7 @@ class HybridSearchServiceTest {
 
     private static StoredChunk chunk(String docId, int version, int seq, String text) {
         return new StoredChunk(docId + ":v" + version + ":" + seq, docId, version, seq, "CONTRACT", "hash-" + version,
-                "采购合同", "第" + seq + "条", text, seq * 100, seq * 100 + text.length());
+                "采购合同", "第" + seq + "条", text, seq * 100, seq * 100 + text.length(), "");
     }
 
     private static List<String> ids(SearchResult r) {
@@ -318,20 +322,122 @@ class HybridSearchServiceTest {
 
     @Test
     void settingsAreChecked() {
-        var rerank = new SearchProperties.Rerank(true, 10);
+        var rerank = new SearchProperties.Rerank(true, 10, 0);
         assertThatThrownBy(() -> new SearchProperties(30, 60, 5, 20, 500, Duration.ofSeconds(1), rerank))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SearchProperties(30, 0, 5, 20, 500, Duration.ofSeconds(1),
-                new SearchProperties.Rerank(false, 0))).isInstanceOf(IllegalArgumentException.class);
+                new SearchProperties.Rerank(false, 0, 0))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SearchProperties(30, 60, 5, 20, 500, Duration.ZERO,
-                new SearchProperties.Rerank(false, 0))).isInstanceOf(IllegalArgumentException.class);
+                new SearchProperties.Rerank(false, 0, 0))).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void rerankTextCarriesTitleAndSection() {
         assertThat(HybridSearchService.rerankText(chunk("c1", 1, 2, "正文"))).isEqualTo("采购合同 / 第2条\n正文");
-        assertThat(HybridSearchService.rerankText(new StoredChunk("x", "x", 1, 0, "OTHER", "h", "", "", "正文", 0, 2)))
-                .isEqualTo("正文");
+        assertThat(HybridSearchService.rerankText(new StoredChunk("x", "x", 1, 0, "OTHER", "h", "", "", "正文", 0, 2,
+                null))).isEqualTo("正文");
+    }
+
+    private static StoredChunk clause(String docId, String context) {
+        return new StoredChunk(docId + ":v1:3", docId, 1, 3, "CONTRACT", "h", "保理合同", "第三条 融资与费用",
+                "年化融资利率：8%", 300, 310, context);
+    }
+
+    @Test
+    void theDocumentScorePicksTheRightOneOfTwoLookAlikeClauses() {
+        StoredChunk first = clause("f1", "保理商：甲方保理公司");
+        StoredChunk second = clause("f2", "保理商：乙方保理公司");
+        indexed.put("f1", 1);
+        indexed.put("f2", 1);
+        vectors.hits(first, second);
+        keywords.hits(first, second);
+        keywords.store(first, second);
+
+        // Same clause text: on its own the reranker cannot tell them apart and keeps the fused order.
+        SearchResult chunkOnly = service.search("乙方保理公司的融资利率", 2, SearchFilter.NONE);
+        assertThat(ids(chunkOnly)).containsExactly(first.chunkId(), second.chunkId());
+        assertThat(chunkOnly.hits().getFirst().documentScore()).isNull();
+
+        try (HybridSearchService twoLevel = service(true, Duration.ofSeconds(5), 0.5)) {
+            int before = model.rerankCalls();
+            SearchResult r = twoLevel.search("乙方保理公司的融资利率", 2, SearchFilter.NONE);
+
+            assertThat(ids(r)).containsExactly(second.chunkId(), first.chunkId());
+            SearchHit top = r.hits().getFirst();
+            assertThat(top.documentScore()).isGreaterThan(r.hits().get(1).documentScore());
+            // rerankScore stays the chunk's own score, so the answer threshold keeps its meaning.
+            assertThat(top.rerankScore()).isEqualTo(r.hits().get(1).rerankScore());
+            assertThat(model.rerankCalls() - before).isEqualTo(2);
+            assertThat(r.degraded()).isEmpty();
+        }
+    }
+
+    @Test
+    void oneDocumentNeedsNoDocumentRerank() {
+        StoredChunk a = chunk("c1", 1, 0, "甲方条款");
+        StoredChunk b = chunk("c1", 1, 1, "乙方条款");
+        indexed.put("c1", 1);
+        vectors.hits(a, b);
+        keywords.hits(a, b);
+        keywords.store(a, b);
+        try (HybridSearchService twoLevel = service(true, Duration.ofSeconds(5), 0.5)) {
+            int before = model.rerankCalls();
+            SearchResult r = twoLevel.search("乙方", 2, SearchFilter.NONE);
+            assertThat(ids(r)).containsExactly(b.chunkId(), a.chunkId());
+            assertThat(model.rerankCalls() - before).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void aDocumentRerankFailureKeepsTheChunkOrderAndSaysSo() {
+        StoredChunk first = clause("f1", "保理商：甲方保理公司");
+        StoredChunk second = clause("f2", "保理商：乙方保理公司");
+        indexed.put("f1", 1);
+        indexed.put("f2", 1);
+        vectors.hits(first, second);
+        keywords.hits(first, second);
+        keywords.store(first, second);
+        model.failRerankWhen(req -> req.documents().stream().noneMatch(d -> d.contains("融资利率")));
+        try (HybridSearchService twoLevel = service(true, Duration.ofSeconds(5), 0.5)) {
+            SearchResult r = twoLevel.search("乙方保理公司的融资利率", 2, SearchFilter.NONE);
+
+            assertThat(r.reranked()).isTrue();
+            assertThat(ids(r)).containsExactly(first.chunkId(), second.chunkId());
+            assertThat(r.hits()).allSatisfy(h -> assertThat(h.documentScore()).isNull());
+            assertThat(r.degraded()).containsExactly(new Degradation(Stage.DOCUMENT_RERANK, "MODEL_UNAVAILABLE"));
+        }
+    }
+
+    @Test
+    void documentTextIsTheTitleAndTheOpening() {
+        assertThat(HybridSearchService.documentText(clause("f1", "保理商：甲"))).isEqualTo("保理合同\n保理商：甲");
+        assertThat(HybridSearchService.documentText(clause("f1", ""))).isEqualTo("保理合同");
+    }
+
+    @Test
+    void debugShowsEveryRouteWithRanksAndScores() {
+        StoredChunk a = chunk("c1", 1, 0, "甲");
+        StoredChunk b = chunk("c1", 1, 1, "乙");
+        StoredChunk old = chunk("c2", 1, 0, "乙旧");
+        indexed.put("c1", 1);
+        indexed.put("c2", 2);
+        vectors.hits(a, old);
+        keywords.hits(b, a);
+        keywords.store(a, b, old);
+
+        SearchResult r = service.search("乙", 1, SearchFilter.NONE, true);
+
+        var d = r.debug();
+        assertThat(d.vector()).extracting(SearchResult.RouteHit::chunkId).containsExactly(a.chunkId(), old.chunkId());
+        assertThat(d.vector()).extracting(SearchResult.RouteHit::rank).containsExactly(1, 2);
+        assertThat(d.keyword()).extracting(SearchResult.RouteHit::chunkId).containsExactly(b.chunkId(), a.chunkId());
+        assertThat(d.fused()).extracting(SearchResult.FusedHit::chunkId).contains(old.chunkId());
+        assertThat(d.fused()).filteredOn(SearchResult.FusedHit::stale).extracting(SearchResult.FusedHit::chunkId)
+                .containsExactly(old.chunkId());
+        // The whole rerank window, though only one hit is returned.
+        assertThat(d.reranked()).hasSize(2);
+        assertThat(d.reranked().getFirst().chunkId()).isEqualTo(r.hits().getFirst().chunkId());
+        assertThat(service.search("乙", 1, SearchFilter.NONE).debug()).isNull();
     }
 
     // ---- fakes ------------------------------------------------------------------------------------

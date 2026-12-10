@@ -52,7 +52,8 @@ class IndexConfiguration {
 
     @Bean
     MarkdownChunker markdownChunker(IndexProperties properties) {
-        return new MarkdownChunker(properties.chunking().maxChars(), properties.chunking().overlapChars());
+        IndexProperties.Chunking c = properties.chunking();
+        return new MarkdownChunker(c.maxChars(), c.overlapChars(), c.leadChars());
     }
 
     @Bean
