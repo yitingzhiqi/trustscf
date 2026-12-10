@@ -1,0 +1,490 @@
+{
+  "seed" : 42,
+  "note" : "Synthetic data for the TrustSCF demo; no real company or person.",
+  "documents" : [ {
+    "docId" : "contract-purchase-0001",
+    "version" : 1,
+    "type" : "CONTRACT",
+    "title" : "冷链水果采购合同（芒果，第 1 号）",
+    "file" : "contract-purchase-0001.v1.md",
+    "facts" : [ {
+      "key" : "signed_on",
+      "label" : "签订日期",
+      "value" : "2027-01-10",
+      "section" : "冷链水果采购合同（芒果，第 1 号）"
+    }, {
+      "key" : "buyer",
+      "label" : "买方",
+      "value" : "青禾果业有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "seller",
+      "label" : "卖方",
+      "value" : "金穗农产品有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "goods",
+      "label" : "货物",
+      "value" : "广西产芒果",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "quantity",
+      "label" : "数量",
+      "value" : "88 吨",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "unit_price",
+      "label" : "单价",
+      "value" : "68900 元/吨",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "total_amount",
+      "label" : "合同总价",
+      "value" : "6063200 元",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "delivery_days",
+      "label" : "交货期限",
+      "value" : "合同签订后 5 日内",
+      "section" : "第三条 交付与冷链要求"
+    }, {
+      "key" : "temperature_range",
+      "label" : "运输温度区间",
+      "value" : "2℃ 至 7℃",
+      "section" : "第三条 交付与冷链要求"
+    }, {
+      "key" : "temperature_excursion",
+      "label" : "单次超温容忍时长",
+      "value" : "15 分钟",
+      "section" : "第三条 交付与冷链要求"
+    }, {
+      "key" : "payment_days",
+      "label" : "付款账期",
+      "value" : "验收合格后 30 日",
+      "section" : "第四条 验收与付款"
+    }, {
+      "key" : "late_penalty",
+      "label" : "逾期交货违约金",
+      "value" : "每日按合同总价的 4.4% 计",
+      "section" : "第五条 违约责任"
+    } ]
+  }, {
+    "docId" : "contract-purchase-0002",
+    "version" : 1,
+    "type" : "CONTRACT",
+    "title" : "冷链水果采购合同（蓝莓，第 2 号）",
+    "file" : "contract-purchase-0002.v1.md",
+    "facts" : [ {
+      "key" : "signed_on",
+      "label" : "签订日期",
+      "value" : "2027-01-28",
+      "section" : "冷链水果采购合同（蓝莓，第 2 号）"
+    }, {
+      "key" : "buyer",
+      "label" : "买方",
+      "value" : "青禾瑞果业有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "seller",
+      "label" : "卖方",
+      "value" : "长风瑞农产品有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "goods",
+      "label" : "货物",
+      "value" : "越南产蓝莓",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "quantity",
+      "label" : "数量",
+      "value" : "40 吨",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "unit_price",
+      "label" : "单价",
+      "value" : "71900 元/吨",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "total_amount",
+      "label" : "合同总价",
+      "value" : "2876000 元",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "delivery_days",
+      "label" : "交货期限",
+      "value" : "合同签订后 24 日内",
+      "section" : "第三条 交付与冷链要求"
+    }, {
+      "key" : "temperature_range",
+      "label" : "运输温度区间",
+      "value" : "1℃ 至 6℃",
+      "section" : "第三条 交付与冷链要求"
+    }, {
+      "key" : "temperature_excursion",
+      "label" : "单次超温容忍时长",
+      "value" : "10 分钟",
+      "section" : "第三条 交付与冷链要求"
+    }, {
+      "key" : "payment_days",
+      "label" : "付款账期",
+      "value" : "验收合格后 105 日",
+      "section" : "第四条 验收与付款"
+    }, {
+      "key" : "late_penalty",
+      "label" : "逾期交货违约金",
+      "value" : "每日按合同总价的 6.3% 计",
+      "section" : "第五条 违约责任"
+    } ]
+  }, {
+    "docId" : "contract-factoring-0001",
+    "version" : 1,
+    "type" : "CONTRACT",
+    "title" : "应收账款保理合同（第 1 号）",
+    "file" : "contract-factoring-0001.v1.md",
+    "facts" : [ {
+      "key" : "signed_on",
+      "label" : "签订日期",
+      "value" : "2027-01-13",
+      "section" : "应收账款保理合同（第 1 号）"
+    }, {
+      "key" : "factor",
+      "label" : "保理商",
+      "value" : "白鹭新商业保理有限公司",
+      "section" : "第一条 合同各方"
+    }, {
+      "key" : "seller",
+      "label" : "卖方（债权人）",
+      "value" : "恒鲜农产品有限公司",
+      "section" : "第一条 合同各方"
+    }, {
+      "key" : "debtor",
+      "label" : "买方（债务人）",
+      "value" : "北辰新果业有限公司",
+      "section" : "第一条 合同各方"
+    }, {
+      "key" : "receivable_amount",
+      "label" : "应收账款金额",
+      "value" : "3880000 元",
+      "section" : "第二条 转让的应收账款"
+    }, {
+      "key" : "advance_ratio",
+      "label" : "融资比例",
+      "value" : "应收账款金额的 77%",
+      "section" : "第三条 融资与费用"
+    }, {
+      "key" : "financing_rate",
+      "label" : "年化融资利率",
+      "value" : "8.64%",
+      "section" : "第三条 融资与费用"
+    }, {
+      "key" : "financing_term",
+      "label" : "融资期限",
+      "value" : "90 天",
+      "section" : "第三条 融资与费用"
+    }, {
+      "key" : "recourse",
+      "label" : "追索权",
+      "value" : "无追索权",
+      "section" : "第四条 回款与结清"
+    } ]
+  }, {
+    "docId" : "contract-factoring-0002",
+    "version" : 1,
+    "type" : "CONTRACT",
+    "title" : "应收账款保理合同（第 2 号）",
+    "file" : "contract-factoring-0002.v1.md",
+    "facts" : [ {
+      "key" : "signed_on",
+      "label" : "签订日期",
+      "value" : "2027-01-10",
+      "section" : "应收账款保理合同（第 2 号）"
+    }, {
+      "key" : "factor",
+      "label" : "保理商",
+      "value" : "北辰新商业保理有限公司",
+      "section" : "第一条 合同各方"
+    }, {
+      "key" : "seller",
+      "label" : "卖方（债权人）",
+      "value" : "青禾瑞农产品有限公司",
+      "section" : "第一条 合同各方"
+    }, {
+      "key" : "debtor",
+      "label" : "买方（债务人）",
+      "value" : "云杉新果业有限公司",
+      "section" : "第一条 合同各方"
+    }, {
+      "key" : "receivable_amount",
+      "label" : "应收账款金额",
+      "value" : "3962000 元",
+      "section" : "第二条 转让的应收账款"
+    }, {
+      "key" : "advance_ratio",
+      "label" : "融资比例",
+      "value" : "应收账款金额的 62%",
+      "section" : "第三条 融资与费用"
+    }, {
+      "key" : "financing_rate",
+      "label" : "年化融资利率",
+      "value" : "8.26%",
+      "section" : "第三条 融资与费用"
+    }, {
+      "key" : "financing_term",
+      "label" : "融资期限",
+      "value" : "210 天",
+      "section" : "第三条 融资与费用"
+    }, {
+      "key" : "recourse",
+      "label" : "追索权",
+      "value" : "无追索权",
+      "section" : "第四条 回款与结清"
+    } ]
+  }, {
+    "docId" : "contract-warehousing-0001",
+    "version" : 1,
+    "type" : "CONTRACT",
+    "title" : "冷链仓储服务合同（第 1 号）",
+    "file" : "contract-warehousing-0001.v1.md",
+    "facts" : [ {
+      "key" : "depositor",
+      "label" : "存货人",
+      "value" : "南岭宏果业有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "warehouse",
+      "label" : "仓储方",
+      "value" : "金穗冷链物流有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "pallets",
+      "label" : "仓储规模",
+      "value" : "326 个托盘位",
+      "section" : "第二条 仓储内容"
+    }, {
+      "key" : "storage_temperature",
+      "label" : "库内温度",
+      "value" : "0℃ 至 4℃",
+      "section" : "第二条 仓储内容"
+    }, {
+      "key" : "start_on",
+      "label" : "起租日期",
+      "value" : "2026-12-28",
+      "section" : "第二条 仓储内容"
+    }, {
+      "key" : "storage_term",
+      "label" : "租期",
+      "value" : "6 个月",
+      "section" : "第二条 仓储内容"
+    }, {
+      "key" : "storage_fee",
+      "label" : "仓储费",
+      "value" : "64.00 元/托盘/天",
+      "section" : "第三条 费用"
+    }, {
+      "key" : "compensation",
+      "label" : "货损赔偿上限",
+      "value" : "单次事故不超过货值的 82%",
+      "section" : "第四条 温控与赔偿"
+    } ]
+  }, {
+    "docId" : "contract-warehousing-0002",
+    "version" : 1,
+    "type" : "CONTRACT",
+    "title" : "冷链仓储服务合同（第 2 号）",
+    "file" : "contract-warehousing-0002.v1.md",
+    "facts" : [ {
+      "key" : "depositor",
+      "label" : "存货人",
+      "value" : "青禾新果业有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "warehouse",
+      "label" : "仓储方",
+      "value" : "北辰新冷链物流有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "pallets",
+      "label" : "仓储规模",
+      "value" : "119 个托盘位",
+      "section" : "第二条 仓储内容"
+    }, {
+      "key" : "storage_temperature",
+      "label" : "库内温度",
+      "value" : "-1℃ 至 2℃",
+      "section" : "第二条 仓储内容"
+    }, {
+      "key" : "start_on",
+      "label" : "起租日期",
+      "value" : "2026-12-18",
+      "section" : "第二条 仓储内容"
+    }, {
+      "key" : "storage_term",
+      "label" : "租期",
+      "value" : "7 个月",
+      "section" : "第二条 仓储内容"
+    }, {
+      "key" : "storage_fee",
+      "label" : "仓储费",
+      "value" : "104.00 元/托盘/天",
+      "section" : "第三条 费用"
+    }, {
+      "key" : "compensation",
+      "label" : "货损赔偿上限",
+      "value" : "单次事故不超过货值的 73%",
+      "section" : "第四条 温控与赔偿"
+    } ]
+  }, {
+    "docId" : "policy-financing-0001",
+    "version" : 1,
+    "type" : "POLICY",
+    "title" : "供应链融资审批管理办法（2026 版）",
+    "file" : "policy-financing-0001.v1.md",
+    "facts" : [ {
+      "key" : "min_confirmed",
+      "label" : "融资前提",
+      "value" : "应收账款已由买方确权且状态已上链",
+      "section" : "第二章 准入条件"
+    }, {
+      "key" : "max_single_amount",
+      "label" : "单笔融资上限",
+      "value" : "2000000 元",
+      "section" : "第二章 准入条件"
+    }, {
+      "key" : "max_advance_ratio",
+      "label" : "最高融资比例",
+      "value" : "74%",
+      "section" : "第二章 准入条件"
+    }, {
+      "key" : "committee_size",
+      "label" : "超过单笔上限时的审批人数",
+      "value" : "3 人",
+      "section" : "第三章 审批流程"
+    }, {
+      "key" : "approval_sla",
+      "label" : "审批时限",
+      "value" : "3 个工作日",
+      "section" : "第三章 审批流程"
+    }, {
+      "key" : "overdue_warning",
+      "label" : "逾期预警",
+      "value" : "到期前 10 日提醒买方付款",
+      "section" : "第四章 贷后管理"
+    } ]
+  }, {
+    "docId" : "policy-cold-chain-0001",
+    "version" : 1,
+    "type" : "POLICY",
+    "title" : "冷链温控与异常处置规定（2026 版）",
+    "file" : "policy-cold-chain-0001.v1.md",
+    "facts" : [ {
+      "key" : "sampling_interval",
+      "label" : "温度采样间隔",
+      "value" : "2 分钟",
+      "section" : "第二章 温度监测"
+    }, {
+      "key" : "max_alarm_minutes",
+      "label" : "连续超温告警阈值",
+      "value" : "20 分钟",
+      "section" : "第二章 温度监测"
+    }, {
+      "key" : "response_minutes",
+      "label" : "告警响应时限",
+      "value" : "15 分钟",
+      "section" : "第三章 异常处置"
+    }, {
+      "key" : "retention_years",
+      "label" : "温度记录保存期限",
+      "value" : "4 年",
+      "section" : "第三章 异常处置"
+    } ]
+  }, {
+    "docId" : "policy-confirmation-0001",
+    "version" : 1,
+    "type" : "POLICY",
+    "title" : "应收账款确权操作规程（2026 版）",
+    "file" : "policy-confirmation-0001.v1.md",
+    "facts" : [ {
+      "key" : "confirm_days",
+      "label" : "确权时限",
+      "value" : "6 个工作日",
+      "section" : "第二章 确权条件"
+    }, {
+      "key" : "amount_tolerance",
+      "label" : "金额差异容忍度",
+      "value" : "不超过 0.0%",
+      "section" : "第二章 确权条件"
+    }, {
+      "key" : "reconfirm",
+      "label" : "撤销确权",
+      "value" : "确权后不得撤销，如有错误须走争议处理流程",
+      "section" : "第三章 确权记录"
+    } ]
+  }, {
+    "docId" : "contract-purchase-0001",
+    "version" : 2,
+    "type" : "CONTRACT",
+    "title" : "冷链水果采购合同（芒果，第 1 号）（修订版）",
+    "file" : "contract-purchase-0001.v2.md",
+    "facts" : [ {
+      "key" : "signed_on",
+      "label" : "签订日期",
+      "value" : "2027-01-10",
+      "section" : "冷链水果采购合同（芒果，第 1 号）"
+    }, {
+      "key" : "buyer",
+      "label" : "买方",
+      "value" : "青禾果业有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "seller",
+      "label" : "卖方",
+      "value" : "金穗农产品有限公司",
+      "section" : "第一条 合同双方"
+    }, {
+      "key" : "goods",
+      "label" : "货物",
+      "value" : "广西产芒果",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "quantity",
+      "label" : "数量",
+      "value" : "88 吨",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "unit_price",
+      "label" : "单价",
+      "value" : "75790 元/吨",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "total_amount",
+      "label" : "合同总价",
+      "value" : "6063200 元",
+      "section" : "第二条 标的与数量"
+    }, {
+      "key" : "delivery_days",
+      "label" : "交货期限",
+      "value" : "合同签订后 5 日内",
+      "section" : "第三条 交付与冷链要求"
+    }, {
+      "key" : "temperature_range",
+      "label" : "运输温度区间",
+      "value" : "2℃ 至 7℃",
+      "section" : "第三条 交付与冷链要求"
+    }, {
+      "key" : "temperature_excursion",
+      "label" : "单次超温容忍时长",
+      "value" : "15 分钟",
+      "section" : "第三条 交付与冷链要求"
+    }, {
+      "key" : "payment_days",
+      "label" : "付款账期",
+      "value" : "验收合格后 30 日",
+      "section" : "第四条 验收与付款"
+    }, {
+      "key" : "late_penalty",
+      "label" : "逾期交货违约金",
+      "value" : "每日按合同总价的 4.4% 计",
+      "section" : "第五条 违约责任"
+    } ]
+  } ]
+}

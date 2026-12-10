@@ -9,5 +9,10 @@ public enum ModelProvider {
     /** Alibaba Cloud Model Studio (DashScope), OpenAI-compatible protocol. Chat and embeddings. */
     QWEN,
     /** Anthropic Messages API (native protocol). Chat only: Anthropic has no embedding model. */
-    CLAUDE
+    CLAUDE,
+    /**
+     * OpenAI Chat Completions. Chat only, used as the evaluation judge (T207) so that answers from Qwen are not
+     * graded by Qwen. Reasoning models: no temperature, the token limit includes reasoning tokens.
+     */
+    OPENAI
 }

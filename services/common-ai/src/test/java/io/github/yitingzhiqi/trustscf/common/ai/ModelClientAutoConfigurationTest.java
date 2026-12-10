@@ -51,6 +51,24 @@ class ModelClientAutoConfigurationTest {
     }
 
     @Test
+    void readsTheOpenAiKeyFromItsOwnVariable() {
+        try (FakeProvider openai = new FakeProvider()) {
+            openai.then(Reply.ok(FakeProvider.openAiChat("ok", "stop", 1, 1)));
+            runner.withPropertyValues(
+                            "TRUSTSCF_OPENAI_API_KEY=openai-from-env",
+                            "trustscf.ai.max-retries=0",
+                            "trustscf.ai.openai.base-url=" + openai.url("/v1"))
+                    .run(ctx -> {
+                        DefaultModelClient client = (DefaultModelClient) ctx.getBean(ModelClient.class);
+                        assertThat(client.configuredChatProviders()).containsExactly(ModelProvider.OPENAI);
+                        assertThat(client.chat(ChatRequest.of("hi").withProvider(ModelProvider.OPENAI)).text())
+                                .isEqualTo("ok");
+                    });
+            assertThat(openai.requests().getFirst().header("Authorization")).isEqualTo("Bearer openai-from-env");
+        }
+    }
+
+    @Test
     void explicitPropertyWinsOverEnvironmentVariable() {
         try (FakeProvider qwen = new FakeProvider()) {
             qwen.then(Reply.ok(FakeProvider.openAiChat("ok", "stop", 1, 1)));

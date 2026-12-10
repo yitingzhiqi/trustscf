@@ -10,7 +10,8 @@ import org.springframework.core.env.Environment;
 
 /**
  * Wires a {@link ModelClient}. Keys come from {@code trustscf.ai.<provider>.api-key} or, if that is
- * empty, from the {@code TRUSTSCF_DASHSCOPE_API_KEY} / {@code TRUSTSCF_ANTHROPIC_API_KEY}
+ * empty, from the {@code TRUSTSCF_DASHSCOPE_API_KEY} / {@code TRUSTSCF_ANTHROPIC_API_KEY} /
+ * {@code TRUSTSCF_OPENAI_API_KEY}
  * environment variables. A missing key does not stop the service from starting: that provider's
  * calls fail with {@code NOT_CONFIGURED}, so a service that never calls a model needs no key.
  *
@@ -23,6 +24,7 @@ public class ModelClientAutoConfiguration {
 
     static final String QWEN_KEY_ENV = "TRUSTSCF_DASHSCOPE_API_KEY";
     static final String CLAUDE_KEY_ENV = "TRUSTSCF_ANTHROPIC_API_KEY";
+    static final String OPENAI_KEY_ENV = "TRUSTSCF_OPENAI_API_KEY";
 
     private static final Logger log = LoggerFactory.getLogger(ModelClientAutoConfiguration.class);
 
@@ -31,7 +33,8 @@ public class ModelClientAutoConfiguration {
     ModelClient modelClient(ModelClientProperties props, Environment env) {
         String qwenKey = firstText(props.getQwen().getApiKey(), env.getProperty(QWEN_KEY_ENV));
         String claudeKey = firstText(props.getClaude().getApiKey(), env.getProperty(CLAUDE_KEY_ENV));
-        DefaultModelClient client = ModelClients.create(props, qwenKey, claudeKey);
+        String openAiKey = firstText(props.getOpenai().getApiKey(), env.getProperty(OPENAI_KEY_ENV));
+        DefaultModelClient client = ModelClients.create(props, qwenKey, claudeKey, openAiKey);
         log.info("ModelClient wired: chat providers={} default={} embeddings={}",
                 client.configuredChatProviders(), props.getDefaultChatProvider(),
                 ModelClients.hasText(qwenKey) ? "QWEN" : "none");

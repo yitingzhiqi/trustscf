@@ -31,6 +31,7 @@
     <module>tools/device-sim</module>
     <module>tools/recon-datagen</module>
     <module>tools/doc-datagen</module>
+    <module>tools/rag-eval</module>
     <module>tools/demo</module>
   </modules>
 

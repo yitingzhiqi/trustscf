@@ -5,7 +5,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * {@code trustscf.ai.*}. API keys are never written in YAML or Nacos (ADR-0014): leave
- * {@code api-key} empty and set {@code TRUSTSCF_DASHSCOPE_API_KEY} / {@code TRUSTSCF_ANTHROPIC_API_KEY}
+ * {@code api-key} empty and set {@code TRUSTSCF_DASHSCOPE_API_KEY} / {@code TRUSTSCF_ANTHROPIC_API_KEY} /
+ * {@code TRUSTSCF_OPENAI_API_KEY}
  * in the host's {@code .env} (or the cloud session's environment). A provider without a key is
  * simply not wired, and calls to it fail with {@link ModelClientException.Kind#NOT_CONFIGURED}.
  */
@@ -27,6 +28,8 @@ public class ModelClientProperties {
     private final Qwen qwen = new Qwen();
 
     private final Claude claude = new Claude();
+
+    private final OpenAi openai = new OpenAi();
 
     public static class Qwen {
         private String apiKey;
@@ -77,6 +80,25 @@ public class ModelClientProperties {
         public void setChatModel(String chatModel) { this.chatModel = chatModel; }
     }
 
+    public static class OpenAi {
+        private String apiKey;
+        /** The SDK appends {@code /chat/completions}. Always set explicitly, see ADR-0014. */
+        private String baseUrl = "https://api.openai.com/v1";
+        /** The T207 judge model (user's choice, 2026-12-10). */
+        private String chatModel = "gpt-5.5";
+        /** {@code none|minimal|low|medium|high|xhigh}, sent as {@code reasoning_effort}; blank leaves the model default. */
+        private String reasoningEffort = "medium";
+
+        public String getApiKey() { return apiKey; }
+        public void setApiKey(String apiKey) { this.apiKey = apiKey; }
+        public String getBaseUrl() { return baseUrl; }
+        public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
+        public String getChatModel() { return chatModel; }
+        public void setChatModel(String chatModel) { this.chatModel = chatModel; }
+        public String getReasoningEffort() { return reasoningEffort; }
+        public void setReasoningEffort(String reasoningEffort) { this.reasoningEffort = reasoningEffort; }
+    }
+
     public ModelProvider getDefaultChatProvider() { return defaultChatProvider; }
     public void setDefaultChatProvider(ModelProvider defaultChatProvider) { this.defaultChatProvider = defaultChatProvider; }
     public Duration getTimeout() { return timeout; }
@@ -87,4 +109,5 @@ public class ModelClientProperties {
     public void setMaxTokens(int maxTokens) { this.maxTokens = maxTokens; }
     public Qwen getQwen() { return qwen; }
     public Claude getClaude() { return claude; }
+    public OpenAi getOpenai() { return openai; }
 }
