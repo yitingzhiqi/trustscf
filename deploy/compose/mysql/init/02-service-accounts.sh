@@ -29,7 +29,8 @@ SQL
   echo "account ${account} can use ${database} only"
 }
 
-# Add one line per service as each one starts using MySQL (scf-core in T105, reconcile in T107).
+# Add one line per service as each one starts using MySQL (scf-core in T105, reconcile in T107, knowledge in T203).
 service_account trustscf_ledger trustscf_ledger "${MYSQL_LEDGER_PASSWORD:-}"
 service_account trustscf_scf_core trustscf_scf_core "${MYSQL_SCF_CORE_PASSWORD:-}"
 service_account trustscf_reconcile trustscf_reconcile "${MYSQL_RECONCILE_PASSWORD:-}"
+service_account trustscf_knowledge trustscf_knowledge "${MYSQL_KNOWLEDGE_PASSWORD:-}"

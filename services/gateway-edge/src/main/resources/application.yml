@@ -34,6 +34,9 @@ trustscf:
       reconcile:
         path: /api/reconcile/**
         uri: ${RECONCILE_URI:http://reconcile:8080}
+      knowledge:
+        path: /api/knowledge/**
+        uri: ${KNOWLEDGE_URI:http://knowledge:8080}
       ledger:
         path: /api/ledger/**
         uri: ${LEDGER_URI:http://ledger:8080}
