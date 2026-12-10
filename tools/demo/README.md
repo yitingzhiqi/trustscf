@@ -20,3 +20,25 @@ closes), `DEMO_WORK` (logs and state, default `target/demo-p1`).
 Tests: `./mvnw -pl tools/demo -am verify` (configuration, request building, document chain, tampering,
 error handling against a local HTTP stub). The full run is the integration check; it needs Docker and is not
 part of `make verify`.
+
+# demo-p2: P2 end-to-end demo (T208)
+
+`make demo-p2` imports the synthetic contracts and policies into knowledge (originals to S3, hashes to the
+ledger), asks three questions (the revised contract's current price, a contract-versus-policy conflict, a
+question the documents cannot answer), prints the retrieval debug, then edits one original in S3 and asks
+again. Walkthrough, output and screenshot: [docs/demo/p2.md](../../docs/demo/p2.md).
+
+| File | What |
+|---|---|
+| `run-p2-demo.sh` | Orchestration: random secrets, `compose-p2.yml` up, ledger (in-memory chain) and knowledge as `java -jar`, doc-datagen import and replay, the S3 edit, teardown |
+| `compose-p2.yml` | MySQL, SeaweedFS, Elasticsearch, Milvus; same images as `deploy/compose/compose.yml`, no volumes, ports on `127.0.0.1:2xxxx` |
+| `src/main/java/.../p2demo` | The driver, in the same jar (`java -jar demo-p1-*.jar p2 ...`, see `DemoMain`): reads doc-datagen's `manifest.json` for questions and expected figures, checks every answer (`Checks`) and stops with `DEMO FAILED` on the first mismatch |
+
+Driver options (normally passed by the script): `--knowledge-url`, `--ledger-url`, `--manifest`, `--phase story|tampered`,
+`--wait` (indexing and anchoring, default PT300S), `--tampered-value` (the figure the script wrote into the edited original).
+
+Script knobs: `KEEP=1` (stop with `make demo-p2-down`), `SKIP_BUILD=1`, `CONTRACTS` (default 2 per kind), `POLICIES`
+(default 1 per kind), `DEMO_WORK` (default `target/demo-p2`). Needs `TRUSTSCF_DASHSCOPE_API_KEY`.
+
+Tests: `./mvnw -pl tools/demo -am verify` also covers the P2 driver (story from a manifest, answer checks,
+options, both phases against a local stub of knowledge and the ledger).

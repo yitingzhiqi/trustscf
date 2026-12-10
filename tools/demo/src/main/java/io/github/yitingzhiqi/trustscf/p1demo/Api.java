@@ -11,18 +11,18 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * JSON over the JDK HTTP client, the way the demo calls every service. A reply whose status is not in the
+ * JSON over the JDK HTTP client, the way the demos (P1 and P2) call every service. A reply whose status is not in the
  * expected set ends the demo with the service's error code, so a broken step is never printed as success.
  */
-final class Api {
+public final class Api {
 
-    static final JsonMapper JSON = JsonMapper.builder().build();
+    public static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
 
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
     /** One answer: status, the {@code Idempotent-Replayed} header and the parsed body (empty object if none). */
-    record Reply(int status, boolean replayed, JsonNode body) {
+    public record Reply(int status, boolean replayed, JsonNode body) {
     }
 
     /**
@@ -31,7 +31,7 @@ final class Api {
      * @param idempotencyKey sent as {@code Idempotency-Key}; null for APIs that dedupe on the body instead
      * @param bearer         operator credential for internal endpoints; null everywhere else. Never printed.
      */
-    Reply post(URI uri, String idempotencyKey, Object body, String bearer, Set<Integer> expected) {
+    public Reply post(URI uri, String idempotencyKey, Object body, String bearer, Set<Integer> expected) {
         var builder = HttpRequest.newBuilder(uri).timeout(TIMEOUT).header("Content-Type", "application/json")
                 .POST(body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
@@ -44,7 +44,7 @@ final class Api {
         return send(builder.build(), expected);
     }
 
-    Reply get(URI uri, Set<Integer> expected) {
+    public Reply get(URI uri, Set<Integer> expected) {
         return send(HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build(), expected);
     }
 
@@ -71,14 +71,14 @@ final class Api {
     }
 
     /** A step failed; the message says which call and what the service answered. */
-    static final class DemoException extends RuntimeException {
+    public static final class DemoException extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
-        DemoException(String message) {
+        public DemoException(String message) {
             super(message);
         }
 
-        DemoException(String message, Throwable cause) {
+        public DemoException(String message, Throwable cause) {
             super(message, cause);
         }
     }
