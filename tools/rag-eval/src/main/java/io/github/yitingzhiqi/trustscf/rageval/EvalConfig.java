@@ -19,7 +19,7 @@ public record EvalConfig(Path manifest, URI knowledgeUrl, int topK, int concurre
             Usage: java -jar rag-eval.jar [options]
               --manifest FILE      doc-datagen manifest.json (default target/doc-datagen/manifest.json)
               --knowledge-url URL  knowledge base URL (default http://localhost:8083)
-              --top-k N            search hits inspected for retrieval recall, 1..20 (default 10)
+              --top-k N            search hits inspected for recall and route ranks, 1..20 (default 20)
               --concurrency N      questions in flight, 1..16 (default 4)
               --out DIR            where results.json, summary.json and report.md go (default target/rag-eval)
               --judge PROVIDER     also grade with a model: openai or claude (default none: rules only)
@@ -37,7 +37,7 @@ public record EvalConfig(Path manifest, URI knowledgeUrl, int topK, int concurre
     public static EvalConfig parse(String[] args) {
         Path manifest = Path.of("target", "doc-datagen", "manifest.json");
         URI knowledge = URI.create("http://localhost:8083");
-        int topK = 10;
+        int topK = 20;
         int concurrency = 4;
         Path out = Path.of("target", "rag-eval");
         ModelProvider judge = null;

@@ -10,7 +10,8 @@ import java.util.regex.Pattern;
  * removed, {@code 2027年1月10日} written as {@code 2027-01-10}, {@code 10天} as {@code 10日}, full-width % and
  * digits made ASCII), then every
  * matcher must occur. A matcher that starts with a digit must not be glued to a digit or a decimal point on its
- * left, so {@code 5日} is not found inside {@code 15日}.
+ * left, so {@code 5日} is not found inside {@code 15日}, nor follow a minus sign, so {@code 7℃} is not found in
+ * {@code -7℃}.
  */
 public final class AnswerMatcher {
 
@@ -95,7 +96,7 @@ public final class AnswerMatcher {
             if (at < 0) {
                 return false;
             }
-            if (!numeric || at == 0 || !isNumberChar(text.charAt(at - 1))) {
+            if (!numeric || at == 0 || !isNumberChar(text.charAt(at - 1)) && !isMinusSign(text, at - 1, needle)) {
                 int end = at + needle.length();
                 // A bare number must not continue into more digits either (30 inside 300).
                 boolean endsInDigit = Character.isDigit(needle.charAt(needle.length() - 1));
@@ -105,6 +106,21 @@ public final class AnswerMatcher {
             }
             from = at + 1;
         }
+    }
+
+    /**
+     * A {@code -} right before a positive number is its sign ({@code 至-7℃}), unless it follows a digit or a unit and
+     * so is a range dash ({@code 1℃-6℃}). An expected negative value carries its own sign and is matched whole.
+     */
+    private static boolean isMinusSign(String text, int at, String needle) {
+        if (text.charAt(at) != '-' || needle.charAt(0) == '-') {
+            return false;
+        }
+        if (at == 0) {
+            return true;
+        }
+        char before = text.charAt(at - 1);
+        return !Character.isDigit(before) && before != '℃' && before != '%';
     }
 
     private static boolean isNumberChar(char c) {

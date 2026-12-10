@@ -10,7 +10,9 @@ import java.util.List;
  * @param topRerankScore best rerank score of the search, null when the search was not reranked
  * @param goldRank rank (1-based) of the first hit from an expected document version whose text satisfies the
  *                 matchers; null when none of the returned hits does (FACT and REVISION only)
- * @param goldVectorRank / goldKeywordRank that hit's rank in each retrieval route (among its candidates), when known
+ * @param goldVectorRank / goldKeywordRank the best rank, in each retrieval route's own candidate list, of any
+ *                 returned hit that is gold. Only hits that survived fusion, reranking and the top-k cut are seen
+ *                 (knowledge does not expose the raw route lists), so a miss here is a lower bound of route recall
  * @param allDocsFound CROSS only: every expected document appears among the hits
  * @param ruleCorrect answerable: answered and every matcher found; unanswerable: refused
  * @param citesExpected answered answerable questions: at least one citation is from an expected document version

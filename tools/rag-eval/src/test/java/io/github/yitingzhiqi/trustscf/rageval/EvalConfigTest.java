@@ -15,7 +15,7 @@ class EvalConfigTest {
 
         assertThat(c.judge()).isNull();
         assertThat(c.knowledgeUrl()).isEqualTo(URI.create("http://localhost:8083"));
-        assertThat(c.topK()).isEqualTo(10);
+        assertThat(c.topK()).isEqualTo(20);
         assertThat(c.questionsOnly()).isFalse();
     }
 

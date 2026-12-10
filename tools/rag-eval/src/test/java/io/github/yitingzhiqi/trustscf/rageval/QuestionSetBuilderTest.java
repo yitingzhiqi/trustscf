@@ -90,6 +90,7 @@ class QuestionSetBuilderTest {
         EvalQuestion rate = byId(set, "cross:contract-factoring:financing_rate");
         assertThat(rate.matchers()).containsExactly("8.64%", "白鹭新商业保理有限公司");
         assertThat(rate.expectedDocs()).hasSize(2);
+        assertThat(rate.expectedAnswer()).contains("白鹭新商业保理有限公司").contains("8.64%").contains("8.26%");
         assertThat(byId(set, "cross:contract-purchase:quantity").matchers()).containsExactly("芒果");
         assertThat(byId(set, "cross:contract-warehousing:storage_fee").matchers())
                 .containsExactly("北辰新冷链物流有限公司");

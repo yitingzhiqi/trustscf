@@ -53,8 +53,12 @@ class RagEvalTest {
             ObjectNode hit = JSON.createObjectNode().put("rank", 1).put("docId", "policy-cold-chain-0001")
                     .put("version", 1).put("text", "- 温度记录保存期限：4 年").put("vectorRank", 2)
                     .put("keywordRank", 1).put("rerankScore", q.contains("温度记录") ? 0.9 : 0.1);
+            // A second gold passage further down whose vector rank is better: route ranks take the best of all.
+            ObjectNode hit2 = JSON.createObjectNode().put("rank", 2).put("docId", "policy-cold-chain-0001")
+                    .put("version", 1).put("text", "温度记录保存期限：4 年（复述）").put("vectorRank", 1)
+                    .put("rerankScore", 0.5);
             ObjectNode out = JSON.createObjectNode().put("reranked", true);
-            out.putArray("hits").add(hit);
+            out.putArray("hits").add(hit).add(hit2);
             reply(ex, 200, out);
         });
         server.createContext("/api/knowledge/answer", ex -> {
@@ -127,7 +131,8 @@ class RagEvalTest {
         assertThat(fact.ruleCorrect()).isTrue();
         assertThat(fact.judgeCorrect()).isTrue();
         assertThat(fact.goldRank()).isEqualTo(1);
-        assertThat(fact.goldVectorRank()).isEqualTo(2);
+        assertThat(fact.goldVectorRank()).as("best over every gold hit").isEqualTo(1);
+        assertThat(fact.goldKeywordRank()).isEqualTo(1);
         assertThat(fact.citesExpected()).isTrue();
         assertThat(fact.topRerankScore()).isEqualTo(0.9);
         assertThat(fact.warnings()).containsExactly("DOCUMENT_NOT_ANCHORED");

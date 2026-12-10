@@ -57,6 +57,13 @@ public final class Evaluator {
         }
     }
 
+    private static Integer min(Integer current, JsonNode rank) {
+        if (!rank.isNumber()) {
+            return current;
+        }
+        return current == null ? rank.asInt() : Math.min(current, rank.asInt());
+    }
+
     QuestionResult evaluate(EvalQuestion q) {
         KnowledgeClient.Timed search = knowledge.search(q.question(), topK);
         KnowledgeClient.Timed answer = knowledge.answer(q.question());
@@ -80,12 +87,14 @@ public final class Evaluator {
             for (JsonNode h : hits) {
                 DocRef ref = new DocRef(h.path("docId").asString(), h.path("version").asInt());
                 seen.add(ref.docId() + ":v" + ref.version());
-                if (goldRank == null && q.expectedDocs().contains(ref)
-                        && (q.category() == EvalQuestion.Category.CROSS
-                                || AnswerMatcher.matches(h.path("text").asString(), q.matchers()))) {
-                    goldRank = h.path("rank").asInt();
-                    goldVector = h.path("vectorRank").isNumber() ? h.path("vectorRank").asInt() : null;
-                    goldKeyword = h.path("keywordRank").isNumber() ? h.path("keywordRank").asInt() : null;
+                if (q.expectedDocs().contains(ref) && (q.category() == EvalQuestion.Category.CROSS
+                        || AnswerMatcher.matches(h.path("text").asString(), q.matchers()))) {
+                    if (goldRank == null) {
+                        goldRank = h.path("rank").asInt();
+                    }
+                    // Each route's best rank over every matching hit, not only the first one after reranking.
+                    goldVector = min(goldVector, h.path("vectorRank"));
+                    goldKeyword = min(goldKeyword, h.path("keywordRank"));
                 }
             }
             if (q.category() == EvalQuestion.Category.CROSS) {

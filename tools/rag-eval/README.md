@@ -20,7 +20,7 @@ before running, or recall will be low for the wrong reason.
 |---|---|---|
 | `--manifest` | `target/doc-datagen/manifest.json` | doc-datagen output the questions are built from |
 | `--knowledge-url` | `http://localhost:8083` | knowledge base URL |
-| `--top-k` | 10 | search hits inspected for recall (1..20) |
+| `--top-k` | 20 | search hits inspected for recall and route ranks (1..20) |
 | `--concurrency` | 4 | questions in flight |
 | `--out` | `target/rag-eval` | output directory |
 | `--judge` | none | `openai` or `claude`; `qwen` is refused (it writes the answers) |
@@ -43,7 +43,8 @@ rule and judge verdicts), `summary.json` (headline numbers and the threshold swe
 ## Scores
 
 - Retrieval: the gold hit is the first hit from an expected document version whose text contains the value. Recall@k,
-  MRR@10, and each route's rank of that hit (`vectorRank`/`keywordRank`, known only when the hit made the fused list).
+  MRR@10, and each route's best rank over all returned gold hits (`vectorRank`/`keywordRank`). The search API only
+  returns the fused, reranked top-k, so route recall is a lower bound.
 - Rules: values are normalised (spaces, digit-grouping commas, `2027年1月10日` → `2027-01-10`, `10天` → `10日`,
   full-width digits); every number with its unit must appear, not glued to other digits; sentence values use key phrases.
 - Judge: `answer_correct` against the reference, `answer_supported` (all cited passages together support every claim)

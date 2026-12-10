@@ -82,6 +82,25 @@ class ReportTest {
     }
 
     @Test
+    void citationProblemsAndJudgeFailuresAreListedEvenWhenTheAnswerIsRight() {
+        QuestionResult unsupported = withJudge("c1", new Judge.Verdict(true, false, java.util.Map.of(1, true, 2, false),
+                "只引了一方", "gpt", 1, 1, null));
+        QuestionResult judgeFailed = withJudge("c2", new Judge.Verdict(null, null, java.util.Map.of(), null, "gpt", 0, 0,
+                "no JSON object in the judge reply"));
+        List<QuestionResult> rs = List.of(unsupported, judgeFailed);
+
+        assertThat(Report.problems(unsupported)).containsExactly("回答未被引用完整支撑", "引用无依据 [2]");
+        assertThat(Report.problems(judgeFailed)).containsExactly("裁判失败 no JSON object in the judge reply");
+        assertThat(Report.markdown(Report.summary(rs, true), rs, Report.calibrate(rs, true), "h"))
+                .contains("`c1`").contains("只引了一方").contains("`c2`");
+    }
+
+    private static QuestionResult withJudge(String id, Judge.Verdict verdict) {
+        return new QuestionResult(id, Category.CROSS, "q", "e", List.of(), 0.9, true, null, null, null, true, 10, true,
+                null, "a [1][2]", List.of(), List.of(), 100, true, true, 1.0, verdict.answerCorrect(), verdict, null);
+    }
+
+    @Test
     void percentileOfAnEmptyListIsZero() {
         assertThat(Report.percentile(new long[0], 50)).isZero();
         assertThat(Report.percentile(new long[] {5, 1, 3}, 50)).isEqualTo(3);

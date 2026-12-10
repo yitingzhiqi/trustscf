@@ -233,7 +233,7 @@ public final class QuestionSetBuilder {
         record Spec(String kind, String key, String answerKey, String question) {
         }
         List<Spec> specs = List.of(
-                new Spec("contract-factoring", "financing_rate", "financing_rate",
+                new Spec("contract-factoring", "financing_rate", "factor",
                         "所有保理合同里，年化融资利率最高的是多少？是哪家保理商的？"),
                 new Spec("contract-warehousing", "storage_fee", "warehouse",
                         "几份冷链仓储合同里，哪家仓储方收的仓储费单价最高？"),
@@ -253,14 +253,23 @@ public final class QuestionSetBuilder {
             }
             Doc top = sorted.getFirst();
             String answer = top.facts().get(spec.answerKey());
-            List<String> matchers = spec.answerKey().equals("goods") ? List.of(placeholder(top, "fruit"))
-                    : new ArrayList<>(AnswerMatcher.matchersFor(answer));
-            if (spec.answerKey().equals("financing_rate")) {
-                matchers.add(top.facts().get("factor"));
+            String value = top.facts().get(spec.key());
+            List<String> matchers = new ArrayList<>();
+            if (spec.answerKey().equals("goods")) {
+                matchers.add(placeholder(top, "fruit"));
+            } else {
+                matchers.add(answer);
             }
+            if (spec.key().equals("financing_rate")) {
+                // The question asks for the rate as well as the factor.
+                matchers.addAll(0, AnswerMatcher.matchersFor(value));
+            }
+            String others = sorted.stream().skip(1)
+                    .map(d -> d.facts().get(spec.answerKey()) + " " + d.facts().get(spec.key()))
+                    .collect(java.util.stream.Collectors.joining("、"));
             out.add(new EvalQuestion("cross:" + spec.kind() + ":" + spec.key(), Category.CROSS, spec.question(),
-                    top.labels().get(spec.key()) + "最高的是 " + top.docId() + "（" + top.labels().get(spec.answerKey())
-                            + "：" + answer + "，" + top.labels().get(spec.key()) + "：" + top.facts().get(spec.key())
+                    top.labels().get(spec.key()) + "最高的是《" + top.title() + "》：" + top.labels().get(spec.answerKey())
+                            + " " + answer + "，" + top.labels().get(spec.key()) + " " + value + "（其余：" + others
                             + "）",
                     matchers, docs.stream().map(d -> new DocRef(d.docId(), d.version())).toList()));
         }

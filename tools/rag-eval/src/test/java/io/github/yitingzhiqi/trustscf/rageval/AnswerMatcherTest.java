@@ -43,6 +43,15 @@ class AnswerMatcherTest {
     }
 
     @Test
+    void aPositiveValueIsNotFoundInANegativeOneButRangeDashesAreFine() {
+        assertThat(AnswerMatcher.matches("运输温度 -2℃ 至 -7℃", AnswerMatcher.matchersFor("2℃ 至 7℃"))).isFalse();
+        assertThat(AnswerMatcher.matches("运输温度 2℃ 至 -7℃", AnswerMatcher.matchersFor("2℃ 至 7℃"))).isFalse();
+        assertThat(AnswerMatcher.matches("运输温度 2℃-7℃", AnswerMatcher.matchersFor("2℃ 至 7℃"))).isTrue();
+        assertThat(AnswerMatcher.matches("库内 -1℃ 至 2℃", AnswerMatcher.matchersFor("-1℃ 至 2℃"))).isTrue();
+        assertThat(AnswerMatcher.matches("库内 1℃ 至 2℃", AnswerMatcher.matchersFor("-1℃ 至 2℃"))).isFalse();
+    }
+
+    @Test
     void everyMatcherIsRequiredAndNothingMatchesAnEmptyListOrNoText() {
         assertThat(AnswerMatcher.matches("2℃ 至 8℃", List.of("2℃", "7℃"))).isFalse();
         assertThat(AnswerMatcher.matches("任何回答", List.of())).isFalse();

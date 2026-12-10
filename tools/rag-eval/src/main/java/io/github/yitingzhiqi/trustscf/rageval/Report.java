@@ -92,9 +92,10 @@ public final class Report {
         s.put("mrr@10", single.isEmpty() ? 0.0 : single.stream()
                 .mapToDouble(r -> r.goldRank() == null || r.goldRank() > 10 ? 0 : 1.0 / r.goldRank()).sum()
                 / single.size());
-        s.put("vectorRoute@10", ratio(count(single, r -> r.goldVectorRank() != null && r.goldVectorRank() <= 10),
+        // Lower bounds: only hits knowledge returned are seen (see QuestionResult#goldVectorRank).
+        s.put("vectorRoute@10LowerBound", ratio(count(single, r -> r.goldVectorRank() != null && r.goldVectorRank() <= 10),
                 single.size()));
-        s.put("keywordRoute@10", ratio(count(single, r -> r.goldKeywordRank() != null && r.goldKeywordRank() <= 10),
+        s.put("keywordRoute@10LowerBound", ratio(count(single, r -> r.goldKeywordRank() != null && r.goldKeywordRank() <= 10),
                 single.size()));
         List<QuestionResult> cross = filter(results, r -> r.category() == Category.CROSS);
         s.put("crossAllDocsFound", ratio(count(cross, r -> Boolean.TRUE.equals(r.allDocsFound())), cross.size()));
@@ -184,15 +185,16 @@ public final class Report {
                     r.answerableGated(), r.answerableCorrectKnown(), r.answerableUnknown(), r.unanswerableGated(),
                     r.unanswerableRefused(), r.unanswerableUnknown()));
         }
-        b.append("\n## 未通过的题\n\n| 题 | 结果 | 规则 | 裁判 | 最高重排分 | 金标片段排名 | 说明 |\n|---|---|---|---|---|---|---|\n");
+        b.append("\n## 未通过或需复核的题\n\n答案错、引用有问题、裁判失败或调用失败的题都列在这里。\n\n"
+                + "| 题 | 结果 | 规则 | 裁判 | 最高重排分 | 金标片段排名 | 说明 |\n|---|---|---|---|---|---|---|\n");
         for (QuestionResult r : results) {
-            boolean judgedWrong = Boolean.FALSE.equals(r.judgeCorrect());
-            if (r.ruleCorrect() && !judgedWrong && r.error() == null) {
+            List<String> problems = problems(r);
+            if (problems.isEmpty()) {
                 continue;
             }
-            String note = r.error() != null ? r.error()
-                    : r.judge() != null && r.judge().reason() != null ? r.judge().reason()
-                    : r.judge() != null ? r.judge().error() : "";
+            String note = String.join("；", problems)
+                    + (r.judge() != null && r.judge().reason() != null && !r.judge().reason().isBlank()
+                            ? "。裁判：" + r.judge().reason() : "");
             b.append("| `").append(r.id()).append("` | ")
                     .append(r.answered() ? "作答" : Objects.toString(r.refusalReason(), "-")).append(" | ")
                     .append(r.ruleCorrect() ? "对" : "错").append(" | ")
@@ -202,6 +204,38 @@ public final class Report {
                     .append(note.replace("|", "\\|").replace("\n", " ")).append(" |\n");
         }
         return b.toString();
+    }
+
+    /** Why a question needs a look: wrong answer, citation trouble, a judge failure or a knowledge error. */
+    static List<String> problems(QuestionResult r) {
+        List<String> out = new ArrayList<>();
+        if (r.error() != null) {
+            out.add("调用失败 " + r.error());
+            return out;
+        }
+        if (!r.ruleCorrect()) {
+            out.add("规则判错");
+        }
+        if (Boolean.FALSE.equals(r.judgeCorrect())) {
+            out.add("裁判判错");
+        }
+        if (Boolean.FALSE.equals(r.citesExpected())) {
+            out.add("没有引用应引文档");
+        }
+        if (r.judge() != null) {
+            if (r.judge().error() != null) {
+                out.add("裁判失败 " + r.judge().error());
+            }
+            if (Boolean.FALSE.equals(r.judge().answerSupported())) {
+                out.add("回答未被引用完整支撑");
+            }
+            List<Integer> unsupported = r.judge().citationSupport().entrySet().stream().filter(e -> !e.getValue())
+                    .map(Map.Entry::getKey).sorted().toList();
+            if (!unsupported.isEmpty()) {
+                out.add("引用无依据 " + unsupported);
+            }
+        }
+        return out;
     }
 
     private static String format(Object v) {
