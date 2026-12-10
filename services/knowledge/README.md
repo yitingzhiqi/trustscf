@@ -1,9 +1,10 @@
 # knowledge
 
-Document store for the P2 question answering (US-4). T203 covers import only: each version's original goes
-to S3 (SeaweedFS), its SHA-256 is anchored through the ledger under `DOC:<docId>:v<version>`, and a version
-can be verified against the chain at any time. Chunking and indexing (T204), retrieval (T205) and answers
-(T206) build on it. Design: ADR-0015.
+Document store for the P2 question answering (US-4). T203: each version's original goes to S3 (SeaweedFS),
+its SHA-256 is anchored through the ledger under `DOC:<docId>:v<version>`, and a version can be verified
+against the chain at any time. T204: each version is chunked, embedded and indexed in Milvus (vectors) and
+Elasticsearch (BM25) in the background. Retrieval (T205) and answers (T206) build on it. Design: ADR-0015,
+ADR-0016.
 
 ## API
 
@@ -16,6 +17,8 @@ All under `/api/knowledge/documents`; errors use the common-web format (RFC 9457
 | `GET /{docId}/versions/{v}` | One version's metadata and anchor state |
 | `GET /{docId}/versions/{v}/content` | The original, byte for byte; header `X-Content-SHA256` is the recorded hash |
 | `GET /{docId}/versions/{v}/verification` | Re-hash the original from S3 and compare with the chain: `MATCH`, `MISMATCH`, `NOT_ANCHORED` or `ORIGINAL_MISSING` |
+| `GET /{docId}/versions/{v}/index` | Index state: `status`, `attempts`, `error`, `chunks`, `indexedAt` (see below) |
+| `GET /{docId}/versions/{v}/chunks` | The chunks of the version, recomputed from the original: `chunkId`, `seq`, `sectionPath`, `text`, `startOffset`, `endOffset` |
 
 `docId` is a generated identifier (`[a-z0-9][a-z0-9-]{0,47}`, e.g. `contract-purchase-0001`): it ends up on
 chain, readable by every consortium member, so it never carries a name or other personal data. The title
@@ -46,6 +49,31 @@ Rules (ADR-0015):
 - The import needs S3: if it is down the answer is 503 `KNOWLEDGE.STORAGE_UNAVAILABLE` and nothing is stored.
 - Verification needs both; an outage answers 503, never a guess.
 
+## Chunking and indexing (T204, ADR-0016)
+
+Every stored version is picked up by a background indexer (the version row is its outbox entry, claimed with
+a lease, retried with exponential backoff):
+
+1. Skipped as `SUPERSEDED` if the document already has a newer version that is or will be indexed.
+2. The original is read from S3 and its SHA-256 checked against the recorded hash; missing or altered
+   originals end as `FAILED` (`ORIGINAL_MISSING` / `CONTENT_MISMATCH`) and are never indexed.
+3. Markdown headings open sections; paragraphs are packed into chunks of at most 500 characters, long ones
+   split after sentence ends, with an 80-character overlap inside a section. `text` is exactly
+   `original.substring(startOffset, endOffset)`.
+4. Per slice of 50 chunks: `ModelClient.embed` (title / heading path + text, 1024 dimensions), then both
+   stores, keyed by `chunkId = <docId>:v<version>:<seq>` (Milvus upsert, ES `_id`), then the lease is renewed.
+5. Left-over chunks of this version and all chunks of older versions are deleted; the version becomes
+   `INDEXED` and older ones `SUPERSEDED`. Only the latest version of a document is searchable.
+
+| Store | Name | Content |
+|---|---|---|
+| Milvus | `<env>_trustscf_kn_chunks_<dimensions>` | `chunk_id` (PK), `doc_id`, `version`, `seq`, `doc_type`, `vector` (HNSW, COSINE, consistency Strong) |
+| Elasticsearch | `<env>-trustscf-kn-chunks` | ids, `title`, `section`, `text` (all `cjk` analyzer), `content_hash`, offsets |
+
+Model, Milvus, Elasticsearch or S3 outages (and a missing model key) keep the version `PENDING` with
+`error` set (`MODEL_UNAVAILABLE`, `MODEL_NOT_CONFIGURED`, `MILVUS_UNAVAILABLE`, ...) until they recover;
+imports are never refused because of them.
+
 ## Configuration
 
 | Setting | Source |
@@ -56,15 +84,22 @@ Rules (ADR-0015):
 | `TRUSTSCF_KNOWLEDGE_S3_BUCKET` | default `trustscf-knowledge`, created on first write |
 | `trustscf.knowledge.max-document-size` | default `1MB` |
 | `trustscf.knowledge.anchoring.*` | `enabled`, `poll-interval` (2s), `batch-size` (20), `lease` (30s), `initial-backoff` (2s), `max-backoff` (5m) |
+| `MILVUS_URL`, `MILVUS_TOKEN` | Milvus RESTful API, e.g. `http://milvus:19530`; required. Token only when Milvus authentication is on |
+| `ELASTICSEARCH_URL`, `ELASTICSEARCH_USERNAME`, `ELASTIC_PASSWORD` | e.g. `http://elasticsearch:9200`, user `elastic` (default); URL required |
+| `TRUSTSCF_DASHSCOPE_API_KEY` | embedding model key (ADR-0014); without it versions wait as `PENDING` / `MODEL_NOT_CONFIGURED` |
+| `TRUSTSCF_ENV` | prefix of the index and collection names, default `dev` |
+| `trustscf.knowledge.index.*` | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `embedding.dimensions` (1024), `embedding.slice-size` (50), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (2m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m) |
 
-Readiness checks the database only: a ledger outage leaves versions `PENDING`, an S3 outage fails single calls.
+Readiness checks the database only: a ledger outage leaves versions `PENDING`, an S3 outage fails single calls,
+and model, Milvus or Elasticsearch outages leave versions index `PENDING`.
 
 ## Run and test
 
 ```bash
-SERVER_PORT=8083 make dev-run S=knowledge                    # throwaway MySQL + SeaweedFS + fake ledger
+SERVER_PORT=8083 make dev-run S=knowledge                    # throwaway MySQL, SeaweedFS, Milvus, ES; fake ledger
+                                                              # and, without TRUSTSCF_DASHSCOPE_API_KEY, fake embeddings
 make doc-datagen ARGS="--knowledge-url http://localhost:8083"  # import synthetic documents
-make test-integration                                         # KnowledgeIT: MySQL 8.4 + SeaweedFS 4.57
+make test-integration                                         # KnowledgeIT, IndexIT: + Milvus 2.6.27, ES 9.5.7
 ```
 
 Cloud sessions or remote hosts only, never a laptop (AGENTS.md 5.1); see `docs/cloud-debugging.md`.

@@ -14,16 +14,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.ResponseEntity;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.client.RestClient;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -35,25 +30,9 @@ import tools.jackson.databind.json.JsonMapper;
  * storage, anchoring under {@code DOC:<doc>:v<n>}, replay and versioning (also concurrent), ledger outage and
  * catch-up, a refused anchor, and verification of untouched, tampered and deleted originals.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "trustscf.knowledge.anchoring.poll-interval=200ms",
-        "trustscf.knowledge.anchoring.initial-backoff=100ms",
-        "trustscf.knowledge.anchoring.max-backoff=500ms"})
-@Import(TestContainersConfig.class)
-class KnowledgeIT {
+class KnowledgeIT extends ContainersIT {
 
-    private static final FakeLedger LEDGER = new FakeLedger();
     private static final JsonMapper JSON = JsonMapper.builder().build();
-
-    @DynamicPropertySource
-    static void ledger(DynamicPropertyRegistry registry) {
-        registry.add("trustscf.knowledge.ledger.base-url", LEDGER::baseUrl);
-    }
-
-    @AfterAll
-    static void stopLedger() {
-        LEDGER.close();
-    }
 
     @LocalServerPort
     int port;
