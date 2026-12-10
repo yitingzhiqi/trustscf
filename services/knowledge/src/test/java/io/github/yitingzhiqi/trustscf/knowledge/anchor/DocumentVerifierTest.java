@@ -49,6 +49,22 @@ class DocumentVerifierTest {
     }
 
     @Test
+    void theLedgerKeyComesFromTheRequestedVersionNotFromTheRow() {
+        // Someone edited the row to point at version 2's anchor and put version 2's bytes in place.
+        byte[] v2 = "version two".getBytes(StandardCharsets.UTF_8);
+        var edited = new DocumentVersion(1, "contract-1", 1, DocumentType.CONTRACT, "t", "text/plain", v2.length,
+                Digest.sha256(v2).toHex(), VERSION.objectKey(), "DOC:contract-1:v2", AnchorStatus.SUBMITTED, 1,
+                Instant.EPOCH, null, 9L, Instant.EPOCH, null);
+        store.replace(VERSION.objectKey(), v2);
+        when(ledger.verify(BusinessKey.of("DOC:contract-1:v2"), Digest.sha256(v2)))
+                .thenReturn(VerifyResult.compare(Digest.sha256(v2), Optional.of(Digest.sha256(v2))));
+        when(ledger.verify(BusinessKey.of("DOC:contract-1:v1"), Digest.sha256(v2)))
+                .thenReturn(VerifyResult.compare(Digest.sha256(v2), Optional.of(HASH)));
+
+        assertThat(verifier.verify(edited).status()).isEqualTo(DocumentVerifier.Status.MISMATCH);
+    }
+
+    @Test
     void notYetAnchoredIsReportedAsSuch() {
         store.replace(VERSION.objectKey(), ORIGINAL);
         when(ledger.verify(any(), any())).thenReturn(VerifyResult.compare(HASH, Optional.empty()));

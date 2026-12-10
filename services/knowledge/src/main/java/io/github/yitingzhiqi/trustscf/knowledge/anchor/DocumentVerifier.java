@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.knowledge.anchor;
 
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.knowledge.KnowledgeErrorCode;
+import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentIds;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentVersion;
 import io.github.yitingzhiqi.trustscf.knowledge.storage.ObjectStore;
 import io.github.yitingzhiqi.trustscf.knowledge.storage.StorageUnavailableException;
@@ -15,7 +16,8 @@ import org.springframework.stereotype.Service;
 /**
  * Checks that a version's original is still what was anchored: reads the bytes back from S3, recomputes
  * SHA-256 and asks the ledger to compare it with the chain. The hash in the database is shown alongside but
- * never trusted for the verdict, because the database could be changed together with the object.
+ * never trusted for the verdict, because the database could be changed together with the object; for the
+ * same reason the ledger key is derived from the document id and version number, not read from the row.
  * T206 calls this before quoting a document in an answer.
  */
 @Service
@@ -61,7 +63,9 @@ public class DocumentVerifier {
         Digest stored = Digest.sha256(original.get());
         VerifyResult result;
         try {
-            result = ledger.verify(BusinessKey.of(version.anchorKey()), stored);
+            // The key comes from the requested document and version, never from the anchor_key column:
+            // a row edited together with the object must not be able to point at another version's anchor.
+            result = ledger.verify(BusinessKey.of(DocumentIds.anchorKey(version.docId(), version.version())), stored);
         } catch (LedgerUnavailableException e) {
             throw new BusinessException(KnowledgeErrorCode.LEDGER_UNAVAILABLE, e.getMessage(), e);
         }

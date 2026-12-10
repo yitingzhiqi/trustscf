@@ -1,5 +1,6 @@
 package io.github.yitingzhiqi.trustscf.knowledge.anchor;
 
+import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentIds;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentVersion;
 import io.github.yitingzhiqi.trustscf.ledger.api.AnchorRequest;
@@ -58,7 +59,8 @@ public class AnchorDispatcher {
         }
         int attempt = version.anchorAttempts() + 1;
         try {
-            long messageId = ledger.submitAnchor(new AnchorRequest(BusinessKey.of(version.anchorKey()),
+            String key = DocumentIds.anchorKey(version.docId(), version.version());
+            long messageId = ledger.submitAnchor(new AnchorRequest(BusinessKey.of(key),
                     Digest.ofHex(version.contentHash())));
             versions.markSubmitted(version.id(), attempt, messageId, clock.instant());
             log.info("Document {} v{} handed to the ledger as message {} ({})", version.docId(), version.version(),
