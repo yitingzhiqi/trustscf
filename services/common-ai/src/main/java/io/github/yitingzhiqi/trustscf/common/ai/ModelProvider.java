@@ -1,0 +1,13 @@
+package io.github.yitingzhiqi.trustscf.common.ai;
+
+/**
+ * The model vendors TrustSCF can talk to. Business code only picks a provider when it has a reason
+ * to (for example an LLM judge that must differ from the answering model); otherwise it uses the
+ * configured default.
+ */
+public enum ModelProvider {
+    /** Alibaba Cloud Model Studio (DashScope), OpenAI-compatible protocol. Chat and embeddings. */
+    QWEN,
+    /** Anthropic Messages API (native protocol). Chat only: Anthropic has no embedding model. */
+    CLAUDE
+}

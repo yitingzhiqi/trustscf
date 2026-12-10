@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen verify-flink test-integration-flink iot-batch-verify clean perf-jar perf-image perf-baseline
+.PHONY: help verify test-integration dev-run device-sim recon-datagen verify-flink test-integration-flink iot-batch-verify clean perf-jar perf-image perf-baseline ai-probe
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -77,6 +77,11 @@ perf-image: ## Package that jar into the shared runtime image (Docker host; jar 
 
 perf-baseline: ## k6 baseline against PERF_IMAGE on this Docker host (remote host only; params in tools/perf/README.md)
 	IMAGE=$(PERF_IMAGE) tools/perf/run-docker-baseline.sh
+
+# Connectivity and latency to the model vendors (T201, ADR-0007). Runs anywhere with bash and curl;
+# keys come from the environment or ARGS="--env-file <path>" and are never printed.
+ai-probe: ## Time DashScope/Anthropic reachability and tiny model calls, e.g. ARGS="--rounds 5 --env-file .env"
+	tools/ai-probe/probe.sh $(ARGS)
 
 clean: ## Remove build output
 	$(MVN) $(MVN_FLAGS) clean

@@ -180,7 +180,10 @@
                     modules they pull are pinned to 4.0.x by the parent on purpose and listed
                     one by one below (the rule does not accept wildcards); the tests prove
                     these starters work on Boot 4.0. Micrometer and
-                    kotlin-reflect come in through Spring AI. Any other downgrade fails the build.
+                    kotlin-reflect come in through Spring AI. opentelemetry-api comes in through the
+                    Anthropic SDK (2.75.0 wants 1.62, Boot 4.0 manages 1.55); Spring AI turns the SDK's
+                    own OpenTelemetry off and the T201 tests run on 1.55 (ADR-0014). Any other
+                    downgrade fails the build.
                   -->
                   <excludes>
                     <exclude>org.springframework.boot:spring-boot-autoconfigure</exclude>
@@ -190,6 +193,7 @@
                     <exclude>io.micrometer:micrometer-core</exclude>
                     <exclude>io.micrometer:micrometer-observation</exclude>
                     <exclude>org.jetbrains.kotlin:kotlin-reflect</exclude>
+                    <exclude>io.opentelemetry:opentelemetry-api</exclude>
                   </excludes>
                 </requireUpperBoundDeps>
               </rules>
