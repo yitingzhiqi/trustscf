@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionOperations;
 
 class IndexDispatcherTest {
 
@@ -62,7 +63,8 @@ class IndexDispatcherTest {
     private final InMemoryChunkStore elasticsearch = new InMemoryChunkStore("elasticsearch");
     private final IndexDispatcher dispatcher = new IndexDispatcher(index, versions, originals, model,
             List.of(milvus, elasticsearch), new MarkdownChunker(100, 20), 64, 2, Duration.ofMinutes(2),
-            Duration.ofSeconds(2), Duration.ofSeconds(10), Clock.fixed(NOW, ZoneOffset.UTC));
+            Duration.ofSeconds(2), Duration.ofSeconds(10), Clock.fixed(NOW, ZoneOffset.UTC),
+            TransactionOperations.withoutTransaction());
 
     private static DocumentVersion version() {
         return new DocumentVersion(ID, DOC, 2, DocumentType.CONTRACT, "采购合同", "text/markdown", TEXT.length(), HASH,
@@ -78,8 +80,9 @@ class IndexDispatcherTest {
     void setUp() {
         originals.put(DocumentIds.objectKey(DOC, HASH), TEXT.getBytes(StandardCharsets.UTF_8), "text/markdown");
         when(versions.findById(ID)).thenReturn(Optional.of(version()));
-        when(index.claim(ID, NOW, NOW.plus(Duration.ofMinutes(2)))).thenReturn(true);
-        when(index.renewLease(eq(ID), any())).thenReturn(true);
+        when(index.claim(eq(ID), eq(NOW), eq(NOW.plus(Duration.ofMinutes(2))), anyString())).thenReturn(true);
+        when(index.renewLease(eq(ID), anyString(), any())).thenReturn(true);
+        when(index.holdsLease(eq(ID), anyString())).thenReturn(true);
         when(index.findById(ID)).thenReturn(Optional.of(pending(1)));
     }
 
@@ -95,8 +98,9 @@ class IndexDispatcherTest {
         assertThat(first.vector()).hasSize(64);
         assertThat(Arrays.equals(first.vector(), FakeModelClient.vector(
                 IndexDispatcher.embeddingInput(version(), first.chunk()), 64))).isTrue();
-        verify(index).markIndexed(ID, 1, 3, NOW);
-        verify(index).supersedeOlder(DOC, 2);
+        verify(index).lockDocument(DOC);
+        verify(index).markIndexed(eq(ID), anyString(), eq(1), eq(3), eq(NOW));
+        verify(index).supersedeOlderIndexed(DOC, 2);
     }
 
     @Test
@@ -107,7 +111,7 @@ class IndexDispatcherTest {
         assertThat(model.embedCalls()).isEqualTo(2);
         assertThat(model.embeddedTexts()).isEqualTo(3);
         assertThat(milvus.upserts).isEqualTo(2);
-        verify(index, times(2)).renewLease(ID, NOW.plus(Duration.ofMinutes(2)));
+        verify(index, times(2)).renewLease(eq(ID), anyString(), eq(NOW.plus(Duration.ofMinutes(2))));
     }
 
     @Test
@@ -141,46 +145,83 @@ class IndexDispatcherTest {
     }
 
     @Test
-    void skipsAVersionThatANewerOneAlreadyReplaces() {
-        when(index.hasNewerVersion(DOC, 2)).thenReturn(true);
+    void skipsAVersionThatANewerIndexedOneReplacesAndRemovesWhatItMayHaveWritten() {
+        milvus.put(new Chunk(DOC, 2, 0, List.of(), "崩溃前写下的片", 0, 7));
+        when(index.hasNewerIndexed(DOC, 2)).thenReturn(true);
 
         dispatcher.index(pending(0));
 
-        verify(index).markSuperseded(ID, 1);
+        verify(index).markSuperseded(eq(ID), anyString(), eq(1));
         assertThat(model.embedCalls()).isZero();
         assertThat(milvus.ids()).isEmpty();
     }
 
     @Test
-    void takesItsChunksBackWhenANewerVersionArrivesWhileIndexing() {
-        when(index.hasNewerVersion(DOC, 2)).thenReturn(false, true);
+    void aNewerVersionThatIsOnlyPendingDoesNotStopThisOne() {
+        // v3 imported but not indexed yet: v2 must still be published, or the document would have nothing searchable.
+        milvus.put(new Chunk(DOC, 1, 0, List.of(), "上一个已建索引的版本", 0, 10));
 
         dispatcher.index(pending(0));
 
-        assertThat(milvus.ids()).isEmpty();
-        assertThat(elasticsearch.ids()).isEmpty();
-        verify(index).markSuperseded(ID, 1);
-        verify(index, never()).markIndexed(anyLong(), anyInt(), anyInt(), any());
+        verify(index).markIndexed(eq(ID), anyString(), eq(1), eq(3), eq(NOW));
+        assertThat(milvus.ids()).allMatch(id -> id.startsWith("contract-1:v2:"));
     }
 
     @Test
-    void takesItsChunksBackWhenTheLeaseIsLostToASupersede() {
-        when(index.renewLease(eq(ID), any())).thenReturn(false);
+    void takesItsChunksBackWhenANewerVersionGetsIndexedWhileIndexing() {
+        milvus.put(new Chunk(DOC, 3, 0, List.of(), "新版本", 0, 3));
+        when(index.hasNewerIndexed(DOC, 2)).thenReturn(false, true);
 
         dispatcher.index(pending(0));
 
-        assertThat(milvus.ids()).isEmpty();
-        verify(index, never()).markIndexed(anyLong(), anyInt(), anyInt(), any());
+        assertThat(milvus.ids()).as("only v3 stays").containsExactly("contract-1:v3:0");
+        assertThat(elasticsearch.ids()).isEmpty();
+        verify(index).markSuperseded(eq(ID), anyString(), eq(1));
+        verify(index, never()).markIndexed(anyLong(), anyString(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void anIndexerThatLostItsLeaseTouchesNothingTheNewOwnerPublished() {
+        // Another indexer took over after our lease expired and already published v2, removing v1.
+        milvus.put(new Chunk(DOC, 1, 0, List.of(), "旧版本", 0, 3));
+        when(index.renewLease(eq(ID), anyString(), any())).thenReturn(false);
+
+        dispatcher.index(pending(0));
+
+        assertThat(milvus.ids()).as("no delete at all").contains("contract-1:v1:0", "contract-1:v2:0");
+        verify(index, never()).markIndexed(anyLong(), anyString(), anyInt(), anyInt(), any());
+        verify(index, never()).markSuperseded(anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void anIndexerThatLostItsLeaseJustBeforePublishingDoesNotPublish() {
+        milvus.put(new Chunk(DOC, 1, 0, List.of(), "旧版本", 0, 3));
+        when(index.holdsLease(eq(ID), anyString())).thenReturn(false);
+
+        dispatcher.index(pending(0));
+
+        assertThat(milvus.ids()).contains("contract-1:v1:0");
+        verify(index, never()).markIndexed(anyLong(), anyString(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void everyStateChangeCarriesTheTokenTheLeaseWasClaimedWith() {
+        var token = org.mockito.ArgumentCaptor.forClass(String.class);
+        dispatcher.index(pending(0));
+
+        verify(index).claim(eq(ID), eq(NOW), any(), token.capture());
+        verify(index).markIndexed(ID, token.getValue(), 1, 3, NOW);
+        verify(index, times(2)).renewLease(eq(ID), eq(token.getValue()), any());
     }
 
     @Test
     void doesNothingWithoutTheLease() {
-        when(index.claim(anyLong(), any(), any())).thenReturn(false);
+        when(index.claim(anyLong(), any(), any(), anyString())).thenReturn(false);
 
         dispatcher.index(pending(0));
 
         assertThat(model.embedCalls()).isZero();
-        verify(index, never()).markRetry(anyLong(), anyInt(), any(), anyString());
+        verify(index, never()).markRetry(anyLong(), anyString(), anyInt(), any(), anyString());
     }
 
     @Test
@@ -189,7 +230,7 @@ class IndexDispatcherTest {
 
         dispatcher.index(pending(0));
 
-        verify(index).markFailed(ID, 1, "ORIGINAL_MISSING");
+        verify(index).markFailed(eq(ID), anyString(), eq(1), eq("ORIGINAL_MISSING"));
         assertThat(model.embedCalls()).isZero();
     }
 
@@ -199,7 +240,7 @@ class IndexDispatcherTest {
 
         dispatcher.index(pending(0));
 
-        verify(index).markFailed(ID, 1, "CONTENT_MISMATCH");
+        verify(index).markFailed(eq(ID), anyString(), eq(1), eq("CONTENT_MISMATCH"));
         assertThat(milvus.ids()).isEmpty();
     }
 
@@ -210,8 +251,8 @@ class IndexDispatcherTest {
         dispatcher.index(pending(2));
 
         // Third attempt: 2s * 2^2 = 8s.
-        verify(index).markRetry(ID, 3, NOW.plusSeconds(8), "MODEL_UNAVAILABLE");
-        verify(index, never()).markFailed(anyLong(), anyInt(), anyString());
+        verify(index).markRetry(eq(ID), anyString(), eq(3), eq(NOW.plusSeconds(8)), eq("MODEL_UNAVAILABLE"));
+        verify(index, never()).markFailed(anyLong(), anyString(), anyInt(), anyString());
     }
 
     @Test
@@ -220,7 +261,7 @@ class IndexDispatcherTest {
 
         dispatcher.index(pending(9));
 
-        verify(index).markRetry(ID, 10, NOW.plusSeconds(10), "MODEL_NOT_CONFIGURED");
+        verify(index).markRetry(eq(ID), anyString(), eq(10), eq(NOW.plusSeconds(10)), eq("MODEL_NOT_CONFIGURED"));
     }
 
     @Test
@@ -229,8 +270,8 @@ class IndexDispatcherTest {
 
         dispatcher.index(pending(0));
 
-        verify(index).markRetry(ID, 1, NOW.plusSeconds(2), "ELASTICSEARCH_UNAVAILABLE");
-        verify(index, never()).markIndexed(anyLong(), anyInt(), anyInt(), any());
+        verify(index).markRetry(eq(ID), anyString(), eq(1), eq(NOW.plusSeconds(2)), eq("ELASTICSEARCH_UNAVAILABLE"));
+        verify(index, never()).markIndexed(anyLong(), anyString(), anyInt(), anyInt(), any());
     }
 
     @Test
@@ -239,7 +280,7 @@ class IndexDispatcherTest {
 
         dispatcher.index(pending(0));
 
-        verify(index).markRetry(ID, 1, NOW.plusSeconds(2), "STORAGE_UNAVAILABLE");
+        verify(index).markRetry(eq(ID), anyString(), eq(1), eq(NOW.plusSeconds(2)), eq("STORAGE_UNAVAILABLE"));
     }
 
     @Test
@@ -247,6 +288,6 @@ class IndexDispatcherTest {
         when(index.findDue(NOW, 5)).thenReturn(List.of(pending(0)));
 
         assertThat(dispatcher.indexDue(5)).isEqualTo(1);
-        verify(index).markIndexed(ID, 1, 3, NOW);
+        verify(index).markIndexed(eq(ID), anyString(), eq(1), eq(3), eq(NOW));
     }
 }

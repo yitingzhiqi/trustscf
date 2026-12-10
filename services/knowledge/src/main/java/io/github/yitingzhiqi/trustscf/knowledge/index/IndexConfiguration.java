@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -57,7 +58,8 @@ class IndexConfiguration {
     @Bean
     IndexDispatcher indexDispatcher(IndexRepository index, DocumentRepository versions, ObjectStore originals,
             ModelClient model, MilvusChunkStore milvus, ElasticsearchChunkStore elasticsearch,
-            MarkdownChunker chunker, IndexProperties properties, Clock clock) {
+            MarkdownChunker chunker, IndexProperties properties, Clock clock,
+            TransactionOperations transactions) {
         int dimensions = properties.embedding().dimensions();
         if (!DIMENSIONS.contains(dimensions)) {
             throw new IllegalStateException("trustscf.knowledge.index.embedding.dimensions must be one of " + DIMENSIONS);
@@ -68,7 +70,8 @@ class IndexConfiguration {
             throw new IllegalStateException("index store read timeouts must be shorter than trustscf.knowledge.index.dispatch.lease");
         }
         return new IndexDispatcher(index, versions, originals, model, List.of(milvus, elasticsearch), chunker,
-                dimensions, properties.embedding().sliceSize(), d.lease(), d.initialBackoff(), d.maxBackoff(), clock);
+                dimensions, properties.embedding().sliceSize(), d.lease(), d.initialBackoff(), d.maxBackoff(), clock,
+                transactions);
     }
 
     private static JdkClientHttpRequestFactory requestFactory(Duration connectTimeout, Duration readTimeout) {

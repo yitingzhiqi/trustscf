@@ -78,6 +78,70 @@ class MarkdownChunkerTest {
     }
 
     @Test
+    void aFenceClosesOnlyWithTheSameMarkerAtLeastAsLong() {
+        String text = """
+                # 说明
+
+                ````markdown
+                ```
+                ## Example only
+                ```
+                ````
+
+                ## 付款
+
+                - 付款期限：验收后 30 日内
+
+                ~~~
+                ```
+                ## 仍在代码块里
+                ~~~ not a closing fence
+                ~~~
+
+                ## 交付
+                """;
+        List<Chunk> chunks = chunker.chunk("d", 1, text);
+        assertThat(chunks).extracting(Chunk::sectionPath)
+                .containsExactly(List.of("说明"), List.of("说明", "付款"));
+        assertThat(chunks.get(1).text()).contains("付款期限").contains("## 仍在代码块里");
+        assertThat(chunks.get(0).text()).contains("## Example only");
+    }
+
+    @Test
+    void anUnclosedFenceRunsToTheEnd() {
+        assertThat(chunker.chunk("d", 1, "# 标题\n```\n## 不是标题\n")).singleElement()
+                .satisfies(c -> assertThat(c.sectionPath()).containsExactly("标题"));
+    }
+
+    @Test
+    void hardCutsKeepTheOverlapAtEveryBoundary() {
+        // 1,200 characters without a sentence end or whitespace, default settings.
+        String text = "甲乙丙丁戊己庚辛壬癸".repeat(120);
+        List<Chunk> chunks = new MarkdownChunker(500, 80).chunk("d", 1, text);
+
+        assertThat(chunks).hasSizeGreaterThan(2);
+        assertThat(chunks).allSatisfy(c -> assertThat(c.text().length()).isLessThanOrEqualTo(500));
+        for (int i = 1; i < chunks.size(); i++) {
+            assertThat(chunks.get(i - 1).endOffset() - chunks.get(i).startOffset()).as("overlap at boundary " + i)
+                    .isEqualTo(80);
+        }
+        assertThat(chunks.getFirst().startOffset()).isZero();
+        assertThat(chunks.getLast().endOffset()).isEqualTo(text.length());
+    }
+
+    @Test
+    void longSentencesAlsoOverlapAtTheirBoundaries() {
+        String sentence = "本条所称冷链运输是指在运输全过程中使货物始终处于规定温度范围内的运输方式".repeat(5) + "。";
+        String text = "# 定义\n\n" + sentence.repeat(4);
+        List<Chunk> chunks = new MarkdownChunker(500, 80).chunk("d", 1, text);
+
+        assertThat(chunks).hasSizeGreaterThan(1);
+        for (int i = 1; i < chunks.size(); i++) {
+            assertThat(chunks.get(i).startOffset()).isLessThan(chunks.get(i - 1).endOffset());
+        }
+    }
+
+    @Test
     void emptyAndHeadingOnlyDocumentsHaveNoChunks() {
         assertThat(chunker.chunk("d", 1, "")).isEmpty();
         assertThat(chunker.chunk("d", 1, "# 标题\n\n## 小节\n   \n")).isEmpty();

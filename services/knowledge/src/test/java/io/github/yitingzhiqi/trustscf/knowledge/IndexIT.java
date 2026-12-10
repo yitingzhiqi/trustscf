@@ -223,6 +223,25 @@ class IndexIT extends ContainersIT {
     }
 
     @Test
+    void theIndexedVersionStaysSearchableUntilItsReplacementIsIndexed() {
+        post(contract(8600));
+        awaitIndex(1, "INDEXED");
+
+        model.fail(ModelClientException.Kind.UNAVAILABLE);
+        assertThat(post(contract(9100)).getStatusCode().value()).isEqualTo(201);
+        await().atMost(WAIT).until(() -> "MODEL_UNAVAILABLE".equals(error(index(2))));
+
+        assertThat(index(1).path("status").asString()).isEqualTo("INDEXED");
+        assertThat(esIds("8600")).as("v1 still answers while v2 waits").hasSize(1);
+        assertThat(milvusIds()).isEqualTo(ids(chunks(1)));
+
+        model.fail(null);
+        awaitIndex(2, "INDEXED");
+        assertThat(index(1).path("status").asString()).isEqualTo("SUPERSEDED");
+        assertThat(milvusIds()).isEqualTo(ids(chunks(2)));
+    }
+
+    @Test
     void aModelOutageKeepsTheVersionPendingUntilTheModelIsBack() {
         model.fail(ModelClientException.Kind.UNAVAILABLE);
         assertThat(post(contract(2)).getStatusCode().value()).isEqualTo(201);

@@ -12,11 +12,12 @@ import java.util.regex.Pattern;
  * settings always give the same chunks, so re-indexing overwrites rather than duplicates.
  *
  * <ol>
- *   <li>ATX headings ({@code #} to {@code ######}, outside fenced code) open sections; a chunk never spans two
+ *   <li>ATX headings ({@code #} to {@code ######}, outside fenced code; a fence closes only with the same
+ *       character, at least as many, and nothing after) open sections; a chunk never spans two
  *       sections and carries the heading path above it.</li>
  *   <li>Within a section, paragraphs (runs of non-blank lines) are packed greedily up to {@code maxChars}.</li>
- *   <li>A paragraph longer than {@code maxChars} is split after sentence ends (。！？；!?; or a line break), and a
- *       sentence still longer than that is cut hard.</li>
+ *   <li>A paragraph longer than {@code maxChars - overlapChars} is split after sentence ends (。！？；!?; or a
+ *       line break), and a sentence still longer than that is cut hard; the reserve leaves room for the overlap.</li>
  *   <li>When a section needs several chunks, each one after the first starts up to {@code overlapChars} before
  *       the end of the previous one, so a fact cut at a boundary is still whole in one of them.</li>
  * </ol>
@@ -27,7 +28,8 @@ import java.util.regex.Pattern;
 public class MarkdownChunker {
 
     private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,6})[ \\t]+(.*?)[ \\t]*#*[ \\t]*$");
-    private static final Pattern FENCE = Pattern.compile("^ {0,3}(```|~~~)");
+    /** Opening or closing code fence: three or more backticks or tildes; group 2 is what follows. */
+    private static final Pattern FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,})(.*)$");
     private static final String SENTENCE_ENDS = "。！？；!?;\n";
 
     private final int maxChars;
@@ -66,7 +68,7 @@ public class MarkdownChunker {
         List<Section> sections = new ArrayList<>();
         Deque<Heading> stack = new ArrayDeque<>();
         int bodyStart = 0;
-        boolean inFence = false;
+        String openFence = null;
         int pos = 0;
         while (pos < text.length()) {
             int eol = text.indexOf('\n', pos);
@@ -75,9 +77,18 @@ public class MarkdownChunker {
             if (line.endsWith("\r")) {
                 line = line.substring(0, line.length() - 1);
             }
-            if (FENCE.matcher(line).find()) {
-                inFence = !inFence;
-            } else if (!inFence) {
+            Matcher fence = FENCE.matcher(line);
+            if (openFence == null && fence.matches()
+                    && !(fence.group(1).charAt(0) == '`' && fence.group(2).indexOf('`') >= 0)) {
+                // A backtick fence's info string may not contain backticks (CommonMark 4.5).
+                openFence = fence.group(1);
+            } else if (openFence != null) {
+                // Only a fence of the same character, at least as long, with nothing after it closes the block.
+                if (fence.matches() && fence.group(1).charAt(0) == openFence.charAt(0)
+                        && fence.group(1).length() >= openFence.length() && fence.group(2).isBlank()) {
+                    openFence = null;
+                }
+            } else {
                 Matcher m = HEADING.matcher(line);
                 if (m.matches()) {
                     sections.add(new Section(path(stack), bodyStart, pos));
@@ -134,8 +145,16 @@ public class MarkdownChunker {
         return eol < 0 || eol > end ? end : eol;
     }
 
+    /**
+     * Longest unit: {@code maxChars - overlapChars}, so that the overlap carried from the previous chunk plus the
+     * next unit always fit in one chunk and every boundary inside a section really overlaps.
+     */
+    private int unitMax() {
+        return maxChars - overlapChars;
+    }
+
     private void split(String text, int start, int end, List<int[]> out) {
-        if (end - start <= maxChars) {
+        if (end - start <= unitMax()) {
             out.add(new int[] {start, end});
             return;
         }
@@ -155,10 +174,10 @@ public class MarkdownChunker {
             return;
         }
         int pos = trimmed[0];
-        while (trimmed[1] - pos > maxChars) {
-            int cut = pos + maxChars;
+        while (trimmed[1] - pos > unitMax()) {
+            int cut = pos + unitMax();
             if (Character.isLowSurrogate(text.charAt(cut))) {
-                cut--; // keep the pair together and stay within maxChars
+                cut--; // keep the pair together and stay within the limit
             }
             out.add(new int[] {pos, cut});
             pos = cut;
@@ -183,9 +202,12 @@ public class MarkdownChunker {
             chunks.add(trimmed);
             carriedStart = -1;
             if (j < units.size() && overlapChars > 0) {
-                int overlapStart = safeCut(text, Math.max(trimmed[0] + 1, end - overlapChars));
-                if (units.get(j)[1] - overlapStart <= maxChars && trim(text, overlapStart, end) != null) {
-                    carriedStart = trim(text, overlapStart, end)[0];
+                // As much of the overlap as fits with the next unit; units are short enough that normally all of it does.
+                int overlapStart = safeCut(text, Math.max(trimmed[0] + 1,
+                        Math.max(end - overlapChars, units.get(j)[1] - maxChars)));
+                int[] overlap = overlapStart < end ? trim(text, overlapStart, end) : null;
+                if (overlap != null) {
+                    carriedStart = overlap[0];
                 }
             }
             i = j;

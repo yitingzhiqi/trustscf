@@ -39,7 +39,7 @@ public record IndexProperties(@DefaultValue("dev") String env, @DefaultValue Chu
      *                   it builds a new collection instead of mixing vector sizes
      * @param sliceSize chunks embedded and written per step; the lease is renewed after each step
      */
-    public record Embedding(@DefaultValue("1024") int dimensions, @DefaultValue("50") int sliceSize) {
+    public record Embedding(@DefaultValue("1024") int dimensions, @DefaultValue("20") int sliceSize) {
     }
 
     /**
@@ -77,11 +77,12 @@ public record IndexProperties(@DefaultValue("dev") String env, @DefaultValue Chu
      * The background indexer (same outbox pattern as anchoring, ADR-0015).
      *
      * @param lease how long one indexer owns a version; renewed after every slice, so it only has to cover one
+     *              slice (two model requests of up to 60 s each, with retries) plus the writes
      * @param maxBackoff upper bound of the wait between attempts; model, Milvus and Elasticsearch outages all
      *                   retry until they recover
      */
     public record Dispatch(@DefaultValue("true") boolean enabled, @DefaultValue("2s") Duration pollInterval,
-            @DefaultValue("5") int batchSize, @DefaultValue("2m") Duration lease,
+            @DefaultValue("5") int batchSize, @DefaultValue("5m") Duration lease,
             @DefaultValue("2s") Duration initialBackoff, @DefaultValue("5m") Duration maxBackoff) {
     }
 }

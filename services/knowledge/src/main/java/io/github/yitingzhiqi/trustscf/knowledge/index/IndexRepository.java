@@ -10,8 +10,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 /**
- * The index columns of {@code kn_document_version} (V2). Every state change is a conditional update on
- * {@code index_status = 'PENDING'}, so a version that another indexer already finished is never moved back.
+ * The index columns of {@code kn_document_version} (V2). Every state change of an indexer is a conditional
+ * update on {@code index_status = 'PENDING'} and on its lease token, so an indexer that lost its lease cannot
+ * move a version that another indexer took over or finished.
  */
 @Repository
 public class IndexRepository {
@@ -53,91 +54,123 @@ public class IndexRepository {
                 .list();
     }
 
-    /** Takes the lease on a due PENDING version. Exactly one of several concurrent callers gets true. */
-    public boolean claim(long id, Instant now, Instant leaseUntil) {
+    /**
+     * Takes the lease on a due PENDING version under a fresh {@code token}. Exactly one of several concurrent
+     * callers gets true; every later change of this indexer passes the token and fails once someone else took over.
+     */
+    public boolean claim(long id, Instant now, Instant leaseUntil, String token) {
         return jdbc.sql("""
-                UPDATE kn_document_version SET index_next_at = :leaseUntil
+                UPDATE kn_document_version SET index_next_at = :leaseUntil, index_lease = :token
                  WHERE id = :id AND index_status = 'PENDING' AND index_next_at <= :now""")
                 .param("id", id)
                 .param("now", Timestamp.from(now))
                 .param("leaseUntil", Timestamp.from(leaseUntil))
+                .param("token", token)
                 .update() == 1;
     }
 
-    /** Extends a held lease after each slice; false when the version is no longer PENDING. */
-    public boolean renewLease(long id, Instant leaseUntil) {
+    /** Extends the lease after each slice; false when this indexer no longer holds it. */
+    public boolean renewLease(long id, String token, Instant leaseUntil) {
         return jdbc.sql("""
                 UPDATE kn_document_version SET index_next_at = :leaseUntil
-                 WHERE id = :id AND index_status = 'PENDING'""")
+                 WHERE id = :id AND index_status = 'PENDING' AND index_lease = :token""")
                 .param("id", id)
+                .param("token", token)
                 .param("leaseUntil", Timestamp.from(leaseUntil))
                 .update() == 1;
     }
 
     /**
-     * True when the document has a version newer than {@code version} that is or will be indexed (anything but
-     * FAILED): then this version must not stay searchable.
+     * Locks every version row of the document until the surrounding transaction ends, so that publishing one
+     * version and removing another never interleave. Must run inside a transaction.
      */
-    public boolean hasNewerVersion(String docId, int version) {
+    public void lockDocument(String docId) {
+        jdbc.sql("SELECT id FROM kn_document_version WHERE doc_id = :docId ORDER BY id FOR UPDATE")
+                .param("docId", docId)
+                .query(Long.class)
+                .list();
+    }
+
+    /** True while this indexer still holds the lease of a PENDING version. */
+    public boolean holdsLease(long id, String token) {
         return jdbc.sql("""
                 SELECT COUNT(*) FROM kn_document_version
-                 WHERE doc_id = :docId AND version > :version AND index_status <> 'FAILED'""")
+                 WHERE id = :id AND index_status = 'PENDING' AND index_lease = :token""")
+                .param("id", id)
+                .param("token", token)
+                .query(Integer.class)
+                .single() == 1;
+    }
+
+    /** True when a version newer than {@code version} is INDEXED: then this version must not be searchable. */
+    public boolean hasNewerIndexed(String docId, int version) {
+        return jdbc.sql("""
+                SELECT COUNT(*) FROM kn_document_version
+                 WHERE doc_id = :docId AND version > :version AND index_status = 'INDEXED'""")
                 .param("docId", docId)
                 .param("version", version)
                 .query(Integer.class)
                 .single() > 0;
     }
 
-    public void markIndexed(long id, int attempts, int chunks, Instant now) {
+    public void markIndexed(long id, String token, int attempts, int chunks, Instant now) {
         jdbc.sql("""
                 UPDATE kn_document_version
                    SET index_status = 'INDEXED', index_attempts = :attempts, index_error = NULL,
-                       index_chunks = :chunks, indexed_at = :now
-                 WHERE id = :id AND index_status = 'PENDING'""")
+                       index_chunks = :chunks, indexed_at = :now, index_lease = NULL
+                 WHERE id = :id AND index_status = 'PENDING' AND index_lease = :token""")
                 .param("id", id)
+                .param("token", token)
                 .param("attempts", attempts)
                 .param("chunks", chunks)
                 .param("now", Timestamp.from(now))
                 .update();
     }
 
-    /** This version is overtaken by a newer one; from PENDING (skipped) or INDEXED (chunks removed). */
-    public void markSuperseded(long id, int attempts) {
+    /** A newer version is INDEXED, so this one is not searchable. */
+    public void markSuperseded(long id, String token, int attempts) {
         jdbc.sql("""
-                UPDATE kn_document_version SET index_status = 'SUPERSEDED', index_attempts = :attempts
-                 WHERE id = :id AND index_status IN ('PENDING', 'INDEXED')""")
+                UPDATE kn_document_version
+                   SET index_status = 'SUPERSEDED', index_attempts = :attempts, index_lease = NULL
+                 WHERE id = :id AND index_status = 'PENDING' AND index_lease = :token""")
                 .param("id", id)
+                .param("token", token)
                 .param("attempts", attempts)
                 .update();
     }
 
-    /** After {@code version} is indexed, every older INDEXED or PENDING version of the document is superseded. */
-    public int supersedeOlder(String docId, int version) {
+    /**
+     * After {@code version} is INDEXED, older INDEXED versions are SUPERSEDED. Older PENDING versions stay
+     * PENDING: when they run they find the newer INDEXED one, remove anything they wrote and supersede themselves.
+     */
+    public int supersedeOlderIndexed(String docId, int version) {
         return jdbc.sql("""
                 UPDATE kn_document_version SET index_status = 'SUPERSEDED'
-                 WHERE doc_id = :docId AND version < :version AND index_status IN ('PENDING', 'INDEXED')""")
+                 WHERE doc_id = :docId AND version < :version AND index_status = 'INDEXED'""")
                 .param("docId", docId)
                 .param("version", version)
                 .update();
     }
 
-    public void markFailed(long id, int attempts, String errorCode) {
+    public void markFailed(long id, String token, int attempts, String errorCode) {
         jdbc.sql("""
                 UPDATE kn_document_version
-                   SET index_status = 'FAILED', index_attempts = :attempts, index_error = :error
-                 WHERE id = :id AND index_status = 'PENDING'""")
+                   SET index_status = 'FAILED', index_attempts = :attempts, index_error = :error, index_lease = NULL
+                 WHERE id = :id AND index_status = 'PENDING' AND index_lease = :token""")
                 .param("id", id)
+                .param("token", token)
                 .param("attempts", attempts)
                 .param("error", truncate(errorCode))
                 .update();
     }
 
-    public void markRetry(long id, int attempts, Instant nextAt, String errorCode) {
+    public void markRetry(long id, String token, int attempts, Instant nextAt, String errorCode) {
         jdbc.sql("""
                 UPDATE kn_document_version
-                   SET index_attempts = :attempts, index_next_at = :nextAt, index_error = :error
-                 WHERE id = :id AND index_status = 'PENDING'""")
+                   SET index_attempts = :attempts, index_next_at = :nextAt, index_error = :error, index_lease = NULL
+                 WHERE id = :id AND index_status = 'PENDING' AND index_lease = :token""")
                 .param("id", id)
+                .param("token", token)
                 .param("attempts", attempts)
                 .param("nextAt", Timestamp.from(nextAt))
                 .param("error", truncate(errorCode))

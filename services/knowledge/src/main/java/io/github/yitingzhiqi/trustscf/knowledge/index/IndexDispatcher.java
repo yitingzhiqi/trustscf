@@ -15,24 +15,30 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * Chunks, embeds and indexes PENDING versions (T204, ADR-0016). Like anchoring, the version row is its own
- * outbox entry: an indexer claims it with a lease, works, and records INDEXED, SUPERSEDED, FAILED or the next
- * attempt. Every write is keyed by chunk id, so a crash or a second run only overwrites the same chunks.
+ * outbox entry: an indexer claims it with a lease under a random token, works, and records INDEXED,
+ * SUPERSEDED, FAILED or the next attempt. Renewal and every state change check the token, so an indexer whose
+ * lease expired cannot interfere with the one that took over. Every write is keyed by chunk id, so a crash or a
+ * second run only overwrites the same chunks.
  *
  * <p>Steps for one version:
  * <ol>
- *   <li>Skip it (SUPERSEDED) if the document already has a newer version that is or will be indexed.</li>
+ *   <li>If a newer version of the document is already INDEXED, this one is SUPERSEDED (anything it wrote before
+ *       is removed).</li>
  *   <li>Read the original from S3 and check its SHA-256 against the recorded hash: a missing or altered original
  *       is FAILED and never indexed, so answers can only quote what is anchored on chain.</li>
  *   <li>Chunk it, then per slice: embed through {@link ModelClient}, write to every {@link ChunkStore}, renew
- *       the lease.</li>
- *   <li>Remove left-over chunks of this version and every chunk of older versions.</li>
- *   <li>Check once more for a newer version (it may have been imported meanwhile): if there is one, remove this
- *       version's chunks again and mark it SUPERSEDED; otherwise mark it INDEXED and older ones SUPERSEDED.</li>
+ *       the lease. A lost lease stops the indexer without touching anything.</li>
+ *   <li>Publish under a lock on the document's rows: if a newer version got INDEXED meanwhile, remove this
+ *       version's chunks and supersede it; otherwise remove left-over chunks of this version and all chunks of
+ *       older versions, mark it INDEXED and older INDEXED versions SUPERSEDED. So a document always keeps its last
+ *       indexed version searchable until a newer one is completely written.</li>
  * </ol>
  *
  * <p>Model, Milvus, Elasticsearch and S3 outages leave the version PENDING with exponential backoff; they never
@@ -53,10 +59,11 @@ public class IndexDispatcher {
     private final Duration lease;
     private final AnchorBackoff backoff;
     private final Clock clock;
+    private final TransactionOperations tx;
 
     public IndexDispatcher(IndexRepository index, DocumentRepository versions, ObjectStore originals,
             ModelClient model, List<ChunkStore> stores, MarkdownChunker chunker, int dimensions, int sliceSize,
-            Duration lease, Duration initialBackoff, Duration maxBackoff, Clock clock) {
+            Duration lease, Duration initialBackoff, Duration maxBackoff, Clock clock, TransactionOperations tx) {
         if (sliceSize < 1) {
             throw new IllegalArgumentException("sliceSize must be positive");
         }
@@ -71,6 +78,7 @@ public class IndexDispatcher {
         this.lease = lease;
         this.backoff = new AnchorBackoff(initialBackoff, maxBackoff);
         this.clock = clock;
+        this.tx = tx;
     }
 
     /** Indexes up to {@code limit} due versions; returns how many were due. */
@@ -85,42 +93,43 @@ public class IndexDispatcher {
     /** Indexes one version if it is still PENDING and due, and returns its state afterwards. */
     public IndexState index(IndexState state) {
         Instant now = clock.instant();
-        if (!index.claim(state.versionId(), now, now.plus(lease))) {
+        String token = UUID.randomUUID().toString();
+        if (!index.claim(state.versionId(), now, now.plus(lease), token)) {
             return current(state);
         }
         int attempt = state.attempts() + 1;
         try {
-            run(state, attempt);
+            run(state, token, attempt);
         } catch (ModelClientException e) {
-            retry(state, attempt, "MODEL_" + e.kind().name(), e.getMessage());
+            retry(state, token, attempt, "MODEL_" + e.kind().name(), e.getMessage());
         } catch (IndexUnavailableException e) {
-            retry(state, attempt, e.errorCode(), e.getMessage());
+            retry(state, token, attempt, e.errorCode(), e.getMessage());
         } catch (StorageUnavailableException e) {
-            retry(state, attempt, "STORAGE_UNAVAILABLE", e.getMessage());
+            retry(state, token, attempt, "STORAGE_UNAVAILABLE", e.getMessage());
         } catch (RuntimeException e) {
             log.error("Indexing document {} v{} failed unexpectedly", state.docId(), state.version(), e);
-            retry(state, attempt, "INDEX_ERROR", e.getClass().getSimpleName());
+            retry(state, token, attempt, "INDEX_ERROR", e.getClass().getSimpleName());
         }
         return current(state);
     }
 
-    private void run(IndexState state, int attempt) {
+    private void run(IndexState state, String token, int attempt) {
         String docId = state.docId();
         int version = state.version();
-        if (index.hasNewerVersion(docId, version)) {
-            index.markSuperseded(state.versionId(), attempt);
-            log.info("Document {} v{} skipped: a newer version is indexed instead", docId, version);
+        if (index.hasNewerIndexed(docId, version)) {
+            // Fast path; supersede() checks again under the document lock.
+            locked(docId, () -> supersede(state, token, attempt));
             return;
         }
         DocumentVersion v = versions.findById(state.versionId()).orElseThrow();
         Optional<byte[]> original = originals.get(v.objectKey());
         if (original.isEmpty()) {
-            index.markFailed(state.versionId(), attempt, "ORIGINAL_MISSING");
+            index.markFailed(state.versionId(), token, attempt, "ORIGINAL_MISSING");
             log.warn("Document {} v{} not indexed: the original is missing from the object store", docId, version);
             return;
         }
         if (!Digest.sha256(original.get()).toHex().equals(v.contentHash())) {
-            index.markFailed(state.versionId(), attempt, "CONTENT_MISMATCH");
+            index.markFailed(state.versionId(), token, attempt, "CONTENT_MISMATCH");
             log.warn("Document {} v{} not indexed: the original no longer matches its recorded hash", docId, version);
             return;
         }
@@ -136,26 +145,63 @@ public class IndexDispatcher {
             for (ChunkStore store : stores) {
                 store.upsert(batch);
             }
-            if (!index.renewLease(state.versionId(), clock.instant().plus(lease))) {
-                // A newer version superseded this one meanwhile; take back what was written.
-                deleteVersion(docId, version);
+            if (!index.renewLease(state.versionId(), token, clock.instant().plus(lease))) {
+                // Another indexer took over after our lease expired. What we wrote are the same chunks under the
+                // same ids as it writes; it publishes or removes them, we must not touch anything.
+                log.warn("Document {} v{}: lease lost while indexing; leaving it to the indexer that took over",
+                        docId, version);
                 return;
             }
         }
-        for (ChunkStore store : stores) {
-            store.deleteFromSeq(docId, version, chunks.size());
-            store.deleteOlderThan(docId, version);
-        }
-        if (index.hasNewerVersion(docId, version)) {
-            deleteVersion(docId, version);
-            index.markSuperseded(state.versionId(), attempt);
-            log.info("Document {} v{} overtaken by a newer version while indexing; removed", docId, version);
+        locked(docId, () -> publish(state, token, attempt, chunks.size()));
+    }
+
+    /**
+     * Runs {@code step} in a transaction that holds the row locks of every version of the document, so that
+     * publishing this version and superseding or removing another never interleave (ADR-0016). Store calls inside
+     * it are idempotent deletes; when one fails the transaction rolls back and the version is retried.
+     */
+    private void locked(String docId, Runnable step) {
+        tx.executeWithoutResult(status -> {
+            index.lockDocument(docId);
+            step.run();
+        });
+    }
+
+    /** Under the document lock: makes this version the searchable one, or supersedes it. */
+    private void publish(IndexState state, String token, int attempt, int chunkCount) {
+        String docId = state.docId();
+        int version = state.version();
+        if (!index.holdsLease(state.versionId(), token)) {
+            log.warn("Document {} v{}: lease lost before publishing; leaving it to the indexer that took over", docId,
+                    version);
             return;
         }
-        index.markIndexed(state.versionId(), attempt, chunks.size(), clock.instant());
-        int superseded = index.supersedeOlder(docId, version);
-        log.info("Document {} v{} indexed: {} chunks; {} older version(s) superseded", docId, version, chunks.size(),
+        if (index.hasNewerIndexed(docId, version)) {
+            supersede(state, token, attempt);
+            return;
+        }
+        // Only now, with this version's chunks complete, does the previous version stop being searchable.
+        for (ChunkStore store : stores) {
+            store.deleteFromSeq(docId, version, chunkCount);
+            store.deleteOlderThan(docId, version);
+        }
+        index.markIndexed(state.versionId(), token, attempt, chunkCount, clock.instant());
+        int superseded = index.supersedeOlderIndexed(docId, version);
+        log.info("Document {} v{} indexed: {} chunks; {} older version(s) superseded", docId, version, chunkCount,
                 superseded);
+    }
+
+    /** Under the document lock: a newer version is INDEXED, so this one's chunks go (if any were written). */
+    private void supersede(IndexState state, String token, int attempt) {
+        if (!index.holdsLease(state.versionId(), token) || !index.hasNewerIndexed(state.docId(), state.version())) {
+            return;
+        }
+        for (ChunkStore store : stores) {
+            store.deleteVersion(state.docId(), state.version());
+        }
+        index.markSuperseded(state.versionId(), token, attempt);
+        log.info("Document {} v{} superseded: a newer version is indexed", state.docId(), state.version());
     }
 
     /**
@@ -172,15 +218,9 @@ public class IndexDispatcher {
         return context + "\n" + c.text();
     }
 
-    private void deleteVersion(String docId, int version) {
-        for (ChunkStore store : stores) {
-            store.deleteVersion(docId, version);
-        }
-    }
-
-    private void retry(IndexState state, int attempt, String code, String message) {
+    private void retry(IndexState state, String token, int attempt, String code, String message) {
         Instant next = clock.instant().plus(backoff.after(attempt));
-        index.markRetry(state.versionId(), attempt, next, code);
+        index.markRetry(state.versionId(), token, attempt, next, code);
         log.warn("Indexing document {} v{} failed ({}), attempt {}; next try at {}: {}", state.docId(),
                 state.version(), code, attempt, next, message);
     }

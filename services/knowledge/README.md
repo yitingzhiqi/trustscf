@@ -54,16 +54,19 @@ Rules (ADR-0015):
 Every stored version is picked up by a background indexer (the version row is its outbox entry, claimed with
 a lease, retried with exponential backoff):
 
-1. Skipped as `SUPERSEDED` if the document already has a newer version that is or will be indexed.
+1. Skipped as `SUPERSEDED` (removing anything it wrote before) if a newer version is already `INDEXED`.
 2. The original is read from S3 and its SHA-256 checked against the recorded hash; missing or altered
    originals end as `FAILED` (`ORIGINAL_MISSING` / `CONTENT_MISMATCH`) and are never indexed.
 3. Markdown headings open sections; paragraphs are packed into chunks of at most 500 characters, long ones
    split after sentence ends, with an 80-character overlap inside a section. `text` is exactly
    `original.substring(startOffset, endOffset)`.
-4. Per slice of 50 chunks: `ModelClient.embed` (title / heading path + text, 1024 dimensions), then both
-   stores, keyed by `chunkId = <docId>:v<version>:<seq>` (Milvus upsert, ES `_id`), then the lease is renewed.
-5. Left-over chunks of this version and all chunks of older versions are deleted; the version becomes
-   `INDEXED` and older ones `SUPERSEDED`. Only the latest version of a document is searchable.
+4. Per slice of 20 chunks: `ModelClient.embed` (title / heading path + text, 1024 dimensions), then both
+   stores, keyed by `chunkId = <docId>:v<version>:<seq>` (Milvus upsert, ES `_id`), then the lease (claimed
+   under a random token) is renewed. An indexer that lost its lease stops without deleting anything.
+5. Publishing, under a row lock on all versions of the document: if a newer version got `INDEXED` meanwhile,
+   this version's chunks are deleted and it is `SUPERSEDED`; otherwise left-over chunks of this version and
+   all chunks of older versions are deleted, the version becomes `INDEXED` and older `INDEXED` ones
+   `SUPERSEDED`. A document keeps its last indexed version searchable until a newer one is fully written.
 
 | Store | Name | Content |
 |---|---|---|
@@ -88,7 +91,7 @@ imports are never refused because of them.
 | `ELASTICSEARCH_URL`, `ELASTICSEARCH_USERNAME`, `ELASTIC_PASSWORD` | e.g. `http://elasticsearch:9200`, user `elastic` (default); URL required |
 | `TRUSTSCF_DASHSCOPE_API_KEY` | embedding model key (ADR-0014); without it versions wait as `PENDING` / `MODEL_NOT_CONFIGURED` |
 | `TRUSTSCF_ENV` | prefix of the index and collection names, default `dev` |
-| `trustscf.knowledge.index.*` | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `embedding.dimensions` (1024), `embedding.slice-size` (50), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (2m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m) |
+| `trustscf.knowledge.index.*` | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `embedding.dimensions` (1024), `embedding.slice-size` (20), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (5m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m) |
 
 Readiness checks the database only: a ledger outage leaves versions `PENDING`, an S3 outage fails single calls,
 and model, Milvus or Elasticsearch outages leave versions index `PENDING`.
