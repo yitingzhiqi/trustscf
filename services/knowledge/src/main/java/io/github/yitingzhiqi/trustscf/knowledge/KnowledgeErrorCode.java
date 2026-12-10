@@ -13,7 +13,9 @@ public enum KnowledgeErrorCode implements ErrorCode {
     /** Concurrent imports of different contents kept taking the next version number; retry. */
     VERSION_CONTENDED(409, "Another version of this document was being imported at the same time; retry"),
     STORAGE_UNAVAILABLE(503, "The object store could not be reached; retry later"),
-    LEDGER_UNAVAILABLE(503, "The ledger could not be asked; retry later");
+    LEDGER_UNAVAILABLE(503, "The ledger could not be asked; retry later"),
+    /** Elasticsearch holds the chunk text: without it a search has nothing to return (T205). */
+    SEARCH_UNAVAILABLE(503, "The keyword index could not be reached; retry later");
 
     private final int httpStatus;
     private final String defaultMessage;

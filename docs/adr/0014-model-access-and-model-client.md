@@ -37,6 +37,8 @@ P2 起业务代码要调模型（RAG 问答、向量化，P3 风控 Agent）。A
 - 日志：每次调用一行，记厂商、模型、耗时、token 数；不记提示词和回答（AGENTS.md 第 7 节）。
 - 超时默认 60 秒。连接由 SDK 的 OkHttp 连接池复用；从美国访问百炼北京节点仅 TLS 握手就约 1 秒（T201 实测），所以不要每次调用新建客户端。
 
+- 补充（2026-12-10，T205，ADR-0007）：接口增加 `ModelClient.rerank(RerankRequest)`，千问 `qwen3-rerank`，经百炼 OpenAI 风格接口 `/compatible-api/v1/reranks`。Spring AI 没有重排模型，用 JDK `HttpClient` 直接调（显式走 JVM 代理设置）；错误映射与不记正文的规则同上，不重试，超时 10 秒。
+
 ## 后果
 
 - 业务服务只加 `common-ai` 依赖、注入 `ModelClient`，不直接依赖 Spring AI 或厂商 SDK。P4 引入 llm-gateway 时换一个 `ModelClient` 实现（自动配置带 `@ConditionalOnMissingBean`），调用方不改。

@@ -80,6 +80,11 @@ final class ErrorTranslator {
 
     private static ModelClientException byStatus(ModelProvider provider, int status, Throwable source,
             Throwable cause) {
+        return forStatus(provider, status, source.getClass().getSimpleName(), cause);
+    }
+
+    /** Maps an HTTP status to a {@link Kind}; {@code detail} must not contain anything the vendor sent back. */
+    static ModelClientException forStatus(ModelProvider provider, int status, String detail, Throwable cause) {
         Kind kind;
         if (status == 401 || status == 403) {
             kind = Kind.AUTH;
@@ -90,6 +95,6 @@ final class ErrorTranslator {
         } else {
             kind = Kind.BAD_REQUEST;
         }
-        return new ModelClientException(kind, provider, status, source.getClass().getSimpleName(), cause);
+        return new ModelClientException(kind, provider, status, detail, cause);
     }
 }

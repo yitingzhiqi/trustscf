@@ -1,0 +1,435 @@
+package io.github.yitingzhiqi.trustscf.knowledge.search;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+
+import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException.Kind;
+import io.github.yitingzhiqi.trustscf.knowledge.FakeModelClient;
+import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentType;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexUnavailableException;
+import io.github.yitingzhiqi.trustscf.knowledge.search.SearchResult.Degradation;
+import io.github.yitingzhiqi.trustscf.knowledge.search.SearchResult.Stage;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class HybridSearchServiceTest {
+
+    private final FakeModelClient model = new FakeModelClient();
+    private final FakeVectors vectors = new FakeVectors();
+    private final FakeKeywords keywords = new FakeKeywords();
+    private final Map<String, Integer> indexed = new HashMap<>();
+    private final List<Set<String>> indexedQueries = new ArrayList<>();
+    private HybridSearchService service;
+
+    @BeforeEach
+    void setUp() {
+        service = service(true, Duration.ofSeconds(5));
+    }
+
+    @AfterEach
+    void tearDown() {
+        service.close();
+    }
+
+    private HybridSearchService service(boolean rerank, Duration vectorTimeout) {
+        SearchProperties props = new SearchProperties(30, 60, 5, 20, 500, vectorTimeout,
+                new SearchProperties.Rerank(rerank, 20));
+        return new HybridSearchService(vectors, keywords, ids -> {
+            indexedQueries.add(Set.copyOf(ids));
+            Map<String, Integer> out = new HashMap<>(indexed);
+            out.keySet().retainAll(ids);
+            return out;
+        }, model, props, 64);
+    }
+
+    private static StoredChunk chunk(String docId, int version, int seq, String text) {
+        return new StoredChunk(docId + ":v" + version + ":" + seq, docId, version, seq, "CONTRACT", "hash-" + version,
+                "采购合同", "第" + seq + "条", text, seq * 100, seq * 100 + text.length());
+    }
+
+    private static List<String> ids(SearchResult r) {
+        return r.hits().stream().map(SearchHit::chunkId).toList();
+    }
+
+    // ---- fusion, fence, rerank ------------------------------------------------------------------
+
+    @Test
+    void fusesBothSidesAndReranksTheFusedList() {
+        StoredChunk pay = chunk("c1", 1, 2, "付款期限：验收合格后 30 日内付款");
+        StoredChunk temp = chunk("c1", 1, 3, "运输途中温度 2 至 8 摄氏度");
+        StoredChunk law = chunk("c1", 1, 4, "争议由合同签订地法院管辖");
+        indexed.put("c1", 1);
+        vectors.hits(temp, law, pay);
+        keywords.hits(pay, temp);
+        keywords.store(pay, temp, law);
+
+        SearchResult r = service.search("付款期限是多久", 3, SearchFilter.NONE);
+
+        assertThat(r.reranked()).isTrue();
+        assertThat(r.degraded()).isEmpty();
+        assertThat(r.staleDropped()).isZero();
+        // RRF alone would put temp first (1st + 2nd); the reranker moves the payment clause up.
+        assertThat(ids(r).getFirst()).isEqualTo(pay.chunkId());
+        SearchHit first = r.hits().getFirst();
+        assertThat(first.rank()).isEqualTo(1);
+        assertThat(first.vectorRank()).isEqualTo(3);
+        assertThat(first.keywordRank()).isEqualTo(1);
+        assertThat(first.rerankScore()).isPositive();
+        assertThat(first.rrfScore()).isEqualTo(1.0 / 63 + 1.0 / 61);
+        assertThat(first.text()).isEqualTo(pay.text());
+        assertThat(first.contentHash()).isEqualTo("hash-1");
+        assertThat(first.section()).isEqualTo("第2条");
+        assertThat(r.hits()).extracting(SearchHit::rank).containsExactly(1, 2, 3);
+        assertThat(keywords.fetched).containsExactly(law.chunkId()); // only the vector-only hit is fetched
+    }
+
+    @Test
+    void withoutRerankTheRrfOrderIsKept() {
+        try (HybridSearchService plain = service(false, Duration.ofSeconds(5))) {
+            StoredChunk a = chunk("c1", 1, 0, "甲");
+            StoredChunk b = chunk("c1", 1, 1, "乙");
+            StoredChunk c = chunk("c1", 1, 2, "丙");
+            indexed.put("c1", 1);
+            vectors.hits(b, a);
+            keywords.hits(b, c);
+            keywords.store(a, b, c);
+
+            SearchResult r = plain.search("乙", 2, SearchFilter.NONE);
+
+            assertThat(r.reranked()).isFalse();
+            assertThat(r.degraded()).isEmpty();
+            assertThat(ids(r)).containsExactly(b.chunkId(), a.chunkId());
+            assertThat(r.hits()).allSatisfy(h -> assertThat(h.rerankScore()).isNull());
+            assertThat(model.rerankCalls()).isZero();
+        }
+    }
+
+    @Test
+    void chunksOfVersionsThatAreNoLongerIndexedAreDropped() {
+        StoredChunk ghost = chunk("c1", 1, 0, "旧版单价 8600 元");
+        StoredChunk current = chunk("c1", 2, 0, "新版单价 9100 元");
+        StoredChunk unindexed = chunk("c2", 1, 0, "单价待定");
+        indexed.put("c1", 2); // c2 has no INDEXED version at all
+        vectors.hits(ghost, current, unindexed);
+        keywords.hits(ghost, unindexed, current);
+        keywords.store(ghost, current, unindexed);
+
+        SearchResult r = service.search("单价", 5, SearchFilter.NONE);
+
+        assertThat(ids(r)).containsExactly(current.chunkId());
+        assertThat(r.staleDropped()).isEqualTo(2);
+        assertThat(indexedQueries).containsExactly(Set.of("c1", "c2"));
+    }
+
+    @Test
+    void rerankSeesOnlyTheConfiguredWindowAndTopKIsRespected() {
+        List<StoredChunk> many = new ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            many.add(chunk("c1", 1, i, "条款 " + i));
+        }
+        indexed.put("c1", 1);
+        keywords.hits(many.toArray(StoredChunk[]::new));
+        keywords.store(many.toArray(StoredChunk[]::new));
+
+        SearchResult r = service.search("条款 25", 3, SearchFilter.NONE);
+
+        assertThat(r.hits()).hasSize(3);
+        // "条款 25" is 26th in BM25 order, outside the 20-chunk rerank window, so it cannot be returned.
+        assertThat(ids(r)).doesNotContain("c1:v1:25");
+        assertThat(model.rerankCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void theFilterReachesBothSides() {
+        SearchFilter filter = new SearchFilter(DocumentType.POLICY, List.of("p1"));
+        service.search("审批", 5, filter);
+        assertThat(vectors.lastFilter).isEqualTo(filter);
+        assertThat(keywords.lastFilter).isEqualTo(filter);
+        assertThat(vectors.lastLimit).isEqualTo(30);
+        assertThat(keywords.lastLimit).isEqualTo(30);
+        assertThat(vectors.lastVector).hasSize(64);
+    }
+
+    @Test
+    void nothingFoundIsAnEmptyAnswerWithoutModelOrDatabaseCalls() {
+        SearchResult r = service.search("不存在的内容", 5, SearchFilter.NONE);
+        assertThat(r.hits()).isEmpty();
+        assertThat(r.reranked()).isFalse();
+        assertThat(indexedQueries).isEmpty();
+        assertThat(model.rerankCalls()).isZero();
+    }
+
+    @Test
+    void aVectorOnlyHitMissingFromElasticsearchIsLeftOut() {
+        StoredChunk gone = chunk("c1", 1, 0, "刚被删除");
+        StoredChunk kept = chunk("c1", 1, 1, "仍然存在");
+        indexed.put("c1", 1);
+        vectors.hits(gone, kept);
+        keywords.hits(kept);
+        keywords.store(kept);
+
+        assertThat(ids(service.search("存在", 5, SearchFilter.NONE))).containsExactly(kept.chunkId());
+    }
+
+    // ---- degradation ----------------------------------------------------------------------------
+
+    @Test
+    void withoutAModelKeyItAnswersFromBm25Alone() {
+        StoredChunk pay = chunk("c1", 1, 0, "付款期限 30 日");
+        indexed.put("c1", 1);
+        vectors.hits(pay);
+        keywords.hits(pay);
+        keywords.store(pay);
+        model.fail(Kind.NOT_CONFIGURED);
+
+        SearchResult r = service.search("付款", 5, SearchFilter.NONE);
+
+        assertThat(ids(r)).containsExactly(pay.chunkId());
+        assertThat(r.hits().getFirst().vectorRank()).isNull();
+        assertThat(r.reranked()).isFalse();
+        assertThat(r.degraded()).containsExactly(new Degradation(Stage.VECTOR, "MODEL_NOT_CONFIGURED"),
+                new Degradation(Stage.RERANK, "MODEL_NOT_CONFIGURED"));
+        assertThat(vectors.calls).isZero();
+    }
+
+    @Test
+    void aMilvusOutageDegradesToBm25() {
+        StoredChunk pay = chunk("c1", 1, 0, "付款期限 30 日");
+        indexed.put("c1", 1);
+        keywords.hits(pay);
+        keywords.store(pay);
+        vectors.failure = new IndexUnavailableException("MILVUS_UNAVAILABLE", "down", null);
+
+        SearchResult r = service.search("付款", 5, SearchFilter.NONE);
+
+        assertThat(ids(r)).containsExactly(pay.chunkId());
+        assertThat(r.reranked()).isTrue();
+        assertThat(r.degraded()).containsExactly(new Degradation(Stage.VECTOR, "MILVUS_UNAVAILABLE"));
+    }
+
+    @Test
+    void aSlowVectorSideIsAbandonedAfterTheTimeout() {
+        try (HybridSearchService impatient = service(true, Duration.ofMillis(200))) {
+            StoredChunk pay = chunk("c1", 1, 0, "付款期限 30 日");
+            indexed.put("c1", 1);
+            keywords.hits(pay);
+            keywords.store(pay);
+            vectors.delay = Duration.ofSeconds(5);
+
+            long start = System.nanoTime();
+            SearchResult r = impatient.search("付款", 5, SearchFilter.NONE);
+
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
+            assertThat(ids(r)).containsExactly(pay.chunkId());
+            assertThat(r.degraded()).containsExactly(new Degradation(Stage.VECTOR, "TIMEOUT"));
+            // The abandoned task is interrupted, not left running (and calling the model) in the background.
+            await().atMost(Duration.ofSeconds(2)).until(() -> vectors.interrupted);
+        }
+    }
+
+    @Test
+    void aKeywordFailureCancelsTheVectorTask() {
+        vectors.delay = Duration.ofSeconds(5);
+        // Fail BM25 only once the vector task is really running, so there is a running task to cancel.
+        keywords.beforeSearch = () -> await().atMost(Duration.ofSeconds(2)).until(() -> vectors.sleeping);
+        keywords.searchFailure = new IndexUnavailableException("ELASTICSEARCH_UNAVAILABLE", "down", null);
+
+        assertThatThrownBy(() -> service.search("付款", 5, SearchFilter.NONE))
+                .isInstanceOf(SearchUnavailableException.class);
+        await().atMost(Duration.ofSeconds(2)).until(() -> vectors.interrupted);
+    }
+
+    @Test
+    void aMissingVectorOnlyHitIsReplacedByTheNextFusedHit() {
+        try (HybridSearchService plain = service(false, Duration.ofSeconds(5))) {
+            StoredChunk gone = chunk("c1", 1, 0, "刚被删除");
+            StoredChunk kept = chunk("c1", 1, 1, "仍然存在");
+            indexed.put("c1", 1);
+            vectors.hits(gone);
+            keywords.hits(kept);
+            keywords.store(kept);
+
+            // RRF ties at rank 1; "c1:v1:0" sorts first, has no text, and must not leave the answer empty.
+            SearchResult r = plain.search("存在", 1, SearchFilter.NONE);
+
+            assertThat(ids(r)).containsExactly(kept.chunkId());
+            assertThat(keywords.fetched).containsExactly(gone.chunkId());
+        }
+    }
+
+    @Test
+    void aRerankFailureKeepsTheRrfOrder() {
+        StoredChunk a = chunk("c1", 1, 0, "甲");
+        StoredChunk b = chunk("c1", 1, 1, "乙");
+        indexed.put("c1", 1);
+        vectors.hits(a, b);
+        keywords.hits(a, b);
+        keywords.store(a, b);
+        model.failRerank(Kind.RATE_LIMITED);
+
+        SearchResult r = service.search("乙", 5, SearchFilter.NONE);
+
+        assertThat(ids(r)).containsExactly(a.chunkId(), b.chunkId());
+        assertThat(r.reranked()).isFalse();
+        assertThat(r.degraded()).containsExactly(new Degradation(Stage.RERANK, "MODEL_RATE_LIMITED"));
+    }
+
+    @Test
+    void anElasticsearchOutageFailsTheSearch() {
+        keywords.searchFailure = new IndexUnavailableException("ELASTICSEARCH_UNAVAILABLE", "down", null);
+        assertThatThrownBy(() -> service.search("付款", 5, SearchFilter.NONE))
+                .isInstanceOf(SearchUnavailableException.class).hasMessageContaining("ELASTICSEARCH_UNAVAILABLE");
+    }
+
+    @Test
+    void aFailedChunkLookupFailsTheSearch() {
+        StoredChunk a = chunk("c1", 1, 0, "甲");
+        indexed.put("c1", 1);
+        vectors.hits(a);
+        keywords.fetchFailure = new IndexUnavailableException("ELASTICSEARCH_UNAVAILABLE", "down", null);
+
+        assertThatThrownBy(() -> service.search("甲", 5, SearchFilter.NONE))
+                .isInstanceOf(SearchUnavailableException.class);
+    }
+
+    // ---- validation -------------------------------------------------------------------------------
+
+    @Test
+    void badQueriesAndTopKAreRejected() {
+        assertThatThrownBy(() -> service.search(null, 5, SearchFilter.NONE)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.search("  ", 5, SearchFilter.NONE)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.search("长".repeat(501), 5, SearchFilter.NONE))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.search("q", 0, SearchFilter.NONE)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.search("q", 21, SearchFilter.NONE)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(service.search(" " + "长".repeat(500) + " ", 20, SearchFilter.NONE).hits()).isEmpty();
+        assertThat(keywords.lastQuery).isEqualTo("长".repeat(500));
+    }
+
+    @Test
+    void settingsAreChecked() {
+        var rerank = new SearchProperties.Rerank(true, 10);
+        assertThatThrownBy(() -> new SearchProperties(30, 60, 5, 20, 500, Duration.ofSeconds(1), rerank))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new SearchProperties(30, 0, 5, 20, 500, Duration.ofSeconds(1),
+                new SearchProperties.Rerank(false, 0))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new SearchProperties(30, 60, 5, 20, 500, Duration.ZERO,
+                new SearchProperties.Rerank(false, 0))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rerankTextCarriesTitleAndSection() {
+        assertThat(HybridSearchService.rerankText(chunk("c1", 1, 2, "正文"))).isEqualTo("采购合同 / 第2条\n正文");
+        assertThat(HybridSearchService.rerankText(new StoredChunk("x", "x", 1, 0, "OTHER", "h", "", "", "正文", 0, 2)))
+                .isEqualTo("正文");
+    }
+
+    // ---- fakes ------------------------------------------------------------------------------------
+
+    private static final class FakeVectors implements VectorSearch {
+        private List<VectorHit> hits = List.of();
+        volatile RuntimeException failure;
+        volatile Duration delay;
+        volatile boolean interrupted;
+        volatile boolean sleeping;
+        int calls;
+        SearchFilter lastFilter;
+        int lastLimit;
+        float[] lastVector;
+
+        void hits(StoredChunk... chunks) {
+            List<VectorHit> list = new ArrayList<>();
+            for (int i = 0; i < chunks.length; i++) {
+                list.add(new VectorHit(chunks[i].chunkId(), chunks[i].docId(), chunks[i].version(), 0.9 - i * 0.01));
+            }
+            hits = list;
+        }
+
+        @Override
+        public List<VectorHit> searchVectors(float[] vector, int limit, SearchFilter filter) {
+            calls++;
+            lastVector = vector;
+            lastLimit = limit;
+            lastFilter = filter;
+            if (delay != null) {
+                try {
+                    sleeping = true;
+                    Thread.sleep(delay);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                    Thread.currentThread().interrupt();
+                    throw new IndexUnavailableException("MILVUS_UNAVAILABLE", "interrupted", e);
+                }
+            }
+            if (failure != null) {
+                throw failure;
+            }
+            return hits;
+        }
+    }
+
+    private static final class FakeKeywords implements KeywordSearch {
+        private List<KeywordHit> hits = List.of();
+        private final Map<String, StoredChunk> store = new LinkedHashMap<>();
+        final List<String> fetched = new ArrayList<>();
+        RuntimeException searchFailure;
+        Runnable beforeSearch;
+        RuntimeException fetchFailure;
+        SearchFilter lastFilter;
+        int lastLimit;
+        String lastQuery;
+
+        void hits(StoredChunk... chunks) {
+            List<KeywordHit> list = new ArrayList<>();
+            for (int i = 0; i < chunks.length; i++) {
+                list.add(new KeywordHit(chunks[i], 10.0 - i));
+            }
+            hits = list;
+        }
+
+        void store(StoredChunk... chunks) {
+            for (StoredChunk c : chunks) {
+                store.put(c.chunkId(), c);
+            }
+        }
+
+        @Override
+        public List<KeywordHit> searchKeywords(String query, int limit, SearchFilter filter) {
+            lastQuery = query;
+            lastLimit = limit;
+            lastFilter = filter;
+            if (beforeSearch != null) {
+                beforeSearch.run();
+            }
+            if (searchFailure != null) {
+                throw searchFailure;
+            }
+            return hits;
+        }
+
+        @Override
+        public Map<String, StoredChunk> fetch(Collection<String> chunkIds) {
+            if (fetchFailure != null) {
+                throw fetchFailure;
+            }
+            fetched.addAll(chunkIds);
+            Map<String, StoredChunk> out = new LinkedHashMap<>();
+            chunkIds.forEach(id -> {
+                if (store.containsKey(id)) {
+                    out.put(id, store.get(id));
+                }
+            });
+            return out;
+        }
+    }
+}

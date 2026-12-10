@@ -4,7 +4,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -39,6 +42,26 @@ public class IndexRepository {
                 .param("id", id)
                 .query(IndexRepository::map)
                 .optional();
+    }
+
+    /**
+     * The searchable version of each document (T205): the newest INDEXED one. Normally there is exactly one,
+     * since publishing a version marks the older INDEXED one SUPERSEDED in the same transaction (ADR-0016).
+     */
+    public Map<String, Integer> indexedVersions(Collection<String> docIds) {
+        if (docIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> versions = new HashMap<>();
+        jdbc.sql("""
+                SELECT doc_id, MAX(version) AS version FROM kn_document_version
+                 WHERE index_status = 'INDEXED' AND doc_id IN (:docIds)
+                 GROUP BY doc_id""")
+                .param("docIds", List.copyOf(docIds))
+                .query(rs -> {
+                    versions.put(rs.getString("doc_id"), rs.getInt("version"));
+                });
+        return versions;
     }
 
     /** PENDING versions whose next attempt is due, oldest attempt time first. */

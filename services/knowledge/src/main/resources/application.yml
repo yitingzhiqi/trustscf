@@ -40,6 +40,18 @@ trustscf:
         url: ${ELASTICSEARCH_URL:}
         username: ${ELASTICSEARCH_USERNAME:elastic}
         password: ${ELASTIC_PASSWORD:}
+    search:
+      # Hybrid retrieval (T205, ADR-0007): each side returns this many candidates, fused with RRF (k = 60).
+      candidates: 30
+      rrf-k: 60
+      default-top-k: 5
+      max-top-k: 20
+      # Embedding plus Milvus must answer within this, or the search answers from BM25 alone.
+      vector-timeout: 10s
+      rerank:
+        # Qwen qwen3-rerank over the best fused chunks; without a key or on failure the RRF order is kept.
+        enabled: true
+        candidates: 20
 
 management:
   endpoint:
