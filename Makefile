@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify clean perf-jar perf-image perf-baseline ai-probe
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify dependency-scan clean perf-jar perf-image perf-baseline ai-probe
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -61,6 +61,10 @@ verify-flink: ## Flink job: compile, unit tests on a local MiniCluster, enforcer
 
 test-integration-flink: ## Flink job + Kafka/ClickHouse/SeaweedFS integration test (Testcontainers). Remote/CI only
 	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) verify
+
+dependency-scan: ## OWASP Dependency-Check on both builds; needs NVD_API_KEY, fails on CVSS >= 7
+	$(MVN) $(MVN_FLAGS) -Pdependency-scan verify -DskipTests
+	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) -Pdependency-scan verify -DskipTests
 
 # Recompute one IoT batch window from its original in S3 and compare with the root on chain (T104).
 # Needs TRUSTSCF_ENV, S3_* and TRUSTSCF_LEDGER_URL in the environment; build the jar first (make verify-flink).

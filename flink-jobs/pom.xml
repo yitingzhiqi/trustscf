@@ -344,4 +344,49 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!--
+      Dependency vulnerability scan (T009): OWASP Dependency-Check against the NVD. Not part of
+      `make verify-flink` because it needs an NVD API key and a local vulnerability database; run with
+      `make dependency-scan` (CI runs it on every build). Fails on CVSS >= 7.
+    -->
+    <profile>
+      <id>dependency-scan</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.owasp</groupId>
+            <artifactId>dependency-check-maven</artifactId>
+            <version>13.0.0</version>
+            <configuration>
+              <nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>
+              <failBuildOnCVSS>7</failBuildOnCVSS>
+              <formats>
+                <format>HTML</format>
+                <format>XML</format>
+              </formats>
+              <skipTestScope>true</skipTestScope>
+              <suppressionFiles>
+                <suppressionFile>${project.basedir}/../deploy/jenkins/dependency-check-suppressions.xml</suppressionFile>
+              </suppressionFiles>
+              <!-- Sonatype OSS Index now requires an account; NVD alone is the baseline. -->
+              <ossIndexAnalyzerEnabled>false</ossIndexAnalyzerEnabled>
+              <!-- No JavaScript or .NET in the build. -->
+              <nodeAuditAnalyzerEnabled>false</nodeAuditAnalyzerEnabled>
+              <retireJsAnalyzerEnabled>false</retireJsAnalyzerEnabled>
+              <assemblyAnalyzerEnabled>false</assemblyAnalyzerEnabled>
+            </configuration>
+            <executions>
+              <execution>
+                <goals>
+                  <goal>check</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
