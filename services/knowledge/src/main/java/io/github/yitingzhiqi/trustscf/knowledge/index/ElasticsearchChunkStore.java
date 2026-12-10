@@ -1,6 +1,12 @@
 package io.github.yitingzhiqi.trustscf.knowledge.index;
 
+import io.github.yitingzhiqi.trustscf.knowledge.search.KeywordHit;
+import io.github.yitingzhiqi.trustscf.knowledge.search.KeywordSearch;
+import io.github.yitingzhiqi.trustscf.knowledge.search.SearchFilter;
+import io.github.yitingzhiqi.trustscf.knowledge.search.StoredChunk;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
  * later means a new index and a re-index from the originals in S3. Every write uses
  * {@code refresh=wait_for}, so once a version is INDEXED its chunks are searchable.
  */
-public class ElasticsearchChunkStore implements ChunkStore {
+public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
 
     private static final Logger log = LoggerFactory.getLogger(ElasticsearchChunkStore.class);
     private static final String ERROR = "ELASTICSEARCH_UNAVAILABLE";
@@ -154,6 +160,62 @@ public class ElasticsearchChunkStore implements ChunkStore {
     @Override
     public void deleteVersion(String docId, int version) {
         deleteByQuery(List.of(term("doc_id", docId), term("version", version)));
+    }
+
+    /**
+     * BM25 over the chunk text, its section path and the document title (T205). {@code multi_match} treats the
+     * query as plain text, never as query syntax, so user input cannot change the query's shape. The title is
+     * weighted down because it is the same on every chunk of a document.
+     */
+    @Override
+    public List<KeywordHit> searchKeywords(String query, int limit, SearchFilter filter) {
+        ensureReady();
+        List<Map<String, Object>> filters = new ArrayList<>();
+        if (filter.docType() != null) {
+            filters.add(term("doc_type", filter.docType().name()));
+        }
+        if (!filter.docIds().isEmpty()) {
+            filters.add(Map.of("terms", Map.of("doc_id", filter.docIds())));
+        }
+        var multiMatch = Map.of("multi_match", Map.of("query", query, "fields", List.of("text", "section", "title^0.5")));
+        var body = Map.of("size", limit, "query", Map.of("bool", Map.of("must", multiMatch, "filter", filters)));
+        JsonNode response = send(() -> http.post().uri("/{index}/_search", index).body(body).retrieve()
+                .body(JsonNode.class));
+        List<KeywordHit> hits = new ArrayList<>();
+        if (response != null) {
+            for (JsonNode hit : response.path("hits").path("hits")) {
+                hits.add(new KeywordHit(chunk(hit.path("_source")), hit.path("_score").asDouble()));
+            }
+        }
+        return hits;
+    }
+
+    @Override
+    public Map<String, StoredChunk> fetch(Collection<String> chunkIds) {
+        Map<String, StoredChunk> found = new LinkedHashMap<>();
+        if (chunkIds.isEmpty()) {
+            return found;
+        }
+        ensureReady();
+        var body = Map.of("ids", List.copyOf(chunkIds));
+        JsonNode response = send(() -> http.post().uri("/{index}/_mget", index).body(body).retrieve()
+                .body(JsonNode.class));
+        if (response != null) {
+            for (JsonNode doc : response.path("docs")) {
+                if (doc.path("found").asBoolean(false)) {
+                    StoredChunk c = chunk(doc.path("_source"));
+                    found.put(c.chunkId(), c);
+                }
+            }
+        }
+        return found;
+    }
+
+    private static StoredChunk chunk(JsonNode s) {
+        return new StoredChunk(s.path("chunk_id").asString(), s.path("doc_id").asString(), s.path("version").asInt(),
+                s.path("seq").asInt(), s.path("doc_type").asString(), s.path("content_hash").asString(),
+                s.path("title").asString(), s.path("section").asString(), s.path("text").asString(),
+                s.path("start_offset").asInt(), s.path("end_offset").asInt());
     }
 
     private static Map<String, Object> term(String field, Object value) {

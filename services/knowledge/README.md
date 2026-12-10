@@ -3,8 +3,9 @@
 Document store for the P2 question answering (US-4). T203: each version's original goes to S3 (SeaweedFS),
 its SHA-256 is anchored through the ledger under `DOC:<docId>:v<version>`, and a version can be verified
 against the chain at any time. T204: each version is chunked, embedded and indexed in Milvus (vectors) and
-Elasticsearch (BM25) in the background. Retrieval (T205) and answers (T206) build on it. Design: ADR-0015,
-ADR-0016.
+Elasticsearch (BM25) in the background. T205: hybrid search over the latest indexed version of every
+document (vector + BM25, RRF fusion, model rerank). Answers (T206) build on it. Design: ADR-0015, ADR-0016,
+ADR-0007.
 
 ## API
 
@@ -49,6 +50,42 @@ Rules (ADR-0015):
 - The import needs S3: if it is down the answer is 503 `KNOWLEDGE.STORAGE_UNAVAILABLE` and nothing is stored.
 - Verification needs both; an outage answers 503, never a guess.
 
+## Search (T205, ADR-0007)
+
+`POST /api/knowledge/search` with a JSON body:
+
+| Field | Meaning |
+|---|---|
+| `query` | the question, 1 to 500 characters |
+| `topK` | results wanted, default 5, at most 20 |
+| `docType` | optional `CONTRACT`, `POLICY` or `OTHER` |
+| `docIds` | optional, at most 20 document ids |
+
+```bash
+curl -s localhost:8083/api/knowledge/search -H 'Content-Type: application/json' \
+  -d '{"query":"芒果合同的付款账期是多少","topK":3,"docType":"CONTRACT"}'
+```
+
+1. The query is embedded (`ModelClient.embed`) and searched in Milvus, while Elasticsearch runs BM25 over
+   text, section and title (title weighted 0.5); 30 candidates each, in parallel.
+2. Reciprocal Rank Fusion, `1/(60 + rank)` per list, merged by chunk id; ties by best single rank, then id.
+3. Version fence: only chunks of the version the database marks `INDEXED` survive (`staleDropped` counts the
+   rest, the ADR-0016 leftover case).
+4. The best 20 are reranked by `ModelClient.rerank` (Qwen `qwen3-rerank`) on "title / section + text";
+   the best `topK` are returned.
+
+The answer has `hits` (each with `rank`, `chunkId`, `docId`, `version`, `seq`, `docType`, `title`, `section`,
+`text`, `startOffset`/`endOffset` into the original, `contentHash`, `rrfScore`, `rerankScore`, `vectorRank`,
+`keywordRank`), `reranked`, `degraded` and `staleDropped`. Degradation, never silent:
+
+| Failure | Effect |
+|---|---|
+| no model key, model or Milvus down, vector side slower than `vector-timeout` | BM25 only; `degraded` has `{stage: VECTOR, reason: MODEL_NOT_CONFIGURED \| MODEL_UNAVAILABLE \| MILVUS_UNAVAILABLE \| TIMEOUT ...}` |
+| rerank fails or no key | RRF order, `reranked=false`, `degraded` has `{stage: RERANK, ...}` |
+| Elasticsearch down | 503 `KNOWLEDGE.SEARCH_UNAVAILABLE` (the chunk text lives only there) |
+
+Read-only and idempotent. The query text is never logged, only its length.
+
 ## Chunking and indexing (T204, ADR-0016)
 
 Every stored version is picked up by a background indexer (the version row is its outbox entry, claimed with
@@ -91,6 +128,7 @@ imports are never refused because of them.
 | `ELASTICSEARCH_URL`, `ELASTICSEARCH_USERNAME`, `ELASTIC_PASSWORD` | e.g. `http://elasticsearch:9200`, user `elastic` (default); URL required |
 | `TRUSTSCF_DASHSCOPE_API_KEY` | embedding model key (ADR-0014); without it versions wait as `PENDING` / `MODEL_NOT_CONFIGURED` |
 | `TRUSTSCF_ENV` | prefix of the index and collection names, default `dev` |
+| `trustscf.knowledge.search.*` | `candidates` (30), `rrf-k` (60), `default-top-k` (5), `max-top-k` (20), `max-query-chars` (500), `vector-timeout` (10s), `rerank.enabled` (true), `rerank.candidates` (20) |
 | `trustscf.knowledge.index.*` | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `embedding.dimensions` (1024), `embedding.slice-size` (20), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (5m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m) |
 
 Readiness checks the database only: a ledger outage leaves versions `PENDING`, an S3 outage fails single calls,
@@ -102,7 +140,7 @@ and model, Milvus or Elasticsearch outages leave versions index `PENDING`.
 SERVER_PORT=8083 make dev-run S=knowledge                    # throwaway MySQL, SeaweedFS, Milvus, ES; fake ledger
                                                               # and, without TRUSTSCF_DASHSCOPE_API_KEY, fake embeddings
 make doc-datagen ARGS="--knowledge-url http://localhost:8083"  # import synthetic documents
-make test-integration                                         # KnowledgeIT, IndexIT: + Milvus 2.6.27, ES 9.5.7
+make test-integration                                         # KnowledgeIT, IndexIT, SearchIT: + Milvus 2.6.27, ES 9.5.7
 ```
 
 Cloud sessions or remote hosts only, never a laptop (AGENTS.md 5.1); see `docs/cloud-debugging.md`.
