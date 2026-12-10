@@ -30,6 +30,7 @@
     <module>services</module>
     <module>tools/device-sim</module>
     <module>tools/recon-datagen</module>
+    <module>tools/doc-datagen</module>
     <module>tools/demo</module>
   </modules>
 
@@ -46,6 +47,8 @@
     <mybatis-plus.version>3.5.19</mybatis-plus.version>
     <!-- MQTT 5 client for iot-ingest and tools/device-sim (ADR-0011, T103) -->
     <hivemq-mqtt-client.version>1.4.2</hivemq-mqtt-client.version>
+    <!-- Plain S3 API client for SeaweedFS (knowledge, T203); same version as flink-jobs/pom.xml -->
+    <awssdk.version>2.60.1</awssdk.version>
 
     <!--
       Security overrides of versions managed by the Spring Boot parent (T009, make dependency-scan):
@@ -101,6 +104,13 @@
         <groupId>com.hivemq</groupId>
         <artifactId>hivemq-mqtt-client</artifactId>
         <version>${hivemq-mqtt-client.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>software.amazon.awssdk</groupId>
+        <artifactId>bom</artifactId>
+        <version>${awssdk.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
       </dependency>
     </dependencies>
   </dependencyManagement>

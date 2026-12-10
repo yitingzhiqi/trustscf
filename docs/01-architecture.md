@@ -10,7 +10,7 @@
 | scf-core | 订单、收货、应收账款、融资申请与状态机 | Spring Boot、MyBatis-Plus | MySQL | P1 |
 | reconcile | 四方对账、差异清单 | Spring Boot | MySQL | P1 |
 | ledger | LedgerService 实现，链交互，本地消息表重试补偿 | FISCO BCOS Java SDK | MySQL（消息表）、链 | P1 |
-| knowledge | 文档导入、切片、向量化、混合检索、问答 | Spring AI | Milvus、Elasticsearch、SeaweedFS（S3） | P2 |
+| knowledge | 文档导入、切片、向量化、混合检索、问答 | Spring AI | MySQL（文档版本与存证状态，T203）、Milvus、Elasticsearch、SeaweedFS（S3） | P2 |
 | risk-agent | 风控 Agent、工具调用、人工确认、审计 | Spring AI、MCP | MySQL | P3 |
 | llm-gateway | 多模型路由、限流、熔断、缓存、脱敏、计费 | Spring Cloud Gateway、Spring AI | Redis、MySQL | P4 |
 
@@ -75,6 +75,7 @@ public interface LedgerService {
 - 幂等：外部入口使用幂等键（`Idempotency-Key` 头 + `@Idempotent`）；Redis 两阶段占位挡并发重复，业务事务内的 `idempotency_record` 唯一索引兜底（ADR-005）。
 - IoT 接入：设备用 Ed25519 对 MQTT 负载签名（MQTT 5 用户属性 `sig`），iot-ingest 验签后按 `deviceId:seq` 去重、写 Kafka 成功后才 PUBACK；Kafka 消息带原始负载与签名，下游可复核并按 `eventId` 去重。主题与格式见 `docs/iot/telemetry-messages.md`，取舍见 ADR-0011。
 - 错误与日志：所有服务返回统一错误格式（RFC 9457 + `code` + `requestId`）；日志为 ECS JSON，带 `requestId`，字符串字段统一脱敏（ADR-005）。
+- 文档存证（T203，ADR-0015）：knowledge 把文档原文按内容寻址存进 S3（`documents/<文档>/<SHA-256>`），版本登记在自己的库里，SHA-256 经 ledger 存证（业务键 `DOC:<文档>:v<版本>`）；同一文档同样字节再导入是重放，内容变了就是下一版本。核验时从 S3 读回原文重算哈希再与链上比对，不信任库里记录的哈希。
 - 服务边界：每个服务独立库与独立账号；构建期 enforcer 禁止服务依赖其他服务实现（ADR-005）。
 - 最终一致：链上写入不与数据库事务强绑定，采用本地消息表加重试与补偿。
 - 并发安全：同一笔应收账款、订单的状态变更用乐观锁（`version` 列，MyBatis-Plus 插件）；跨行不变量（T106 融资额度）优先用条件更新，分布式锁只在无法写成条件更新时用，且要有数据库兜底（ADR-0006）。

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.yitingzhiqi.trustscf</groupId>
+    <artifactId>trustscf-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <!--
+    Synthetic contracts and policies (T203). A plain Java command-line tool, not a service: it writes
+    Chinese Markdown documents plus a manifest of the facts each one states (for the T207 evaluation set),
+    and can import them into the knowledge service over its HTTP API. Depends on no service module.
+  -->
+  <artifactId>doc-datagen</artifactId>
+  <name>TrustSCF :: Tools :: Document Data Generator</name>
+  <description>Generates synthetic contracts and policies with a fact manifest, and imports them into knowledge</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>tools.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <!-- Self-contained jar: make doc-datagen ARGS="..." (see tools/doc-datagen/README.md) -->
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <configuration>
+          <mainClass>io.github.yitingzhiqi.trustscf.docdatagen.DocDatagen</mainClass>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>
