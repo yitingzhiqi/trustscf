@@ -47,6 +47,25 @@ class MarkdownChunkerTest {
     }
 
     @Test
+    void sectionPathRecomputesEveryChunksHeadingsWhateverTheSizeSettings() {
+        for (MarkdownChunker c : List.of(chunker, new MarkdownChunker(50, 0), new MarkdownChunker(500, 80))) {
+            for (Chunk chunk : c.chunk("d", 1, CONTRACT)) {
+                assertThat(MarkdownChunker.sectionPath(CONTRACT, chunk.startOffset(), chunk.endOffset()))
+                        .contains(chunk.sectionPath());
+            }
+        }
+    }
+
+    @Test
+    void sectionPathIsEmptyForRangesAcrossOrOutsideSections() {
+        int heading = CONTRACT.indexOf("## 第二条");
+        assertThat(MarkdownChunker.sectionPath(CONTRACT, heading - 5, heading + 5)).isEmpty();
+        assertThat(MarkdownChunker.sectionPath(CONTRACT, 0, CONTRACT.length())).isEmpty();
+        assertThat(MarkdownChunker.sectionPath(CONTRACT, heading, heading + 3)).as("the heading line itself")
+                .isEmpty();
+    }
+
+    @Test
     void offsetsPointBackIntoTheOriginal() {
         for (Chunk c : chunker.chunk("contract-1", 1, CONTRACT)) {
             assertThat(CONTRACT.substring(c.startOffset(), c.endOffset())).isEqualTo(c.text());

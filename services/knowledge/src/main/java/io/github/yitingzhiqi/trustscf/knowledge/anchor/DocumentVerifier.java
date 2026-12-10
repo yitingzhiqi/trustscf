@@ -50,7 +50,21 @@ public class DocumentVerifier {
         this.ledger = ledger;
     }
 
+    /**
+     * A verdict together with the bytes it was computed from, so a caller that also needs the original (T206 checks
+     * quoted passages against it) does not read the object twice and cannot see different bytes than were hashed.
+     *
+     * @param original the bytes now in S3, null when the object is missing
+     */
+    public record Checked(Verification verification, byte[] original) {
+    }
+
     public Verification verify(DocumentVersion version) {
+        return check(version).verification();
+    }
+
+    /** Like {@link #verify} but also returns the original that was hashed. */
+    public Checked check(DocumentVersion version) {
         Optional<byte[]> original;
         try {
             original = store.get(version.objectKey());
@@ -58,7 +72,7 @@ public class DocumentVerifier {
             throw new BusinessException(KnowledgeErrorCode.STORAGE_UNAVAILABLE, e.getMessage(), e);
         }
         if (original.isEmpty()) {
-            return new Verification(version, Status.ORIGINAL_MISSING, null, null);
+            return new Checked(new Verification(version, Status.ORIGINAL_MISSING, null, null), null);
         }
         Digest stored = Digest.sha256(original.get());
         VerifyResult result;
@@ -74,6 +88,7 @@ public class DocumentVerifier {
             case MISMATCH -> Status.MISMATCH;
             case NOT_ANCHORED -> Status.NOT_ANCHORED;
         };
-        return new Verification(version, status, stored.toHex(), result.onChain().map(Digest::toHex).orElse(null));
+        return new Checked(new Verification(version, status, stored.toHex(),
+                result.onChain().map(Digest::toHex).orElse(null)), original.get());
     }
 }

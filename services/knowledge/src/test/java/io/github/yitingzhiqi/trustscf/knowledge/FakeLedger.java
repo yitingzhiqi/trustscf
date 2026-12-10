@@ -64,6 +64,11 @@ public final class FakeLedger implements AutoCloseable {
         return anchors.get(businessKey);
     }
 
+    /** Removes an anchor, as if it had not been delivered to the chain yet. */
+    public void forget(String businessKey) {
+        anchors.remove(businessKey);
+    }
+
     /** Anchors directly, as another party would have done through the real API. */
     public void anchor(String businessKey, String hashHex) {
         anchors.putIfAbsent(businessKey, hashHex.toLowerCase(Locale.ROOT));
