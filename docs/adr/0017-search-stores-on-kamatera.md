@@ -51,4 +51,4 @@ P2 的 knowledge 服务要一套常驻的 Milvus（向量）和 Elasticsearch（
 ## 验证
 
 - 云端临时容器（2026-12-10）：`make up-search` 34 秒内两项都 healthy。ES 匿名访问返回 401，`cjk` 把"付款期限"切成"付款、款期、期限"。写入 2 万篇、每篇 400 字的中文文档，再做 50 次检索：ES 内存 903 MiB/1 GiB，没有 OOM，也没有重启。Milvus 不带令牌或用默认密码 `root:Milvus` 都返回 1800（未认证），用生成的密码能建集合、写入、检索命中。
-- dev-kamatera 实测见 `docs/environments.md` 第 2.1 节。
+- dev-kamatera（2026-12-10）：两项都 healthy，冒烟结果与临时容器一致。空载时 ES 930 MiB（含页缓存）、Milvus 130 MiB；当时 Jenkins 正在跑构建，主机仍有 3.7 GiB 可用。详见 `docs/environments.md` 第 2.1 节。

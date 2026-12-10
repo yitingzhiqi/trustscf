@@ -82,7 +82,17 @@ ELASTIC_PASSWORD=<ELASTIC_PASSWORD>
 
 开发与 CI 共用这一套时，用 `trustscf.knowledge.index.prefix` 区分集合名与索引名（ADR-0016）。k3s 里的 pod 访问不到宿主机回环端口，knowledge 部署进 k3s 时另行决定（ADR-0017）。索引都能从 S3 原文重建，所以不备份。
 
-**部署记录**：待 T202 实测回填。
+**部署记录（2026-12-10 15:0x UTC，提交 9e18898）**：`vm.max_map_count` 已持久化到 `/etc/sysctl.d/99-trustscf-es.conf`；镜像事先已在本机，没有下载；`make up-search` 用时 82 秒，两项 healthy。冒烟：ES 匿名访问 401，`cjk` 切词正确；Milvus 不带令牌、用默认密码都返回 1800，用生成的密码建集合、写入、检索命中，测完删掉集合；从 Windows 经 SSH 隧道访问结果相同。只监听 127.0.0.1:9200、19530、9091。
+
+| 空载 2 分钟后 | 占用 |
+|---|---|
+| Elasticsearch | 930 MiB / 1 GiB（含可回收的页缓存；云端临时容器里写入 2 万篇文档也只到 903 MiB，没有 OOM） |
+| Milvus | 130 MiB / 2 GiB |
+| Jenkins 控制器 | 922 MiB |
+| 当时正在跑的 Jenkins 构建（Testcontainers） | 约 1.7 GiB |
+| 主机 | 已用 3.8 GiB，可用 3.7 GiB，swap 49 MiB |
+
+ES 的占用显示接近上限，是因为 cgroup 把页缓存也算进去了，内存紧张时会先回收页缓存。如果 ES 被 OOM 或者频繁重启，按 ADR-0017 的条件重新评估。回滚：在 `/opt/trustscf/search` 执行 `docker compose --env-file .env -f deploy/compose/compose.yml --profile search down -v`，再删掉上述 sysctl 文件。
 
 ### 日常操作（在 dev-aws 上）
 
