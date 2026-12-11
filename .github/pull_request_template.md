@@ -1,6 +1,6 @@
 ## 关联任务
 
-Txxx（`docs/tasks/Txxx.md`）
+Txxx（`docs/tasks/Txxx.md`）。Closes #Issue 编号（任务来自 Issue 时）
 
 ## 变更摘要
 
@@ -18,6 +18,19 @@ Txxx（`docs/tasks/Txxx.md`）
 - [ ] 验收标准 2：
 - [ ] `make verify`：（CI 接入前贴结果摘要，不贴密钥或连接信息）
 
+## 测试报告
+
+开发者填写（不贴密钥或连接信息）：
+
+- 运行环境：（例如 Codex 云端环境 trustscf、Claude Code 云端会话；JDK 版本；有没有 Docker）
+- `make verify`：命令、结果（通过/失败）、测试数量摘要
+- 集成测试：命令、跑了哪些测试类、结果；跑不了时写清原因与输出摘要
+- 修复轮数：第几轮（上限见 `agent-roles.yml` 的 `max_fix_rounds`）
+
+## 卡点
+
+没有就写「无」。有则写：现象、命令与输出摘要、已试过什么、怀疑的原因、需要谁决定什么。
+
 ## 给学习者的说明
 
 - 关键类与流程：
@@ -26,9 +39,9 @@ Txxx（`docs/tasks/Txxx.md`）
 
 ## 评审须知
 
-- 评审者（Codex）只依据 `docs/` 与任务文件评审，提示词见 `docs/review/codex-prompt.md`。
+- 评审者见 `agent-roles.yml`，只依据 `docs/`、Issue 或任务文件评审（Codex 当评审者时提示词见 `docs/review/codex-prompt.md`）。
 - 行内评论标 `[阻塞]` / `[建议]` / `[小问题]`；总评论一条；标签 `review:阻塞` / `review:建议` / `review:通过`。
-- 补测：Codex 推 `test/Txxx-*` 分支，开 PR 指向本 PR 的 head 分支，只加测试（见 `docs/workflow.md` 2.4）。
+- 补测：`reviewer_adds_tests: true` 时评审者推 `test/Txxx-*` 分支，开 PR 指向本 PR 的 head 分支，只加测试（见 `docs/workflow.md` 2.4）；否则缺的测试由开发者补。
 - 合并条件：`review:通过`、对话全部解决、无未合并的补测 PR、验证通过（见 `docs/workflow.md` 2.5）。
 
 ## 范围外发现与风险
