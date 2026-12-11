@@ -1,5 +1,7 @@
 package io.github.yitingzhiqi.trustscf.scf.web;
 
+import io.github.yitingzhiqi.trustscf.scf.access.AccessPolicy;
+import io.github.yitingzhiqi.trustscf.scf.access.Caller;
 import static io.github.yitingzhiqi.trustscf.scf.web.OrderController.REQUEST_ID;
 
 import io.github.yitingzhiqi.trustscf.scf.command.CommandExecutor.Result;
@@ -59,38 +61,49 @@ class FinancingController {
     }
 
     private final FinancingService financings;
+    private final AccessPolicy access;
 
-    FinancingController(FinancingService financings) {
+    FinancingController(FinancingService financings, AccessPolicy access) {
         this.financings = financings;
+        this.access = access;
     }
 
     @PostMapping(COLLECTION)
-    ResponseEntity<FinancingView> apply(@RequestHeader(REQUEST_ID) String requestId, @PathVariable long receivableId,
-            @Valid @RequestBody ApplicationBody body) {
+    ResponseEntity<FinancingView> apply(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
+            @PathVariable long receivableId, @Valid @RequestBody ApplicationBody body) {
+        access.applyForFinancing(caller, receivableId);
         var result = financings.apply(requestId, receivableId, body.applicationRef(), body.amount());
         return respond(receivableId, result, result.replayed() ? HttpStatus.OK : HttpStatus.CREATED);
     }
 
     @GetMapping(FINANCING)
-    FinancingView get(@PathVariable long receivableId, @PathVariable long id) {
+    FinancingView get(Caller caller, @PathVariable long receivableId, @PathVariable long id) {
+        access.readReceivable(caller, receivableId);
+        return view(receivableId, id);
+    }
+
+    private FinancingView view(long receivableId, long id) {
         return FinancingView.of(financings.find(receivableId, id));
     }
 
     @PostMapping(FINANCING + "/approval")
-    ResponseEntity<FinancingView> approve(@RequestHeader(REQUEST_ID) String requestId, @PathVariable long receivableId,
-            @PathVariable long id) {
+    ResponseEntity<FinancingView> approve(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
+            @PathVariable long receivableId, @PathVariable long id) {
+        access.decideFinancing(caller, receivableId);
         return respond(receivableId, financings.approve(requestId, receivableId, id), HttpStatus.OK);
     }
 
     @PostMapping(FINANCING + "/rejection")
-    ResponseEntity<FinancingView> reject(@RequestHeader(REQUEST_ID) String requestId, @PathVariable long receivableId,
-            @PathVariable long id) {
+    ResponseEntity<FinancingView> reject(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
+            @PathVariable long receivableId, @PathVariable long id) {
+        access.decideFinancing(caller, receivableId);
         return respond(receivableId, financings.reject(requestId, receivableId, id), HttpStatus.OK);
     }
 
     @PostMapping(FINANCING + "/disbursement-preparation")
-    ResponseEntity<ConfirmationView> prepare(@RequestHeader(REQUEST_ID) String requestId,
+    ResponseEntity<ConfirmationView> prepare(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
             @PathVariable long receivableId, @PathVariable long id) {
+        access.decideFinancing(caller, receivableId);
         var result = financings.prepareDisbursement(requestId, receivableId, id);
         return OrderController.respond(result, result.replayed() ? HttpStatus.OK : HttpStatus.CREATED,
                 ConfirmationView.of(financings.findConfirmation(id, result.id())));
@@ -105,12 +118,13 @@ class FinancingController {
     }
 
     @PostMapping(FINANCING + "/settlement")
-    ResponseEntity<FinancingView> settle(@RequestHeader(REQUEST_ID) String requestId, @PathVariable long receivableId,
-            @PathVariable long id) {
+    ResponseEntity<FinancingView> settle(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
+            @PathVariable long receivableId, @PathVariable long id) {
+        access.decideFinancing(caller, receivableId);
         return respond(receivableId, financings.settle(requestId, receivableId, id), HttpStatus.OK);
     }
 
     private ResponseEntity<FinancingView> respond(long receivableId, Result result, HttpStatus status) {
-        return OrderController.respond(result, status, get(receivableId, result.id()));
+        return OrderController.respond(result, status, view(receivableId, result.id()));
     }
 }

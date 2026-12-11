@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -157,6 +158,22 @@ class GatewayEdgeTest {
     }
 
     @Test
+    void upstreamGetsTheVerifiedRolesAndNeverForgedOnes() throws Exception {
+        var withRoles = TestTokens.sign(TestTokens.KEY,
+                b -> b.subject("funder-1").claim("roles", List.of("FUNDER", "BUYER", "FUNDER")));
+        assertThat(client.getAs(withRoles, "/api/scf/x", "X-Caller-Roles", "ADMIN").body())
+                .contains("\"caller\":\"funder-1\"", "\"roles\":\"BUYER,FUNDER\"");
+
+        // Any scf-core party id is a valid caller id, colons included.
+        var colon = TestTokens.sign(TestTokens.KEY, b -> b.subject("BUYER:001").claim("roles", List.of("BUYER")));
+        assertThat(client.getAs(colon, "/api/scf/x").body()).contains("\"caller\":\"BUYER:001\"");
+
+        // No roles claim: a client-sent header is dropped, not passed through.
+        assertThat(client.getAs(TestTokens.valid("partner-a"), "/api/scf/x", "X-Caller-Roles", "FUNDER").body())
+                .contains("\"caller\":\"partner-a\"", "\"roles\":\"\"");
+    }
+
+    @Test
     void requestIdIsGeneratedWhenMissingOrMalformedAndReturnedToTheClient() throws Exception {
         var response = client.getAs(TestTokens.valid("partner-a"), "/api/scf/x", "X-Request-Id", "bad id\twith tab");
         var id = response.headers().firstValue("X-Request-Id").orElseThrow();
@@ -192,6 +209,11 @@ class GatewayEdgeTest {
             TestTokens.sign(TestTokens.KEY, b -> b.subject(null)),                   // no caller
             TestTokens.sign(TestTokens.KEY, b -> b.subject("evil\ncaller")),         // caller id not plain
             TestTokens.unsigned("partner-a"),                                        // alg: none
+            TestTokens.sign(TestTokens.KEY, b -> b.claim("roles", "FUNDER")),          // roles not a list
+            TestTokens.sign(TestTokens.KEY, b -> b.claim("roles", List.of("FUNDER,ADMIN"))), // smuggled comma
+            TestTokens.sign(TestTokens.KEY, b -> b.claim("roles", List.of("funder"))),  // not upper case
+            TestTokens.sign(TestTokens.KEY, b -> b.claim("roles", List.of("A", "B", "C", "D", "E", "F", "G", "H",
+                    "I"))),                                                           // too many
         };
         var before = SCF.hits();
         for (var token : bad) {

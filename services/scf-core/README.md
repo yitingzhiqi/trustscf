@@ -26,6 +26,26 @@ Errors use the common format (RFC 9457 + `code` + `requestId`, ADR-005). Ids are
 snowflake numbers would lose precision in JavaScript). Party ids and SKUs are generated ids
 (`[A-Za-z0-9][A-Za-z0-9:._-]*`), never names.
 
+### Who may call what (T112)
+
+Every public request carries the caller gateway-edge verified from the JWT
+([ADR-0010](../../docs/adr/0010-gateway-edge-auth-and-rate-limit.md)): `X-Caller-Id` (the `sub`) and
+`X-Caller-Roles` (the `roles` claim, comma-separated). scf-core is not reachable from outside, so it trusts
+these headers; a missing or malformed caller id is `401 COMMON.UNAUTHORIZED`, a caller who may not act is
+`403 COMMON.FORBIDDEN`. The check runs before the idempotency log, so another caller replaying your
+`Idempotency-Key` gets 403, never your stored answer. Unknown role names are ignored.
+
+| Role | May |
+|---|---|
+| `BUYER` (as the order's `buyerId` / receivable's `debtorId`) | place orders in its own name, record receipt, confirm (确权) its receivables, cancel its orders, read its records |
+| `SUPPLIER` (as `supplierId` / `creditorId`) | ship, cancel its orders and receivables, apply for financing, read its records |
+| `FUNDER` | approve, reject, prepare disbursement of and settle any financing; read everything |
+| `RISK_AGENT` | read everything, change nothing |
+
+A party role alone is not enough: the caller id must also be the party named on the record. Unknown
+records are 404 before the check. The internal disbursement confirmation keeps its operator token and
+needs no caller headers (the gateway never forwards `/internal/**`).
+
 **Every command (POST) needs `Idempotency-Key: <request id>`** (1-128 visible ASCII characters).
 Sending the same request again returns the same result with `Idempotent-Replayed: true` and changes
 nothing; the same key for another command or payload is `409 SCF.REQUEST_ID_CONFLICT`.
@@ -50,6 +70,8 @@ nothing; the same key for another command or payload is `409 SCF.REQUEST_ID_CONF
 | `SCF.INVALID_QUANTITY` | 400 | received quantity outside 1..ordered |
 | `SCF.AMOUNT_OUT_OF_RANGE` | 400 | quantity × unit price above 9999999999999999.99 (the amount columns are DECIMAL(18,2)) |
 | `SCF.ORDER_NOT_FOUND`, `SCF.RECEIVABLE_NOT_FOUND` | 404 | |
+| `COMMON.UNAUTHORIZED` | 401 | no valid `X-Caller-Id` (the request did not come through the gateway) |
+| `COMMON.FORBIDDEN` | 403 | the caller's id or roles do not allow this action on this record |
 | `COMMON.IDEMPOTENCY_KEY_MISSING` | 400 | request id malformed (`COMMON.BAD_REQUEST` when the header is absent) |
 
 ### Financing

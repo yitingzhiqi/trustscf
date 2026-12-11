@@ -88,6 +88,12 @@ class ScfCoreIT {
     @LocalServerPort
     int port;
 
+    // Callers as gateway-edge forwards them: {X-Caller-Id, X-Caller-Roles}.
+    private static final String[] BUYER = {"BUYER-001", "BUYER"};
+    private static final String[] SUPPLIER = {"SUPPLIER-001", "SUPPLIER"};
+    private static final String[] FUNDER = {"FUNDER-001", "FUNDER"};
+    private static final String[] AGENT = {"risk-agent", "RISK_AGENT"};
+
     @Autowired
     MutableClock clock;
 
@@ -194,6 +200,58 @@ class ScfCoreIT {
     void commandsNeedARequestId() throws Exception {
         var response = send("POST", "/api/scf/orders", null, orderBody("SKU-1", 1));
         assertThat(response.statusCode()).isEqualTo(400);
+    }
+
+    // ---------------------------------------------------------------- caller authorization (T112)
+
+    @Test
+    void onlyTheDebtorConfirmsAndRefusalsChangeNothing() throws Exception {
+        String rcv = receivedReceivable(10);
+        String path = "/api/scf/receivables/" + rcv + "/confirmation";
+        String[][] refused = {SUPPLIER, FUNDER, AGENT, {"BUYER-002", "BUYER"}, {"SUPPLIER-001", "BUYER"},
+            {"BUYER-001", ""}};
+        for (String[] caller : refused) {
+            assertProblem(sendAs(caller, "POST", path, newId(), null, null), 403, "COMMON.FORBIDDEN");
+        }
+        assertProblem(sendAs(null, "POST", path, newId(), null, null), 401, "COMMON.UNAUTHORIZED");
+        assertThat(outboxRows(rcv)).hasSize(1); // only NONE->CREATED
+
+        assertThat(sendAs(BUYER, "POST", path, newId(), null, null).statusCode()).isEqualTo(200);
+        assertThat(outboxRows(rcv)).hasSize(2);
+    }
+
+    @Test
+    void anotherCallerCannotReplaySomeoneElsesRequestId() throws Exception {
+        String rcv = receivedReceivable(10);
+        String path = "/api/scf/receivables/" + rcv + "/confirmation";
+        String requestId = newId();
+        assertThat(sendAs(BUYER, "POST", path, requestId, null, null).statusCode()).isEqualTo(200);
+
+        var stolen = sendAs(SUPPLIER, "POST", path, requestId, null, null);
+        assertProblem(stolen, 403, "COMMON.FORBIDDEN");
+        assertThat(stolen.headers().firstValue("Idempotent-Replayed")).isEmpty();
+        assertThat(stolen.body()).doesNotContain("CONFIRMED");
+    }
+
+    @Test
+    void theRiskAgentReadsButCannotDecide() throws Exception {
+        String rcv = receivedReceivable(10);
+        assertThat(sendAs(AGENT, "GET", "/api/scf/receivables/" + rcv, null, null, null).statusCode())
+                .isEqualTo(200);
+        assertThat(sendAs(BUYER, "POST", "/api/scf/receivables/" + rcv + "/confirmation", newId(), null, null)
+                .statusCode()).isEqualTo(200);
+        var applied = sendAs(SUPPLIER, "POST", "/api/scf/receivables/" + rcv + "/financings", newId(),
+                "{\"applicationRef\":\"APP-AGENT\",\"amount\":100.00}", null);
+        assertThat(applied.statusCode()).as(applied.body()).isEqualTo(201);
+        String fin = "/api/scf/receivables/" + rcv + "/financings/" + field(applied.body(), "id");
+
+        assertThat(sendAs(AGENT, "GET", fin, null, null, null).statusCode()).isEqualTo(200);
+        assertProblem(sendAs(AGENT, "POST", fin + "/approval", newId(), null, null), 403, "COMMON.FORBIDDEN");
+        assertProblem(sendAs(SUPPLIER, "POST", fin + "/approval", newId(), null, null), 403, "COMMON.FORBIDDEN");
+        assertThat(sendAs(FUNDER, "GET", fin, null, null, null).body()).contains("\"status\":\"REQUESTED\"");
+        // A party of another deal sees nothing of this one.
+        assertProblem(sendAs(new String[] {"BUYER-002", "BUYER"}, "GET", fin, null, null, null), 403,
+                "COMMON.FORBIDDEN");
     }
 
     // ---------------------------------------------------------------- concurrency
@@ -683,10 +741,42 @@ class ScfCoreIT {
 
     private HttpResponse<String> send(String method, String path, String requestId, String json, String authorization)
             throws IOException, InterruptedException {
+        return sendAs(defaultCaller(method, path), method, path, requestId, json, authorization);
+    }
+
+    /**
+     * The caller the gateway would vouch for in the happy path (T112): the party or role that owns
+     * the action. {@code null} for internal endpoints, which the gateway never forwards.
+     */
+    private static String[] defaultCaller(String method, String path) {
+        if (path.contains("/internal/")) {
+            return null;
+        }
+        if (method.equals("GET")) {
+            return FUNDER;
+        }
+        if (path.endsWith("/shipment") || path.endsWith("/financings")
+                || path.matches(".*/receivables/\\d+/cancellation")) {
+            return SUPPLIER;
+        }
+        if (path.matches(".*/financings/\\d+/.*")) {
+            return FUNDER;
+        }
+        return BUYER;
+    }
+
+    private HttpResponse<String> sendAs(String[] caller, String method, String path, String requestId, String json,
+            String authorization) throws IOException, InterruptedException {
         var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .method(method, json == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(json))
                 .header("Content-Type", "application/json");
+        if (caller != null) {
+            builder.header("X-Caller-Id", caller[0]);
+            if (!caller[1].isEmpty()) {
+                builder.header("X-Caller-Roles", caller[1]);
+            }
+        }
         if (requestId != null) {
             builder.header("Idempotency-Key", requestId);
         }
