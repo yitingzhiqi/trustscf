@@ -13,7 +13,10 @@ import io.github.yitingzhiqi.trustscf.riskagent.tool.ScfCoreTools;
 import io.github.yitingzhiqi.trustscf.riskagent.tool.ToolRegistry;
 import java.io.IOException;
 import java.net.http.HttpClient;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
@@ -27,6 +30,8 @@ import org.springframework.web.client.support.RestClientAdapter;
 import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 
 final class EvalEnvironment {
+
+    static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), ZoneOffset.UTC);
 
     private EvalEnvironment() {
     }
@@ -48,11 +53,12 @@ final class EvalEnvironment {
                 .defaultHeader("X-Caller-Roles", "RISK_AGENT")
                 .build();
         HttpServiceProxyFactory proxies = HttpServiceProxyFactory.builderFor(RestClientAdapter.create(rest)).build();
+        ScfCoreApi scf = proxies.createClient(ScfCoreApi.class);
         return new ToolRegistry(List.of(
-                new ScfCoreTools(proxies.createClient(ScfCoreApi.class)),
+                new ScfCoreTools(scf),
                 new IotTools(proxies.createClient(IotQueryApi.class), proxies.createClient(LedgerApi.class),
                         properties),
                 new KnowledgeTools(proxies.createClient(KnowledgeApi.class)),
-                new ReconcileTools(proxies.createClient(ReconcileApi.class))), properties.allowedTools());
+                new ReconcileTools(proxies.createClient(ReconcileApi.class), scf, CLOCK)), properties.allowedTools());
     }
 }
