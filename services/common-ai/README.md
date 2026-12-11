@@ -6,7 +6,14 @@
 ChatResult answer = modelClient.chat(ChatRequest.of("你是供应链金融助手。", question).withMaxTokens(512));
 EmbeddingResult vectors = modelClient.embed(new EmbeddingRequest(chunks, 1024));
 RerankResult ranked = modelClient.rerank(new RerankRequest(question, candidates, 5)); // 最相关的在前
+
+// 工具调用（ADR-0008）：工具是带 @Tool 注解的普通方法，循环、逐步日志、报错处理都在本模块
+ToolChatResult run = modelClient.chatWithTools(new ToolChatRequest(
+        ChatRequest.of(systemPrompt, question), AgentTools.fromAnnotated(myTools).only("getReceivable"), 6));
+run.text(); run.outcome(); run.steps(); // ANSWERED / TURN_LIMIT；每一步的工具、参数、结果、耗时
 ```
+
+工具抛 `AgentToolException` 时模型看到它的消息，抛其他异常时只看到 `internal error`；每一步打一行日志（工具名、耗时、成败、参数与结果的 SHA-256 前缀），不打原文。
 
 | 配置 | 默认 | 说明 |
 |---|---|---|

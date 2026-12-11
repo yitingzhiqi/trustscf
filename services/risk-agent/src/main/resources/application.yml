@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: risk-agent
+
+trustscf:
+  risk-agent:
+    # Model vendor; empty means trustscf.ai.default-chat-provider (QWEN). The key comes from the environment
+    # (TRUSTSCF_DASHSCOPE_API_KEY, ...), never from this file (ADR-0014).
+    provider: ${TRUSTSCF_RISK_AGENT_PROVIDER:}
+    # Model calls per run, the final answer included (ADR-0008). Each one costs a round trip to the model.
+    max-turns: 6
+    max-tokens: 1024
+    # Tools offered to the model (ADR-0008). Only READ_ONLY tools may be listed; a WRITE tool or an unknown
+    # name stops the service at startup.
+    allowed-tools:
+      - getReceivable
+    scf-core:
+      # e.g. http://scf-core:8080 (TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL). Required.
+      base-url: ${TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL:}
+      caller-id: risk-agent
+      connect-timeout: 2s
+      read-timeout: 5s

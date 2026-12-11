@@ -9,6 +9,8 @@ import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankResult;
 import io.github.yitingzhiqi.trustscf.common.ai.TokenUsage;
+import io.github.yitingzhiqi.trustscf.common.ai.ToolChatRequest;
+import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -44,6 +46,11 @@ final class FakeModelClient implements ModelClient {
 
     @Override
     public RerankResult rerank(RerankRequest request) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ToolChatResult chatWithTools(ToolChatRequest request) {
         throw new UnsupportedOperationException();
     }
 }

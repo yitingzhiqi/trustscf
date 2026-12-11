@@ -104,7 +104,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 - 链上数据：只存哈希、状态与关键事件，原文放对象存储（SeaweedFS，S3 API）。
 - 配置：来自环境变量与 Nacos，不写死；密钥只放 `.env`，仓库只提交 `.env.example`。
 - 日志：结构化日志；不得打印密钥、个人信息、含敏感内容的完整提示词。
-- 模型调用：业务代码通过 `ModelClient` 抽象调用（`services/common-ai`，ADR-0014），不直接依赖某家模型 SDK 或 Spring AI 类型（P4 切换到 llm-gateway）。模型 Key 只用 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY`、`TRUSTSCF_OPENAI_API_KEY`（只给 T207 评测裁判）环境变量。
+- 模型调用：业务代码通过 `ModelClient` 抽象调用（`services/common-ai`，ADR-0014），不直接依赖某家模型 SDK 或 Spring AI 类型（P4 切换到 llm-gateway）；唯一例外是声明 Agent 工具用的 `@Tool`、`@ToolParam` 注解，工具调用走 `ModelClient.chatWithTools`（ADR-0008）。模型 Key 只用 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY`、`TRUSTSCF_OPENAI_API_KEY`（只给 T207 评测裁判）环境变量。
 
 ## 8. 禁止事项
 

@@ -76,8 +76,7 @@ public final class ModelClients {
                         .maxTokens(maxTokens)
                         .temperature(temperature)
                         // Qwen3 hybrid models reject non-streaming calls with thinking on.
-                        .extraBody(Map.of("enable_thinking", false))
-                        .build());
+                        .extraBody(Map.of("enable_thinking", false)));
     }
 
     private static EmbeddingBackend qwenEmbedding(ModelClientProperties props, String apiKey) {
@@ -116,8 +115,7 @@ public final class ModelClients {
                 (maxTokens, temperature) -> AnthropicChatOptions.builder()
                         .model(claude.getChatModel())
                         .maxTokens(maxTokens)
-                        .temperature(temperature)
-                        .build());
+                        .temperature(temperature));
     }
 
     private static ChatBackend openAiChat(ModelClientProperties props, String apiKey) {
@@ -139,8 +137,7 @@ public final class ModelClients {
                         .maxCompletionTokens(maxTokens)
                         // Reasoning models only accept the default temperature, so send one only when asked.
                         .temperature(temperature)
-                        .reasoningEffort(effort)
-                        .build());
+                        .reasoningEffort(effort));
     }
 
     static boolean hasText(String s) {

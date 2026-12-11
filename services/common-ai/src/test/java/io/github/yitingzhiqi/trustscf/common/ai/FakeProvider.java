@@ -133,6 +133,32 @@ final class FakeProvider implements AutoCloseable {
                 """.formatted(JSON.writeValueAsString(text), stopReason, inputTokens, outputTokens);
     }
 
+    /** An OpenAI-protocol answer that asks for tools; each call is {name, argumentsJson}. */
+    static String openAiToolCalls(int promptTokens, int completionTokens, String[]... calls) {
+        StringBuilder tc = new StringBuilder();
+        for (int i = 0; i < calls.length; i++) {
+            tc.append(i == 0 ? "" : ",").append("""
+                    {"id":"call_%d","type":"function","function":{"name":%s,"arguments":%s}}"""
+                    .formatted(i + 1, JSON.writeValueAsString(calls[i][0]), JSON.writeValueAsString(calls[i][1])));
+        }
+        return """
+                {"id":"chatcmpl-2","object":"chat.completion","created":1765300000,"model":"qwen-plus",
+                 "choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[%s]},
+                 "finish_reason":"tool_calls"}],
+                 "usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}
+                """.formatted(tc, promptTokens, completionTokens, promptTokens + completionTokens);
+    }
+
+    /** An Anthropic answer that asks for one tool. */
+    static String anthropicToolUse(String id, String name, String inputJson, int inputTokens, int outputTokens) {
+        return """
+                {"id":"msg_2","type":"message","role":"assistant","model":"claude-haiku-5-5",
+                 "content":[{"type":"tool_use","id":%s,"name":%s,"input":%s}],"stop_reason":"tool_use",
+                 "stop_sequence":null,"usage":{"input_tokens":%d,"output_tokens":%d}}
+                """.formatted(JSON.writeValueAsString(id), JSON.writeValueAsString(name), inputJson, inputTokens,
+                outputTokens);
+    }
+
     /** One embedding per input; vector i is filled with (offset + i), indexes listed in reverse order. */
     static Function<Recorded, Reply> openAiEmbeddings(int offset, int dimensionsOverride) {
         return rec -> {
