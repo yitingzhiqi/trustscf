@@ -8,15 +8,40 @@ trustscf:
     # (TRUSTSCF_DASHSCOPE_API_KEY, ...), never from this file (ADR-0014).
     provider: ${TRUSTSCF_RISK_AGENT_PROVIDER:}
     # Model calls per run, the final answer included (ADR-0008). Each one costs a round trip to the model.
-    max-turns: 6
+    max-turns: 8
     max-tokens: 1024
     # Tools offered to the model (ADR-0008). Only READ_ONLY tools may be listed; a WRITE tool or an unknown
     # name stops the service at startup.
     allowed-tools:
       - getReceivable
+      - getOrder
+      - getGoodsReceipt
+      - getFinancing
+      - getBatchTemperature
+      - verifyBatchAnchors
+      - getLatestReconciliation
+      - arbitrateDiscrepancy
+      - askPolicy
     scf-core:
       # e.g. http://scf-core:8080 (TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL). Required.
       base-url: ${TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL:}
       caller-id: risk-agent
       connect-timeout: 2s
       read-timeout: 5s
+    reconcile:
+      base-url: ${TRUSTSCF_RISK_AGENT_RECONCILE_BASE_URL:}
+    ledger:
+      base-url: ${TRUSTSCF_RISK_AGENT_LEDGER_BASE_URL:}
+    knowledge:
+      base-url: ${TRUSTSCF_RISK_AGENT_KNOWLEDGE_BASE_URL:}
+      # knowledge calls a model itself (search, rerank, answer): seconds, not milliseconds.
+      read-timeout: 60s
+    # ClickHouse HTTP interface, read-only account with SELECT on iot_batch_anchor only (ADR-0008).
+    clickhouse:
+      base-url: ${TRUSTSCF_RISK_AGENT_CLICKHOUSE_BASE_URL:}
+      database: ${TRUSTSCF_RISK_AGENT_CLICKHOUSE_DATABASE:default}
+      username: ${TRUSTSCF_RISK_AGENT_CLICKHOUSE_USER:default}
+      password: ${TRUSTSCF_RISK_AGENT_CLICKHOUSE_PASSWORD:}
+    iot:
+      max-windows: 2016
+      max-verified-windows: 50

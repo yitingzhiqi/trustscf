@@ -14,10 +14,26 @@ curl -s localhost:8080/api/risk-agent/tools   # 模型能用哪些工具、各�
 |---|---|---|
 | `TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL` | 空（必填） | 例如 `http://scf-core:8080` |
 | `trustscf.risk-agent.scf-core.caller-id` | `risk-agent` | 发给 scf-core 的 `X-Caller-Id`；角色固定 `RISK_AGENT`（只读，T112） |
+| `TRUSTSCF_RISK_AGENT_RECONCILE_BASE_URL` / `_LEDGER_BASE_URL` / `_KNOWLEDGE_BASE_URL` | 空（必填） | 对账、链上核验、制度问答；都带 `X-Caller-Id`，knowledge 读超时 60s |
+| `TRUSTSCF_RISK_AGENT_CLICKHOUSE_BASE_URL` | 空（必填） | ClickHouse HTTP 接口，例如 `http://clickhouse:8123` |
+| `TRUSTSCF_RISK_AGENT_CLICKHOUSE_DATABASE` / `_USER` / `_PASSWORD` | `default` / `default` / 空 | 用只读账号，只给 `iot_batch_anchor` 的 SELECT（建账号语句见 `.env.example`） |
+| `trustscf.risk-agent.iot.max-windows` / `max-verified-windows` | 2016 / 50 | 一个批次最多读多少个 10 分钟窗口；一次核验最多比对多少个窗口 |
 | `TRUSTSCF_RISK_AGENT_PROVIDER` | 空 = `trustscf.ai.default-chat-provider`（千问） | `QWEN` / `CLAUDE` / `OPENAI` |
-| `trustscf.risk-agent.max-turns` / `max-tokens` | 6 / 1024 | 每次运行最多调模型几次（含最后回答）；每次的输出上限 |
-| `trustscf.risk-agent.allowed-tools` | `getReceivable` | 白名单。写错名字或列入写工具，服务启动失败 |
+| `trustscf.risk-agent.max-turns` / `max-tokens` | 8 / 1024 | 每次运行最多调模型几次（含最后回答）；每次的输出上限 |
+| `trustscf.risk-agent.allowed-tools` | 下表九个 | 白名单。写错名字或列入写工具，服务启动失败 |
 | `TRUSTSCF_DASHSCOPE_API_KEY` 等 | | 见 `services/common-ai/README.md` |
+
+## 工具（T302）
+
+| 工具 | 查哪里 | 说明 |
+|---|---|---|
+| `getReceivable`、`getOrder`、`getGoodsReceipt`、`getFinancing` | scf-core | 角色 `RISK_AGENT` 只读；订单给出批次号 `batchNo` |
+| `getBatchTemperature` | ClickHouse `iot_batch_anchor` | 按批次汇总 10 分钟窗口：温度区间、超出 2-8°C 的读数与窗口、存证状态计数 |
+| `verifyBatchAnchors` | ClickHouse + ledger | 每个窗口的 Merkle Root 与链上比对，超温窗口优先，最多 50 个；不重算原始文件（那是 `make iot-batch-verify`） |
+| `getLatestReconciliation`、`arbitrateDiscrepancy` | reconcile | 最近一次四方对账的差异；某条差异的链上仲裁结论 |
+| `askPolicy` | knowledge | 制度、合同问答，只用链上校验通过的文档，带引用；没依据就拒答 |
+
+列表类结果最多 20 条，引用原文截到 200 字，免得撑大提示词。
 
 ## 加一个工具
 
@@ -29,7 +45,7 @@ curl -s localhost:8080/api/risk-agent/tools   # 模型能用哪些工具、各�
 
 ## 测试
 
-`make verify` 用本地假模型、假 scf-core 跑。真实千问：
+`make verify` 用本地假模型、假下游跑。`IotWindowStoreIT` 用 Testcontainers 起真实 ClickHouse（`make test-integration`）。真实千问（两个场景：单工具、融资评估串 8 次工具调用）：
 
 ```bash
 ./mvnw -pl services/risk-agent verify -Dit.test=RiskAgentLiveIT -Dtest=NoSuch -Dsurefire.failIfNoSpecifiedTests=false -Dtrustscf.ai.live=true

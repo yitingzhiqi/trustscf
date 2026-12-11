@@ -33,8 +33,11 @@ flowchart LR
   S -->|业务事件| K
   K -->|订单事件| R[reconcile]
   KN[knowledge] -->|文档哈希| L
-  A[risk-agent] -->|工具调用| S
+  A[risk-agent] -->|只读工具| S
   A -->|核验存证| L
+  A -->|对账结果| R
+  A -->|制度问答| KN
+  A -->|批次温度（只读账号）| C
   A --> LG[llm-gateway]
   KN --> LG
 ```

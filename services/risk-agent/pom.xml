@@ -24,6 +24,11 @@
       <groupId>io.github.yitingzhiqi.trustscf</groupId>
       <artifactId>common-ai</artifactId>
     </dependency>
+    <!-- Contract types only: the shipment batch number rule shared by scf-core, IoT and reconcile (T111). -->
+    <dependency>
+      <groupId>io.github.yitingzhiqi.trustscf</groupId>
+      <artifactId>scf-core-api</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -33,6 +38,17 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webmvc-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- IotWindowStoreIT: the ClickHouse query against a real server (Testcontainers, remote/CI/cloud only). -->
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-clickhouse</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

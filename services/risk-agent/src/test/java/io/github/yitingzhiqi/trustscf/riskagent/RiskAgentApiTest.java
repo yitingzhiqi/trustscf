@@ -36,6 +36,9 @@ class RiskAgentApiTest {
         registry.add("trustscf.ai.qwen.api-key", () -> "qwen-test-key");
         registry.add("trustscf.ai.max-retries", () -> "0");
         registry.add("trustscf.risk-agent.scf-core.base-url", () -> SCF.url(""));
+        for (String service : new String[] {"reconcile", "ledger", "knowledge", "clickhouse"}) {
+            registry.add("trustscf.risk-agent." + service + ".base-url", () -> SCF.url(""));
+        }
     }
 
     @AfterAll
@@ -131,9 +134,12 @@ class RiskAgentApiTest {
     void toolsEndpointListsWhatTheModelIsOffered() throws Exception {
         mvc.perform(get("/api/risk-agent/tools"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].name").value("getReceivable"))
-                .andExpect(jsonPath("$[0].access").value("READ_ONLY"))
-                .andExpect(jsonPath("$[0].description").value(containsString("应收")));
+                .andExpect(jsonPath("$.length()").value(9))
+                .andExpect(jsonPath("$[*].name").value(org.hamcrest.Matchers.containsInAnyOrder("getReceivable",
+                        "getOrder", "getGoodsReceipt", "getFinancing", "getBatchTemperature", "verifyBatchAnchors",
+                        "getLatestReconciliation", "arbitrateDiscrepancy", "askPolicy")))
+                .andExpect(jsonPath("$[?(@.access != 'READ_ONLY')]").isEmpty())
+                .andExpect(jsonPath("$[?(@.name == 'getReceivable')].description")
+                        .value(org.hamcrest.Matchers.hasItem(containsString("应收"))));
     }
 }

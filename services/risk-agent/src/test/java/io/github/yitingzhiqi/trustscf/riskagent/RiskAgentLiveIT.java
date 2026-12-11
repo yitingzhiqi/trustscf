@@ -33,6 +33,9 @@ class RiskAgentLiveIT {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("trustscf.risk-agent.scf-core.base-url", () -> SCF.url(""));
+        for (String service : new String[] {"reconcile", "ledger", "knowledge", "clickhouse"}) {
+            registry.add("trustscf.risk-agent." + service + ".base-url", () -> SCF.url(""));
+        }
     }
 
     @AfterAll
@@ -61,5 +64,52 @@ class RiskAgentLiveIT {
             assertThat(s.failed()).isFalse();
         });
         assertThat(r.text()).contains("100");
+    }
+
+    /**
+     * A financing decision that needs several services: the model should follow receivable, order (batch),
+     * temperature, chain check, reconciliation and policy, and notice the cold-chain excursion.
+     */
+    @Test
+    void modelChainsTheToolsForAFinancingReview() {
+        SCF.always(r -> switch (r.path()) {
+            case "/api/scf/receivables/42" -> Reply.ok(FakeHttp.RECEIVABLE_42);
+            case "/api/scf/receivables/42/financings/77" -> Reply.ok("""
+                    {"id":"77","financingNo":"FIN-77","receivableId":"42","applicationRef":"APP-1","amount":80000.00,
+                     "status":"REQUESTED","createdAt":"2026-12-04T00:00:00Z","updatedAt":"2026-12-04T00:00:00Z"}""");
+            case "/api/scf/orders/41" -> Reply.ok("""
+                    {"id":"41","orderNo":"PO-41","batchNo":"BATCH-001","buyerId":"BUYER:001","supplierId":"SUPPLIER:001",
+                     "sku":"FRUIT-CHERRY","quantity":100,"unitPrice":1000.00,"currency":"CNY","paymentTermDays":90,
+                     "status":"RECEIVED","shippedAt":"2026-12-01T00:00:00Z","createdAt":"2026-11-30T00:00:00Z"}""");
+            case "/" -> Reply.ok("""
+                    {"data":[
+                     {"window_start":"2026-12-09 08:00:00.000","window_end":"2026-12-09 08:10:00.000",
+                      "anchor_key":"IOT:dev:BATCH-001:20261209T0800Z","merkle_root":"%1$s","leaf_count":120,
+                      "device_count":2,"temperature_min":3.1,"temperature_max":5.2,"temperature_avg":4.0,
+                      "excursion_count":0,"anchor_status":"SUCCEEDED"},
+                     {"window_start":"2026-12-09 08:10:00.000","window_end":"2026-12-09 08:20:00.000",
+                      "anchor_key":"IOT:dev:BATCH-001:20261209T0810Z","merkle_root":"%1$s","leaf_count":120,
+                      "device_count":2,"temperature_min":6.8,"temperature_max":10.4,"temperature_avg":8.1,
+                      "excursion_count":9,"anchor_status":"SUCCEEDED"}]}""".formatted("ab".repeat(32)));
+            case "/api/reconcile/batches/BATCH-001/runs/latest" -> Reply.ok("""
+                    {"runId":5,"batchNo":"BATCH-001","documentCount":4,"discrepancyCount":0,
+                     "createdAt":"2026-12-05T00:00:00Z","discrepancies":[]}""");
+            case "/api/knowledge/answer" -> Reply.ok("""
+                    {"answered":true,"answer":"冷链批次单个窗口超温读数超过 3 条的，融资须降额 20% 并经风控复核 [1]。",
+                     "refusalReason":null,"citations":[{"number":1,"docId":"POL-001","version":1,"title":"融资审批制度",
+                     "section":"第五条","text":"冷链批次单个窗口超温读数超过 3 条的，融资须降额 20% 并经风控复核。",
+                     "verification":"VERIFIED"}],"warnings":[]}""");
+            default -> r.path().startsWith("/api/ledger/anchors/") ? Reply.ok("{\"status\":\"MATCH\"}")
+                    : new Reply(404, "{}");
+        });
+
+        ToolChatResult r = runs.run("资金方要审批应收 42 下的融资 77，请评估风险并给出建议。").result();
+
+        System.out.printf("live chain: outcome=%s turns=%d steps=%s tokens=%s latency=%dms%nanswer: %s%n",
+                r.outcome(), r.modelTurns(), r.steps().stream().map(s -> s.tool() + s.arguments()).toList(),
+                r.usage(), r.latency().toMillis(), r.text());
+        assertThat(r.outcome()).isEqualTo(ToolChatResult.Outcome.ANSWERED);
+        assertThat(r.steps()).extracting(s -> s.tool()).contains("getFinancing", "getOrder", "getBatchTemperature");
+        assertThat(r.text()).contains("超温");
     }
 }
