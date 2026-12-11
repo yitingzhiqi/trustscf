@@ -33,7 +33,7 @@ class RiskAgentLiveIT {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("trustscf.risk-agent.scf-core.base-url", () -> SCF.url(""));
-        for (String service : new String[] {"reconcile", "ledger", "knowledge", "clickhouse"}) {
+        for (String service : new String[] {"reconcile", "ledger", "knowledge", "iot-ingest"}) {
             registry.add("trustscf.risk-agent." + service + ".base-url", () -> SCF.url(""));
         }
     }
@@ -81,16 +81,16 @@ class RiskAgentLiveIT {
                     {"id":"41","orderNo":"PO-41","batchNo":"BATCH-001","buyerId":"BUYER:001","supplierId":"SUPPLIER:001",
                      "sku":"FRUIT-CHERRY","quantity":100,"unitPrice":1000.00,"currency":"CNY","paymentTermDays":90,
                      "status":"RECEIVED","shippedAt":"2026-12-01T00:00:00Z","createdAt":"2026-11-30T00:00:00Z"}""");
-            case "/" -> Reply.ok("""
-                    {"data":[
-                     {"window_start":"2026-12-09 08:00:00.000","window_end":"2026-12-09 08:10:00.000",
-                      "anchor_key":"IOT:dev:BATCH-001:20261209T0800Z","merkle_root":"%1$s","leaf_count":120,
-                      "device_count":2,"temperature_min":3.1,"temperature_max":5.2,"temperature_avg":4.0,
-                      "excursion_count":0,"anchor_status":"SUCCEEDED"},
-                     {"window_start":"2026-12-09 08:10:00.000","window_end":"2026-12-09 08:20:00.000",
-                      "anchor_key":"IOT:dev:BATCH-001:20261209T0810Z","merkle_root":"%1$s","leaf_count":120,
-                      "device_count":2,"temperature_min":6.8,"temperature_max":10.4,"temperature_avg":8.1,
-                      "excursion_count":9,"anchor_status":"SUCCEEDED"}]}""".formatted("ab".repeat(32)));
+            case "/api/iot/batches/BATCH-001/windows" -> Reply.ok("""
+                    {"batchId":"BATCH-001","truncated":false,"windows":[
+                     {"windowStart":"2026-12-09T08:00:00Z","windowEnd":"2026-12-09T08:10:00Z",
+                      "anchorKey":"IOT:dev:BATCH-001:20261209T0800Z","merkleRoot":"%1$s","readings":120,
+                      "deviceCount":2,"temperatureMin":3.1,"temperatureMax":5.2,"temperatureAvg":4.0,
+                      "excursionReadings":0,"anchorStatus":"SUCCEEDED"},
+                     {"windowStart":"2026-12-09T08:10:00Z","windowEnd":"2026-12-09T08:20:00Z",
+                      "anchorKey":"IOT:dev:BATCH-001:20261209T0810Z","merkleRoot":"%1$s","readings":120,
+                      "deviceCount":2,"temperatureMin":6.8,"temperatureMax":10.4,"temperatureAvg":8.1,
+                      "excursionReadings":9,"anchorStatus":"SUCCEEDED"}]}""".formatted("ab".repeat(32)));
             case "/api/reconcile/batches/BATCH-001/runs/latest" -> Reply.ok("""
                     {"runId":5,"batchNo":"BATCH-001","documentCount":4,"discrepancyCount":0,
                      "createdAt":"2026-12-05T00:00:00Z","discrepancies":[]}""");

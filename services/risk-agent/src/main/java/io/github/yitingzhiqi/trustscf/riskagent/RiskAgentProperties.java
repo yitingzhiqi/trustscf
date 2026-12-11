@@ -19,14 +19,14 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param ledger       how to reach ledger (anchor verification of IoT batch windows)
  * @param knowledge    how to reach knowledge (policy and contract questions; it calls a model itself, so its
  *                     read timeout is longer)
- * @param clickhouse   how to read the IoT tables flink-jobs writes (ADR-0008: read-only account)
+ * @param iotIngest    how to reach iot-ingest (batch temperature windows; it reads ClickHouse, the agent does not)
  * @param iot          limits of the IoT tools
  */
 @ConfigurationProperties("trustscf.risk-agent")
 public record RiskAgentProperties(ModelProvider provider, @DefaultValue("6") int maxTurns,
         @DefaultValue("1024") int maxTokens, @DefaultValue("getReceivable") List<String> allowedTools,
         @DefaultValue ScfCore scfCore, @DefaultValue Service reconcile, @DefaultValue Service ledger,
-        @DefaultValue Service knowledge, @DefaultValue ClickHouse clickhouse, @DefaultValue Iot iot) {
+        @DefaultValue Service knowledge, @DefaultValue Service iotIngest, @DefaultValue Iot iot) {
 
     /**
      * @param baseUrl        e.g. {@code http://scf-core:8080}; required
@@ -51,26 +51,7 @@ public record RiskAgentProperties(ModelProvider provider, @DefaultValue("6") int
     }
 
     /**
-     * ClickHouse's HTTP interface. The account must be read-only (SELECT on {@code iot_batch_anchor} only);
-     * queries are sent as GET, which ClickHouse also runs read-only.
-     *
-     * @param baseUrl  e.g. {@code http://clickhouse:8123}; required
-     * @param database database holding the flink-jobs tables
-     * @param username read-only account
-     * @param password its password, from the environment only
-     */
-    public record ClickHouse(String baseUrl, @DefaultValue("default") String database,
-            @DefaultValue("default") String username, String password,
-            @DefaultValue("2s") Duration connectTimeout, @DefaultValue("10s") Duration readTimeout) {
-
-        @Override
-        public String toString() {
-            return "ClickHouse[baseUrl=" + baseUrl + ", database=" + database + ", username=" + username + "]";
-        }
-    }
-
-    /**
-     * @param maxWindows         windows of one batch read at most (10-minute windows: 2016 is two weeks)
+     * @param maxWindows         windows of one batch read at most (10-minute windows: 2016 is two weeks, iot-ingest's cap)
      * @param maxVerifiedWindows windows checked against the chain per tool call, each one ledger request
      */
     public record Iot(@DefaultValue("2016") int maxWindows, @DefaultValue("50") int maxVerifiedWindows) {

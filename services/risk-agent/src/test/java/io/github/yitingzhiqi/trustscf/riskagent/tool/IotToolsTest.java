@@ -7,7 +7,7 @@ import io.github.yitingzhiqi.trustscf.common.ai.AgentToolException;
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp;
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp.Reply;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentProperties;
-import io.github.yitingzhiqi.trustscf.riskagent.downstream.IotWindowStore;
+import io.github.yitingzhiqi.trustscf.riskagent.downstream.IotQueryApi;
 import io.github.yitingzhiqi.trustscf.riskagent.downstream.LedgerApi;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,49 +17,54 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** The IoT tools over a fake ClickHouse HTTP interface and a fake ledger. */
+/** The IoT tools over a fake iot-ingest query API and a fake ledger. */
 class IotToolsTest {
 
-    private FakeHttp clickhouse;
+    private FakeHttp iot;
     private FakeHttp ledger;
 
     @BeforeEach
     void setUp() {
-        clickhouse = new FakeHttp();
+        iot = new FakeHttp();
         ledger = new FakeHttp();
     }
 
     @AfterEach
     void tearDown() {
-        clickhouse.close();
+        iot.close();
         ledger.close();
     }
 
     private IotTools tools(int maxWindows, int maxVerified) {
         var properties = new RiskAgentProperties(null, 6, 1024, List.of(), null, null, null, null, null,
                 new RiskAgentProperties.Iot(maxWindows, maxVerified));
-        return new IotTools(new IotWindowStore(TestClients.rest(clickhouse), "trustscf_dev"),
+        return new IotTools(TestClients.proxy(IotQueryApi.class, iot),
                 TestClients.proxy(LedgerApi.class, ledger), properties);
     }
 
-    /** One window row as ClickHouse's FORMAT JSON writes it (UInt32 as numbers, times as text). */
+    /** One window as iot-ingest's {@code GET /api/iot/batches/{id}/windows} returns it. */
     static String row(int minute, int readings, double min, double max, double avg, int excursions, String status) {
-        String start = "2026-12-09 08:%02d:00.000".formatted(minute);
-        String end = "2026-12-09 08:%02d:00.000".formatted(minute + 10);
+        String start = "2026-12-09T08:%02d:00Z".formatted(minute);
+        String end = "2026-12-09T08:%02d:00Z".formatted(minute + 10);
         return """
-                {"window_start":"%s","window_end":"%s","anchor_key":"IOT:dev:BATCH-001:20261209T08%02dZ",
-                 "merkle_root":"%064x","leaf_count":%d,"device_count":2,"temperature_min":%s,"temperature_max":%s,
-                 "temperature_avg":%s,"excursion_count":%d,"anchor_status":"%s"}
+                {"windowStart":"%s","windowEnd":"%s","anchorKey":"IOT:dev:BATCH-001:20261209T08%02dZ",
+                 "merkleRoot":"%064x","readings":%d,"deviceCount":2,"temperatureMin":%s,"temperatureMax":%s,
+                 "temperatureAvg":%s,"excursionReadings":%d,"anchorStatus":"%s"}
                 """.formatted(start, end, minute, minute + 1, readings, min, max, avg, excursions, status);
     }
 
     static String result(String... rows) {
-        return "{\"meta\":[],\"data\":[" + String.join(",", rows) + "],\"rows\":" + rows.length + "}";
+        return result(false, rows);
+    }
+
+    static String result(boolean truncated, String... rows) {
+        return "{\"batchId\":\"BATCH-001\",\"truncated\":" + truncated + ",\"windows\":["
+                + String.join(",", rows) + "]}";
     }
 
     @Test
     void summarisesTheBatchAndListsExcursionWindows() {
-        clickhouse.then(Reply.ok(result(
+        iot.then(Reply.ok(result(
                 row(0, 100, 3.0, 5.0, 4.0, 0, "SUCCEEDED"),
                 row(10, 100, 6.0, 9.5, 7.0, 4, "SUCCEEDED"),
                 row(20, 50, 2.5, 4.0, 3.0, 0, "PENDING"))));
@@ -86,18 +91,15 @@ class IotToolsTest {
     }
 
     @Test
-    void theBatchTravelsAsAQueryParameterNeverInsideTheSql() {
-        clickhouse.then(Reply.ok(result(row(0, 1, 4, 4, 4, 0, "SUCCEEDED"))));
+    void asksIotIngestForTheBatchWithTheConfiguredCap() {
+        iot.then(Reply.ok(result(row(0, 1, 4, 4, 4, 0, "SUCCEEDED"))));
 
         tools(2016, 50).getBatchTemperature("BATCH-001");
 
-        FakeHttp.Recorded request = clickhouse.requests().getFirst();
-        assertThat(request.method()).isEqualTo("GET"); // ClickHouse runs GET queries read-only
-        assertThat(request.param("query")).isEqualTo(IotWindowStore.SQL).contains("{batch:String}", "FINAL")
-                .doesNotContain("BATCH-001");
-        assertThat(request.param("param_batch")).isEqualTo("BATCH-001");
-        assertThat(request.param("param_limit")).isEqualTo("2017");
-        assertThat(request.param("database")).isEqualTo("trustscf_dev");
+        FakeHttp.Recorded request = iot.requests().getFirst();
+        assertThat(request.method()).isEqualTo("GET");
+        assertThat(request.path()).isEqualTo("/api/iot/batches/BATCH-001/windows");
+        assertThat(request.param("limit")).isEqualTo("2016");
     }
 
     @Test
@@ -109,42 +111,41 @@ class IotToolsTest {
             assertThatThrownBy(() -> tools.verifyBatchAnchors(bad)).isInstanceOf(AgentToolException.class);
         }
         assertThatThrownBy(() -> tools.getBatchTemperature(null)).isInstanceOf(AgentToolException.class);
-        assertThat(clickhouse.requests()).isEmpty();
+        assertThat(iot.requests()).isEmpty();
         assertThat(ledger.requests()).isEmpty();
     }
 
     @Test
     void anUnknownBatchSaysSo() {
-        clickhouse.then(Reply.ok(result()));
+        iot.then(Reply.ok(result()));
         assertThatThrownBy(() -> tools(2016, 50).getBatchTemperature("BATCH-404"))
                 .hasMessage("no temperature data for batch BATCH-404");
     }
 
     @Test
-    void moreWindowsThanTheCapAreReportedAsTruncated() {
-        clickhouse.then(Reply.ok(result(row(0, 1, 4, 4, 4, 0, "SUCCEEDED"), row(10, 1, 4, 4, 4, 0, "SUCCEEDED"),
-                row(20, 1, 4, 4, 4, 0, "SUCCEEDED"))));
+    void aTruncatedBatchIsReportedAsTruncated() {
+        iot.then(Reply.ok(result(true, row(0, 1, 4, 4, 4, 0, "SUCCEEDED"), row(10, 1, 4, 4, 4, 0, "SUCCEEDED"))));
 
         IotTools.BatchTemperature t = tools(2, 50).getBatchTemperature("BATCH-001");
 
         assertThat(t.windowCount()).isEqualTo(2);
         assertThat(t.truncated()).isTrue();
-        assertThat(clickhouse.requests().getFirst().param("param_limit")).isEqualTo("3");
+        assertThat(iot.requests().getFirst().param("limit")).isEqualTo("2");
     }
 
     @Test
-    void clickhouseFailuresLeakNothing() {
-        clickhouse.then(new Reply(500, "Code: 516. DB::Exception: default: Authentication failed"));
+    void iotIngestFailuresLeakNothing() {
+        iot.then(new Reply(503, "{\"code\":\"IOT.QUERY_UNAVAILABLE\",\"detail\":\"clickhouse:8123\"}"));
         assertThatThrownBy(() -> tools(2016, 50).getBatchTemperature("BATCH-001"))
-                .hasMessage("the IoT store is temporarily unavailable; try later");
-        clickhouse.close();
+                .hasMessage("iot-ingest is temporarily unavailable; try later");
+        iot.close();
         assertThatThrownBy(() -> tools(2016, 50).getBatchTemperature("BATCH-001"))
-                .hasMessage("the IoT store is temporarily unavailable; try later");
+                .hasMessage("iot-ingest is temporarily unavailable; try later");
     }
 
     @Test
     void verificationComparesEachWindowRootWithTheChain() {
-        clickhouse.then(Reply.ok(result(row(0, 1, 4, 4, 4, 0, "SUCCEEDED"), row(10, 1, 4, 4, 4, 0, "SUCCEEDED"),
+        iot.then(Reply.ok(result(row(0, 1, 4, 4, 4, 0, "SUCCEEDED"), row(10, 1, 4, 4, 4, 0, "SUCCEEDED"),
                 row(20, 1, 4, 4, 4, 0, "PENDING"))));
         ledger.always(r -> {
             String status = r.path().endsWith("0810Z/verification") ? "MISMATCH"
@@ -174,7 +175,7 @@ class IotToolsTest {
         for (int m = 0; m < 50; m += 10) {
             rows.add(row(m, 1, 4, m == 40 ? 9 : 4, 4, m == 40 ? 1 : 0, "SUCCEEDED"));
         }
-        clickhouse.then(Reply.ok(result(rows.toArray(String[]::new))));
+        iot.then(Reply.ok(result(rows.toArray(String[]::new))));
         ledger.always(r -> Reply.ok("{\"status\":\"MATCH\"}"));
 
         IotTools.BatchAnchorCheck check = tools(2016, 2).verifyBatchAnchors("BATCH-001");
@@ -188,7 +189,7 @@ class IotToolsTest {
 
     @Test
     void ledgerDownIsTemporary() {
-        clickhouse.then(Reply.ok(result(row(0, 1, 4, 4, 4, 0, "SUCCEEDED"))));
+        iot.then(Reply.ok(result(row(0, 1, 4, 4, 4, 0, "SUCCEEDED"))));
         ledger.then(new Reply(503, "{\"detail\":\"chain node 10.0.0.5 unreachable\"}"));
         assertThatThrownBy(() -> tools(2016, 50).verifyBatchAnchors("BATCH-001"))
                 .hasMessage("ledger is temporarily unavailable; try later");

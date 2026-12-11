@@ -1,4 +1,4 @@
-package io.github.yitingzhiqi.trustscf.riskagent.downstream;
+package io.github.yitingzhiqi.trustscf.iot.ingest.query;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
@@ -7,7 +7,8 @@ import org.springframework.web.client.RestClient;
 
 /**
  * Reads the per-window rows flink-jobs writes to ClickHouse table {@code iot_batch_anchor} (T104), through
- * ClickHouse's HTTP interface (ADR-0008).
+ * ClickHouse's HTTP interface. iot-ingest is the IoT domain's API, so other services (the risk agent, T302)
+ * ask it instead of reading ClickHouse themselves (ADR-0008, T302 addendum).
  *
  * <ul>
  *   <li>The batch id is a query parameter ({@code {batch:String}}), never spliced into the SQL.</li>
@@ -17,7 +18,7 @@ import org.springframework.web.client.RestClient;
  *       a Flink restart is counted once.</li>
  * </ul>
  */
-public class IotWindowStore {
+public class BatchWindowRepository {
 
     public static final String SQL = """
             SELECT window_start, window_end, anchor_key, merkle_root, leaf_count, device_count,
@@ -29,7 +30,7 @@ public class IotWindowStore {
             FORMAT JSON""";
 
     /** One 10-minute window of a batch; times are ClickHouse text in UTC ({@code 2026-12-09 08:00:00.000}). */
-    public record Window(@JsonProperty("window_start") String windowStart,
+    public record Row(@JsonProperty("window_start") String windowStart,
             @JsonProperty("window_end") String windowEnd,
             @JsonProperty("anchor_key") String anchorKey,
             @JsonProperty("merkle_root") String merkleRoot,
@@ -42,19 +43,19 @@ public class IotWindowStore {
             @JsonProperty("anchor_status") String anchorStatus) {
     }
 
-    private record Result(List<Window> data) {
+    private record Result(List<Row> data) {
     }
 
     private final RestClient client;
     private final String database;
 
-    public IotWindowStore(RestClient client, String database) {
+    public BatchWindowRepository(RestClient client, String database) {
         this.client = client;
         this.database = database;
     }
 
     /** Up to {@code limit} windows of the batch in time order; empty when ClickHouse has none. */
-    public List<Window> windows(String batchId, int limit) {
+    public List<Row> windows(String batchId, int limit) {
         Result result = client.get()
                 .uri(b -> b.path("/")
                         .queryParam("database", "{db}")

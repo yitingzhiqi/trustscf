@@ -50,14 +50,14 @@ P3 的风控 Agent（risk-agent）要让模型调用工具：查应收、融资�
 ### T302 补充（2026-12-11）：只读工具接哪些服务
 
 - 九个只读工具：scf-core 的 `getReceivable`、`getOrder`、`getGoodsReceipt`、`getFinancing`；IoT 的 `getBatchTemperature`、`verifyBatchAnchors`；reconcile 的 `getLatestReconciliation`、`arbitrateDiscrepancy`；knowledge 的 `askPolicy`。全部 `READ_ONLY`、全部在白名单。
-- **IoT 数据直读 ClickHouse（方案 A，待用户确认）**：ClickHouse 里的批次窗口表由 flink-jobs 只写不读，没有哪个服务对外提供查询接口。备选是给 iot-ingest 加查询接口（边界更干净，但写入热路径要多接 ClickHouse，约多 3 小时）。选直读，并加三道限制，作为第 7 节“不跨服务直连对方数据库”的明确例外：
-  1. 独立只读账号，只有 `iot_batch_anchor` 一张表的 SELECT（`.env.example` 里有建账号语句）；
-  2. 走 HTTP 接口的 GET，ClickHouse 对 GET 一律按只读执行；
-  3. 批次号作为查询参数（`{batch:String}`）传，不拼进 SQL，且先按 `BatchNumbers` 规则校验。
-  以后要给别的服务查 IoT 数据，或者表结构改动频繁，就抽成查询服务，工具代码只换 `IotWindowStore` 一个类。
+- **IoT 数据经 iot-ingest 查询接口（用户 2026-12-11 选 B）**：ClickHouse 里的批次窗口表由 flink-jobs 只写不读。备选 A 是 risk-agent 直读（代码少，但成了第 7 节“不跨服务直连数据库”的例外）。用户选 B：iot-ingest 作为 IoT 领域的对外接口，新增 `GET /api/iot/batches/{batchId}/windows?limit=`，risk-agent 只调这个接口。iot-ingest 读 ClickHouse 时有三道限制：
+  1. 独立只读账号 `iot_query_ro`，只有 `iot_batch_anchor` 一张表的 SELECT（`.env.example` 里有建账号语句）；
+  2. 走 ClickHouse HTTP 接口的 GET，ClickHouse 对 GET 一律按只读执行；
+  3. 批次号作为查询参数（`{batch:String}`）传，不拼进 SQL，且先按 `[A-Za-z0-9_-]{1,64}` 校验。
+  该查询是可选功能：没配 `TRUSTSCF_IOT_QUERY_CLICKHOUSE_URL` 时 iot-ingest 照常接入，查询返回 503 `IOT.QUERY_UNAVAILABLE`。gateway-edge 不路由到它，只供服务间调用。
 - **存证核验的范围**：`verifyBatchAnchors` 把 ClickHouse 里每个窗口的 Merkle Root 与 ledger 链上存证比对。它能发现时序库的汇总被改过，但不重算对象存储里的原始读数（那需要 S3 和 Merkle 树代码，在 flink-jobs 的 `make iot-batch-verify` 里）。工具结果的 `scope` 字段把这一点直接告诉模型，避免它说过头。单次最多核验 50 个窗口（每个窗口一次 ledger 请求），超温窗口优先。
 - **给模型的是摘要**：温度工具在 Java 里汇总，一个批次几百个窗口只回几十个数；超温窗口、核验有问题的窗口、对账差异各最多列 20 条；知识库引用原文截到 200 字。工具描述本身约占每轮 5k 输入 token。
-- **每个下游都带 `X-Caller-Id`**；base URL 缺一个服务就起不来。knowledge 自己要调模型，读超时 60 秒；其他 5 秒（ClickHouse 10 秒）。
+- **每个下游都带 `X-Caller-Id`**；base URL 缺一个服务就起不来。knowledge 自己要调模型，读超时 60 秒；iot-ingest 10 秒；其他 5 秒。
 - `max-turns` 从 6 调到 8：一次融资评估典型是 4 轮（应收与融资 → 订单 → 温度、核验、对账、制度并发一轮 → 回答），留出模型查错 id 后重试的余量。
 
 ## 后果
@@ -73,5 +73,5 @@ P3 的风控 Agent（risk-agent）要让模型调用工具：查应收、融资�
 - `ToolCallingTest`（common-ai）：千问协议下“工具 → 回答”两轮，检查发出的 `tools` 定义、第二轮带回的 `tool_calls` 与 `tool` 消息；Claude 协议下 `tool_use` / `tool_result`；两个工具同轮失败（内部异常不泄露、`AgentToolException` 消息透传）；轮数上限；模型要未提供的工具时什么都不执行；`returnDirect`、重名、无工具方法、白名单写错都在构造时拒绝。
 - `ToolRegistryTest`、`ScfCoreToolsTest`、`RiskAgentApiTest`（risk-agent）：写工具进白名单、工具无级别都起不来；请求 scf-core 带调用方头；scf-core 404/403/5xx/不可达变成简短消息；模型不可用返回 503。
 - `RiskAgentLiveIT`（真实千问，需 `-Dtrustscf.ai.live=true`）：2026-12-11 云端实测 qwen-plus 选对了工具和参数，2 轮、约 9.8 秒、约 1.1k 输入 token，回答引用了工具结果中的状态和金额。
-- T302：`ScfCoreToolsTest`、`IotToolsTest`、`ReconcileToolsTest`、`KnowledgeToolsTest`、`DownstreamConfigurationTest`；`IotWindowStoreIT`（真实 ClickHouse，Testcontainers）验证查询、`FINAL` 去重、恶意批次号只是值、只读账号读不到别的表也写不进；`RiskAgentLiveIT.modelChainsTheToolsForAFinancingReview` 真实千问串起 8 次工具调用。
+- T302：`ScfCoreToolsTest`、`IotToolsTest`、`ReconcileToolsTest`、`KnowledgeToolsTest`、`DownstreamConfigurationTest`；iot-ingest 的 `BatchWindowControllerTest` 与 `BatchWindowRepositoryIT`（真实 ClickHouse，Testcontainers）验证查询参数化、`FINAL` 去重、恶意批次号只是值、只读账号读不到别的表也写不进；`RiskAgentLiveIT.modelChainsTheToolsForAFinancingReview` 真实千问串起 8 次工具调用。
 - `HandRolledToolLoop`（测试目录）：约 100 行手写循环，对同一组假应答发出与 Spring AI 版相同的对话结构，作学习对照。

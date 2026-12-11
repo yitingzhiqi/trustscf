@@ -36,12 +36,10 @@ trustscf:
       base-url: ${TRUSTSCF_RISK_AGENT_KNOWLEDGE_BASE_URL:}
       # knowledge calls a model itself (search, rerank, answer): seconds, not milliseconds.
       read-timeout: 60s
-    # ClickHouse HTTP interface, read-only account with SELECT on iot_batch_anchor only (ADR-0008).
-    clickhouse:
-      base-url: ${TRUSTSCF_RISK_AGENT_CLICKHOUSE_BASE_URL:}
-      database: ${TRUSTSCF_RISK_AGENT_CLICKHOUSE_DATABASE:default}
-      username: ${TRUSTSCF_RISK_AGENT_CLICKHOUSE_USER:default}
-      password: ${TRUSTSCF_RISK_AGENT_CLICKHOUSE_PASSWORD:}
+    # Batch temperature windows (T302): iot-ingest reads ClickHouse with its own read-only account (ADR-0008).
+    iot-ingest:
+      base-url: ${TRUSTSCF_RISK_AGENT_IOT_INGEST_BASE_URL:}
+      read-timeout: 10s
     iot:
       max-windows: 2016
       max-verified-windows: 50

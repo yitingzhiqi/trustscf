@@ -1,4 +1,4 @@
-package io.github.yitingzhiqi.trustscf.riskagent.downstream;
+package io.github.yitingzhiqi.trustscf.iot.ingest.query;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -26,10 +26,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * read-only account set up the way ADR-0008 asks: SELECT on {@code iot_batch_anchor} and nothing else.
  */
 @Testcontainers
-class IotWindowStoreIT {
+class BatchWindowRepositoryIT {
 
     private static final String ADMIN_PASSWORD = "it-admin";
-    private static final String RO_USER = "risk_agent_ro";
+    private static final String RO_USER = "iot_query_ro";
     private static final String RO_PASSWORD = "it-ro";
 
     @Container
@@ -65,22 +65,22 @@ class IotWindowStoreIT {
                 + "  60, 2, 0, 0, 6.5, 9.0, 7.5, 80, 90, 85, 3, 'SUCCEEDED', '2026-12-09 09:00:00')");
     }
 
-    private static IotWindowStore store(String user, String password) {
+    private static BatchWindowRepository store(String user, String password) {
         RestClient client = RestClient.builder()
                 .baseUrl("http://" + CLICKHOUSE.getHost() + ":" + CLICKHOUSE.getMappedPort(8123))
                 .defaultHeader("X-ClickHouse-User", user)
                 .defaultHeader("X-ClickHouse-Key", password)
                 .build();
-        return new IotWindowStore(client, "trustscf");
+        return new BatchWindowRepository(client, "trustscf");
     }
 
     @Test
     void readsOneBatchInTimeOrderWithReinsertsCollapsed() {
-        List<IotWindowStore.Window> windows = store(RO_USER, RO_PASSWORD).windows("B-1", 10);
+        List<BatchWindowRepository.Row> windows = store(RO_USER, RO_PASSWORD).windows("B-1", 10);
 
-        assertThat(windows).extracting(IotWindowStore.Window::windowStart)
+        assertThat(windows).extracting(BatchWindowRepository.Row::windowStart)
                 .containsExactly("2026-12-09 08:00:00.000", "2026-12-09 08:10:00.000");
-        IotWindowStore.Window second = windows.get(1);
+        BatchWindowRepository.Row second = windows.get(1);
         assertThat(second.anchorStatus()).isEqualTo("SUCCEEDED");
         assertThat(second.leafCount()).isEqualTo(60);
         assertThat(second.temperatureMax()).isEqualTo(9.0);

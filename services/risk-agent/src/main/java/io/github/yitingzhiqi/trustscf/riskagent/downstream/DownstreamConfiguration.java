@@ -35,15 +35,8 @@ class DownstreamConfiguration {
     }
 
     @Bean
-    IotWindowStore iotWindowStore(RiskAgentProperties properties) {
-        RiskAgentProperties.ClickHouse ch = properties.clickhouse();
-        RestClient.Builder builder = builder("clickhouse", ch.baseUrl(), ch.connectTimeout(), ch.readTimeout())
-                .defaultHeader(CALLER_ID_HEADER, properties.scfCore().callerId())
-                .defaultHeader("X-ClickHouse-User", ch.username());
-        if (ch.password() != null && !ch.password().isEmpty()) {
-            builder.defaultHeader("X-ClickHouse-Key", ch.password());
-        }
-        return new IotWindowStore(builder.build(), ch.database());
+    IotQueryApi iotQueryApi(RiskAgentProperties properties) {
+        return proxy(IotQueryApi.class, "iot-ingest", properties.iotIngest(), properties.scfCore().callerId());
     }
 
     private static <T> T proxy(Class<T> api, String name, RiskAgentProperties.Service service, String callerId) {

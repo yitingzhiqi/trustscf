@@ -2,10 +2,11 @@ package io.github.yitingzhiqi.trustscf.riskagent.tool;
 
 import io.github.yitingzhiqi.trustscf.common.ai.AgentToolException;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentProperties;
-import io.github.yitingzhiqi.trustscf.riskagent.downstream.IotWindowStore;
-import io.github.yitingzhiqi.trustscf.riskagent.downstream.IotWindowStore.Window;
+import io.github.yitingzhiqi.trustscf.riskagent.downstream.IotQueryApi;
+import io.github.yitingzhiqi.trustscf.riskagent.downstream.IotQueryApi.Window;
 import io.github.yitingzhiqi.trustscf.riskagent.downstream.LedgerApi;
 import io.github.yitingzhiqi.trustscf.scf.events.BatchNumbers;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -18,7 +19,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Read-only tools over a shipment batch's cold-chain record: the 10-minute windows flink-jobs aggregates into
- * ClickHouse (T104), and whether each window's Merkle root is what ledger anchored.
+ * ClickHouse (T104), read through iot-ingest's query API, and whether each window's Merkle root is what ledger anchored.
  *
  * <p>Both tools summarise in Java so the model gets a few dozen numbers, not hundreds of rows; the windows it
  * needs to cite (excursions, failed checks) are listed, capped at {@value #MAX_LISTED}.
@@ -30,12 +31,12 @@ public class IotTools implements RiskTool {
     static final String COLD_CHAIN_RANGE = "2-8°C";
     static final int MAX_LISTED = 20;
 
-    private final IotWindowStore store;
+    private final IotQueryApi iot;
     private final LedgerApi ledger;
     private final RiskAgentProperties.Iot limits;
 
-    public IotTools(IotWindowStore store, LedgerApi ledger, RiskAgentProperties properties) {
-        this.store = store;
+    public IotTools(IotQueryApi iot, LedgerApi ledger, RiskAgentProperties properties) {
+        this.iot = iot;
         this.ledger = ledger;
         this.limits = properties.iot();
     }
@@ -92,18 +93,18 @@ public class IotTools implements RiskTool {
         int excursionWindows = 0;
         Map<String, Integer> statuses = new TreeMap<>();
         for (Window w : ws) {
-            readings += w.leafCount();
-            excursions += w.excursionCount();
+            readings += w.readings();
+            excursions += w.excursionReadings();
             maxDevices = Math.max(maxDevices, w.deviceCount());
             min = Math.min(min, w.temperatureMin());
             max = Math.max(max, w.temperatureMax());
-            weightedSum += w.temperatureAvg() * w.leafCount();
+            weightedSum += w.temperatureAvg() * w.readings();
             statuses.merge(w.anchorStatus() == null ? "UNKNOWN" : w.anchorStatus(), 1, Integer::sum);
-            if (w.excursionCount() > 0) {
+            if (w.excursionReadings() > 0) {
                 excursionWindows++;
                 if (listed.size() < MAX_LISTED) {
                     listed.add(new ExcursionWindow(iso(w.windowStart()), iso(w.windowEnd()), w.temperatureMin(),
-                            w.temperatureMax(), w.excursionCount()));
+                            w.temperatureMax(), w.excursionReadings()));
                 }
             }
         }
@@ -123,7 +124,7 @@ public class IotTools implements RiskTool {
         Read read = read(batch);
 
         Set<Window> order = new LinkedHashSet<>();
-        read.windows().stream().filter(w -> w.excursionCount() > 0).forEach(order::add);
+        read.windows().stream().filter(w -> w.excursionReadings() > 0).forEach(order::add);
         order.addAll(read.windows());
 
         int checked = 0;
@@ -143,7 +144,7 @@ public class IotTools implements RiskTool {
                 default -> notAnchored++;
             }
             if (!"MATCH".equals(status) && problems.size() < MAX_LISTED) {
-                problems.add(new WindowCheck(iso(w.windowStart()), w.excursionCount() > 0, status));
+                problems.add(new WindowCheck(iso(w.windowStart()), w.excursionReadings() > 0, status));
             }
         }
         return new BatchAnchorCheck(batch, read.windows().size(), read.truncated(), checked, matched, mismatched,
@@ -163,13 +164,13 @@ public class IotTools implements RiskTool {
     }
 
     private Read read(String batch) {
-        int cap = limits.maxWindows();
-        List<Window> ws = ToolCalls.call("the IoT store", "batch " + batch, () -> store.windows(batch, cap + 1));
+        IotQueryApi.BatchWindows found = ToolCalls.call("iot-ingest", "batch " + batch,
+                () -> iot.windows(batch, limits.maxWindows()));
+        List<Window> ws = found.windows() == null ? List.of() : found.windows();
         if (ws.isEmpty()) {
             throw new AgentToolException("no temperature data for batch " + batch);
         }
-        boolean truncated = ws.size() > cap;
-        return new Read(truncated ? ws.subList(0, cap) : ws, truncated);
+        return new Read(ws, found.truncated());
     }
 
     private static String batchNo(String value) {
@@ -180,12 +181,8 @@ public class IotTools implements RiskTool {
         return trimmed;
     }
 
-    /** {@code 2026-12-09 08:00:00.000} (ClickHouse, UTC) to {@code 2026-12-09T08:00:00Z}. */
-    static String iso(String clickhouseTime) {
-        if (clickhouseTime == null || clickhouseTime.length() < 19) {
-            return clickhouseTime;
-        }
-        return clickhouseTime.substring(0, 10) + "T" + clickhouseTime.substring(11, 19) + "Z";
+    static String iso(Instant time) {
+        return time == null ? null : time.toString();
     }
 
     private static double round(double value) {

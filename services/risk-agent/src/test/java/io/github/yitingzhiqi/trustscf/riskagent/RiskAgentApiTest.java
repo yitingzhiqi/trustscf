@@ -36,7 +36,7 @@ class RiskAgentApiTest {
         registry.add("trustscf.ai.qwen.api-key", () -> "qwen-test-key");
         registry.add("trustscf.ai.max-retries", () -> "0");
         registry.add("trustscf.risk-agent.scf-core.base-url", () -> SCF.url(""));
-        for (String service : new String[] {"reconcile", "ledger", "knowledge", "clickhouse"}) {
+        for (String service : new String[] {"reconcile", "ledger", "knowledge", "iot-ingest"}) {
             registry.add("trustscf.risk-agent." + service + ".base-url", () -> SCF.url(""));
         }
     }
