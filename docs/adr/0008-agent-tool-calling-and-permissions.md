@@ -64,11 +64,11 @@ P3 的风控 Agent（risk-agent）要让模型调用工具：查应收、融资�
 
 - **谁去调 scf-core（用户 2026-12-11 选 A）**：备选 B 是 Agent 只出建议、资金方自己拿令牌调 scf-core，risk-agent 永远不写；代码最少，但确认与建议之间没有程序上的关联，确认时也不知道数据是否已变。用户选 A：建议存为“待确认动作”，资金方在 risk-agent 上确认，risk-agent 复核后以确认人身份调 scf-core 的审批或拒绝接口。
 - **模型仍然拿不到写工具**：确认走独立的 HTTP 接口（`POST /api/risk-agent/proposals/{id}/decision`），只有人能调；`ScfDecisionClient` 不是工具，工具类也不能依赖它（`ToolIsolationTest`）。白名单里列写工具照旧启动失败。
-- **身份**：评估、查看、确认三个接口只认 `FUNDER`（网关写入的 `X-Caller-Roles`）。复核读取用 risk-agent 自己的 `RISK_AGENT` 只读身份；执行时转发确认人的 `X-Caller-Id` 与 `X-Caller-Roles`，由 scf-core 按 T112 的规则授权，risk-agent 不会以自己的名义写。风险：risk-agent 成了可以替人转发身份的服务，和其他内部服务一样依赖“只有网关能进来”的前提（ADR-0010），记入风险。
+- **身份**：评估、查看、确认三个接口只认 `FUNDER`；网关从本任务起路由 `/api/risk-agent/**`，所以 T301 的 `/runs`、`/tools` 也改为只认 `FUNDER`（Codex 评审指出：Agent 以 `RISK_AGENT` 身份能读所有当事方的单据，买方经它提问就绕过了 scf-core 的读权限）（网关写入的 `X-Caller-Roles`）。复核读取用 risk-agent 自己的 `RISK_AGENT` 只读身份；执行时转发确认人的 `X-Caller-Id` 与 `X-Caller-Roles`，由 scf-core 按 T112 的规则授权，risk-agent 不会以自己的名义写。风险：risk-agent 成了可以替人转发身份的服务，和其他内部服务一样依赖“只有网关能进来”的前提（ADR-0010），记入风险。
 - **建议格式与防编造**：评估时在固定系统提示词后追加一段任务说明，要求最后只输出一个 JSON（结论、风险等级、摘要、理由、依据）。`AdviceParser` 逐条核对依据：本次运行里该工具有成功结果，且结果里同时有字段名和值（数字按数值比较，英文和数字按整词匹配）才算 `verified`。建议批准或拒绝而没有依据或有未核实依据的，降为 `MANUAL_REVIEW` 并写明原因；读不出 JSON、超长、到轮数上限也降级。核对证明“值确实来自这个工具”，不证明推理正确。
 - **建议绑定数据快照**：存下评估时融资的状态、金额、更新时间。确认时重读，任何一项变了就是 `STALE`，必须重新评估；建议 30 分钟（可配）后过期。这样人确认的永远是“针对当前数据的建议”。
 - **人可以不采纳**：决定与建议不同，或建议本身是 `MANUAL_REVIEW` 时，必须写理由，记为覆盖（`overridesAdvice`）。
-- **并发与幂等**：状态 `PENDING → DECIDING → CONFIRMED` 都是带当前状态的条件更新，两个资金方同时确认只有一个抢到，另一个 409。调 scf-core 的 `Idempotency-Key` 固定为 `risk-proposal-<id>`：scf-core 超时或 5xx 时停在 `DECIDING`，同一人同一决定重试会被 scf-core 当作重放，不会审批两次；重试时不再做快照比对（那时融资可能已经是 APPROVED）。scf-core 403 退回 `PENDING`，409 记为 `STALE`。评估接口按（调用方，`Idempotency-Key`）唯一，重复请求返回同一条建议、不再调模型；两个首次请求同时到达时可能都跑一次模型，后插入的输给唯一键，返回前者。
+- **并发与幂等**：状态 `PENDING → DECIDING → CONFIRMED` 都是带当前状态的条件更新，两个资金方同时确认只有一个抢到，另一个 409。调用方 id 与幂等键两列用 `utf8mb4_bin`，大小写不同即不同键。快照不符只能把 `PENDING` 改为 `STALE`，不会夺走别人正在执行（`DECIDING`）的决定。调 scf-core 的 `Idempotency-Key` 固定为 `risk-proposal-<id>`：scf-core 超时或 5xx 时停在 `DECIDING`，同一人同一决定重试会被 scf-core 当作重放，不会审批两次；重试时不再做快照比对（那时融资可能已经是 APPROVED）。scf-core 403 退回 `PENDING`，409 记为 `STALE`。评估接口按（调用方，`Idempotency-Key`）唯一，重复请求返回同一条建议、不再调模型；两个首次请求同时到达时可能都跑一次模型，后插入的输给唯一键，返回前者。
 - **存储提前到 T303**：risk-agent 从本任务起有自己的库 `trustscf_risk_agent`（表 `ra_proposal`），T304 的审计表加在同一个库。
 - 只覆盖审批与拒绝；放款仍是 scf-core 的“准备 + 运营内网确认”两步，不经 Agent。
 

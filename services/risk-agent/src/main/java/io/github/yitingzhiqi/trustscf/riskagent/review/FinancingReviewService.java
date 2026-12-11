@@ -155,7 +155,10 @@ public class FinancingReviewService {
         }
         FinancingView current = readFinancing(p.receivableId(), p.financingId());
         if (!p.snapshot().matches(current.status(), current.amount(), current.updatedAt())) {
-            store.markStale(id, now);
+            if (!store.markStale(id, Status.PENDING, now)) {
+                // Another funder claimed it meanwhile and their decision changed the financing: theirs stands.
+                throw new BusinessException(RiskAgentErrorCode.PROPOSAL_BUSY);
+            }
             log.info("risk review stale proposalId={} financingId={} status={}", id, p.financingId(), current.status());
             throw new BusinessException(RiskAgentErrorCode.PROPOSAL_STALE);
         }
@@ -179,7 +182,7 @@ public class FinancingReviewService {
             if (status >= 500) {
                 throw new BusinessException(RiskAgentErrorCode.SCF_CORE_UNAVAILABLE);
             }
-            store.markStale(p.id(), clock.instant());
+            store.markStale(p.id(), Status.DECIDING, clock.instant());
             throw new BusinessException(RiskAgentErrorCode.PROPOSAL_STALE);
         } catch (RestClientException e) {
             throw new BusinessException(RiskAgentErrorCode.SCF_CORE_UNAVAILABLE);

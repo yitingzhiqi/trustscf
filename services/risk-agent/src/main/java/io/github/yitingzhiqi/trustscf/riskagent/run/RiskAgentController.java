@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.riskagent.run;
 
 import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolStep;
+import io.github.yitingzhiqi.trustscf.riskagent.review.Caller;
 import io.github.yitingzhiqi.trustscf.riskagent.tool.ToolRegistry;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -10,12 +11,14 @@ import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
  * {@code POST /api/risk-agent/runs} runs the agent on one question; {@code GET /api/risk-agent/tools} lists
- * what the model is offered. The run answer lists every tool call with its arguments, outcome and a hash of
+ * what the model is offered. Both are for a {@code FUNDER} only (gateway headers): the agent reads every party's
+ * records as {@code RISK_AGENT}, so other callers would get around scf-core's own access rules (T303 review). The run answer lists every tool call with its arguments, outcome and a hash of
  * the result, not the result itself (the caller can look the data up through the owning service).
  */
 @RestController
@@ -47,7 +50,10 @@ class RiskAgentController {
     }
 
     @PostMapping("/runs")
-    RunView run(@Valid @RequestBody RunBody body) {
+    RunView run(@RequestHeader(name = Caller.ID_HEADER, required = false) String callerId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles,
+            @Valid @RequestBody RunBody body) {
+        Caller.of(callerId, roles).requireFunder();
         AgentRunService.AgentRun run = runs.run(body.question().trim());
         ToolChatResult r = run.result();
         return new RunView(run.runId(), r.outcome(), r.text(), r.provider().name(), r.model(), r.modelTurns(),
@@ -56,7 +62,9 @@ class RiskAgentController {
     }
 
     @GetMapping("/tools")
-    List<ToolRegistry.OfferedTool> tools() {
+    List<ToolRegistry.OfferedTool> tools(@RequestHeader(name = Caller.ID_HEADER, required = false) String callerId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        Caller.of(callerId, roles).requireFunder();
         return tools.offered();
     }
 }

@@ -29,8 +29,11 @@ public interface ProposalStore {
     /** DECIDING → PENDING: scf-core refused the funder (403), so the proposal is open again for someone allowed. */
     boolean release(long id);
 
-    /** PENDING or DECIDING → STALE. */
-    boolean markStale(long id, Instant now);
+    /**
+     * {@code from} → STALE. A snapshot check passes PENDING, so it can never take a proposal away from the
+     * funder whose decision is in flight (DECIDING); only that funder, told 409 by scf-core, passes DECIDING.
+     */
+    boolean markStale(long id, Proposal.Status from, Instant now);
 
     /** PENDING → EXPIRED. */
     boolean markExpired(long id);

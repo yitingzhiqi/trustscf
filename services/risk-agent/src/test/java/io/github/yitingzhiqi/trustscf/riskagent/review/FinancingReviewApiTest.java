@@ -328,6 +328,17 @@ class FinancingReviewApiTest {
     }
 
     @Test
+    void idsBeyondA64BitNumberAreTheCallersMistake() throws Exception {
+        mvc.perform(asFunder(post("/api/risk-agent/financing-reviews"), FUNDER).header("Idempotency-Key", "k")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"receivableId\":\"9223372036854775808\",\"financingId\":\"7\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(asFunder(get("/api/risk-agent/proposals/9223372036854775808"), FUNDER))
+                .andExpect(status().isNotFound());
+        assertThat(QWEN.requests()).isEmpty();
+    }
+
+    @Test
     void anUnknownProposalIsNotFound() throws Exception {
         mvc.perform(asFunder(get("/api/risk-agent/proposals/999"), FUNDER)).andExpect(status().isNotFound());
         mvc.perform(asFunder(get("/api/risk-agent/proposals/abc"), FUNDER)).andExpect(status().isNotFound());

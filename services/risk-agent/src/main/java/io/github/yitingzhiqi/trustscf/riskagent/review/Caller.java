@@ -13,21 +13,21 @@ import java.util.regex.Pattern;
  * @param id    the JWT subject
  * @param roles the role names, as sent
  */
-record Caller(String id, Set<String> roles) {
+public record Caller(String id, Set<String> roles) {
 
-    static final String ID_HEADER = "X-Caller-Id";
-    static final String ROLES_HEADER = "X-Caller-Roles";
+    public static final String ID_HEADER = "X-Caller-Id";
+    public static final String ROLES_HEADER = "X-Caller-Roles";
     static final String FUNDER = "FUNDER";
 
     /** Same alphabet as the gateway's {@code sub} and scf-core's {@code Caller}. */
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9:._-]{1,64}");
 
-    Caller {
+    public Caller {
         roles = Set.copyOf(roles);
     }
 
     /** @throws BusinessException 401 when the id is missing or malformed: the request bypassed the gateway */
-    static Caller of(String idHeader, String rolesHeader) {
+    public static Caller of(String idHeader, String rolesHeader) {
         if (idHeader == null || !ID.matcher(idHeader).matches()) {
             throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
         }
@@ -42,8 +42,12 @@ record Caller(String id, Set<String> roles) {
         return new Caller(idHeader, roles);
     }
 
-    /** Only a funder may ask for, read or decide a proposal: they are the ones who approve financings. */
-    Caller requireFunder() {
+    /**
+     * Only a funder may run the agent or ask for, read or decide a proposal: they are the ones who approve
+     * financings, and the agent reads every party's data as {@code RISK_AGENT}, so a buyer or supplier must not
+     * be able to ask it about records scf-core would not show them.
+     */
+    public Caller requireFunder() {
         if (!roles.contains(FUNDER)) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }

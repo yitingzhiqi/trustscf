@@ -93,11 +93,11 @@ class JdbcProposalStore implements ProposalStore {
     }
 
     @Override
-    public boolean markStale(long id, Instant now) {
+    public boolean markStale(long id, Proposal.Status from, Instant now) {
         return jdbc.sql("""
                 UPDATE ra_proposal SET status = 'STALE', decided_at = :now
-                WHERE id = :id AND status IN ('PENDING', 'DECIDING')""")
-                .param("now", Timestamp.from(now)).param("id", id).update() == 1;
+                WHERE id = :id AND status = :from""")
+                .param("now", Timestamp.from(now)).param("id", id).param("from", from.name()).update() == 1;
     }
 
     @Override

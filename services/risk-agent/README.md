@@ -4,9 +4,12 @@
 
 ```bash
 curl -s localhost:8080/api/risk-agent/runs -H 'Content-Type: application/json' \
+  -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER' \
   -d '{"question":"应收 712345678901234567 能融资吗？"}'
-curl -s localhost:8080/api/risk-agent/tools   # 模型能用哪些工具、各自的级别
+curl -s localhost:8080/api/risk-agent/tools -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER'   # 模型能用哪些工具、各自的级别
 ```
+
+两个接口都只认 `FUNDER`（T303 起）：Agent 以 `RISK_AGENT` 身份能读所有当事方的单据，买方、供应商若能直接问它，就绕过了 scf-core 的读权限。
 
 回答里 `steps` 列出每一次工具调用：轮次、工具名、参数、是否失败、结果的 SHA-256、耗时。结果原文不返回（向数据所属服务查）。
 

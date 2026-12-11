@@ -80,6 +80,9 @@ class FinancingReviewIT {
     @Autowired
     JdbcClient jdbc;
 
+    @Autowired
+    ProposalStore store;
+
     @BeforeEach
     void reset() {
         QWEN.reset();
@@ -150,5 +153,28 @@ class FinancingReviewIT {
 
         assertThat(statuses).containsOnlyOnce(200).filteredOn(s -> s != 200).containsOnly(409);
         assertThat(SCF.requests()).filteredOn(r -> r.method().equals("POST")).hasSize(1);
+    }
+
+    @Test
+    void idempotencyKeysAndCallerIdsAreCaseSensitive() throws Exception {
+        SCF.always(r -> Reply.ok(FINANCING));
+
+        String upper = review("Case-A");
+        String lower = review("case-a");
+
+        assertThat(upper).isNotEqualTo(lower);
+    }
+
+    @Test
+    void aSnapshotCheckCannotTakeAnInFlightDecisionAway() throws Exception {
+        SCF.always(r -> Reply.ok(FINANCING));
+        long id = Long.parseLong(review("it-race"));
+        java.time.Instant now = java.time.Instant.now();
+
+        assertThat(store.claim(id, Proposal.Decision.APPROVE, "FUNDER:bank-1", null, now)).isTrue();
+        // A second funder's request read PENDING before the claim, then found the financing changed.
+        assertThat(store.markStale(id, Proposal.Status.PENDING, now)).isFalse();
+        assertThat(store.confirm(id, "APPROVED", now)).isTrue();
+        assertThat(store.find(id).orElseThrow().status()).isEqualTo(Proposal.Status.CONFIRMED);
     }
 }

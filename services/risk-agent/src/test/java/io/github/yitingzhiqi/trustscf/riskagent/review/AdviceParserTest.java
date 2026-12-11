@@ -116,6 +116,18 @@ class AdviceParserTest {
     }
 
     @Test
+    void theFieldMustNameARealPropertyNotAnIndexOrAValue() {
+        assertThat(AdviceParser.verified(List.of(FINANCING), "getFinancing", "[0]", "98000")).isFalse();
+        assertThat(AdviceParser.verified(List.of(FINANCING), "getFinancing", "0", "98000")).isFalse();
+        // "REQUESTED" is a value in the result, not a property name.
+        assertThat(AdviceParser.verified(List.of(FINANCING), "getFinancing", "REQUESTED", "98000")).isFalse();
+        // A nested property counts.
+        ToolStep nested = step("getLatestReconciliation", false, "{\"discrepancies\":[{\"kind\":\"AMOUNT\",\"delta\":250}]}");
+        assertThat(AdviceParser.verified(List.of(nested), "getLatestReconciliation", "discrepancies[0].delta", "250"))
+                .isTrue();
+    }
+
+    @Test
     void unreadableAnswersBecomeManualReview() {
         for (String bad : new String[] {"可以批准。", "{\"recommendation\":\"MAYBE\",\"riskLevel\":\"LOW\","
                 + "\"summary\":\"x\",\"reasons\":[],\"evidence\":[]}", "[1,2]", "{not json}",

@@ -69,9 +69,9 @@ public final class InMemoryProposalStore implements ProposalStore {
     }
 
     @Override
-    public synchronized boolean markStale(long id, Instant now) {
+    public synchronized boolean markStale(long id, Proposal.Status from, Instant now) {
         Proposal p = rows.get(id);
-        if (p == null || p.status() != Proposal.Status.PENDING && p.status() != Proposal.Status.DECIDING) {
+        if (p == null || p.status() != from) {
             return false;
         }
         rows.put(id, with(p, Proposal.Status.STALE, p.decision(), p.decidedBy(), p.decisionReason(), null, now));

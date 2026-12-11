@@ -87,8 +87,7 @@ class ProposalController {
         if (requestId == null || !REQUEST_ID.matcher(requestId).matches()) {
             throw new BusinessException(CommonErrorCode.IDEMPOTENCY_KEY_MISSING);
         }
-        var reviewed = reviews.review(funder, requestId, Long.parseLong(body.receivableId()),
-                Long.parseLong(body.financingId()));
+        var reviewed = reviews.review(funder, requestId, bodyId(body.receivableId()), bodyId(body.financingId()));
         return ResponseEntity.status(reviewed.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .body(ProposalView.of(reviewed.proposal()));
     }
@@ -107,10 +106,32 @@ class ProposalController {
                 body.reason()));
     }
 
+    /** A path id that is not a positive 64-bit number names no proposal. */
     private static long proposalId(String id) {
-        if (!id.matches(ID)) {
+        Long value = parse(id);
+        if (value == null) {
             throw new BusinessException(RiskAgentErrorCode.PROPOSAL_NOT_FOUND);
         }
-        return Long.parseLong(id);
+        return value;
+    }
+
+    /** The pattern allows 19 digits; above {@link Long#MAX_VALUE} it is still the caller's mistake (400). */
+    private static long bodyId(String id) {
+        Long value = parse(id);
+        if (value == null) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_FAILED, "ids must be positive 64-bit numbers");
+        }
+        return value;
+    }
+
+    private static Long parse(String id) {
+        if (!id.matches(ID)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(id);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

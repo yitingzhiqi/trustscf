@@ -8,7 +8,9 @@ import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice.Recommendation
 import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice.RiskLevel;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,8 +24,9 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <ul>
  *   <li>an answer that is not the requested JSON, or breaks a limit, becomes {@code MANUAL_REVIEW / UNREADABLE};</li>
- *   <li>every citation is checked against the successful calls of the cited tool in this run: the result must
- *       contain the field name and the value. A citation that fails is kept, marked {@code verified=false};</li>
+ *   <li>every citation is checked against the successful calls of the cited tool in this run: the field must
+ *       name a property of the result (an index alone names none) and the value must appear in it. A citation
+ *       that fails is kept, marked {@code verified=false};</li>
  *   <li>{@code APPROVE} or {@code REJECT} with no citation, or with any unverified one, becomes
  *       {@code MANUAL_REVIEW / UNVERIFIED_EVIDENCE}: a person must not be nudged by facts the model made up.</li>
  * </ul>
@@ -142,20 +145,47 @@ final class AdviceParser {
 
     static boolean verified(List<ToolStep> steps, String tool, String field, String value) {
         String key = lastSegment(field);
+        if (key == null) {
+            return false;
+        }
         BigDecimal number = number(value);
         for (ToolStep step : steps) {
-            if (step.failed() || !step.tool().equals(tool)) {
+            if (step.failed() || !step.tool().equals(tool) || !propertyNames(step.result()).contains(key)) {
                 continue;
             }
             String result = step.result();
-            if (key != null && !result.contains("\"" + key + "\"")) {
-                continue;
-            }
             if (number != null ? containsNumber(result, number) : containsToken(result, value)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Every property name anywhere in a JSON result; empty when the result is not JSON. */
+    private static Set<String> propertyNames(String result) {
+        Set<String> names = new HashSet<>();
+        try {
+            collect(JSON.readTree(result), names);
+        } catch (JacksonException e) {
+            return Set.of();
+        }
+        return names;
+    }
+
+    private static void collect(JsonNode node, Set<String> names) {
+        if (node == null) {
+            return;
+        }
+        if (node.isObject()) {
+            for (var entry : node.properties()) {
+                names.add(entry.getKey());
+                collect(entry.getValue(), names);
+            }
+        } else if (node.isArray()) {
+            for (JsonNode child : node) {
+                collect(child, names);
+            }
+        }
     }
 
     /** A plain decimal number ({@code 98000}, {@code -2.5}), else null; {@code 1e3} and the like are text. */
