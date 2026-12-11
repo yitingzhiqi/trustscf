@@ -32,17 +32,21 @@ class DownstreamConfigurationTest {
     }
 
     @Test
-    void callsCarryTheCallerIdAndClickhouseItsReadOnlyAccount() {
+    void everyDownstreamCallCarriesTheCallerIdAndClickhouseItsReadOnlyAccount() {
         try (FakeHttp server = new FakeHttp()) {
             server.always(r -> r.path().startsWith("/api/ledger") ? Reply.ok("{\"status\":\"MATCH\"}")
+                    : r.path().startsWith("/api/reconcile") ? Reply.ok("{\"verdict\":\"AUTHENTIC\",\"documents\":[]}")
+                    : r.path().startsWith("/api/knowledge") ? Reply.ok("{\"answered\":false}")
                     : Reply.ok("{\"data\":[]}"));
             var config = new DownstreamConfiguration();
             var props = properties(server.url(""), "s3cret");
 
             config.ledgerApi(props).verify("IOT:dev:B:20261209T0800Z", "ab");
             config.iotWindowStore(props).windows("B", 3);
+            config.reconcileApi(props).arbitrate("7");
+            config.knowledgeApi(props).answer(new KnowledgeApi.AnswerBody("q", null));
 
-            assertThat(server.requests().get(0).header("X-Caller-Id")).isEqualTo("risk-agent");
+            assertThat(server.requests()).allSatisfy(r -> assertThat(r.header("X-Caller-Id")).isEqualTo("risk-agent"));
             assertThat(server.requests().get(1).header("X-ClickHouse-User")).isEqualTo("risk_agent_ro");
             assertThat(server.requests().get(1).header("X-ClickHouse-Key")).isEqualTo("s3cret");
         }

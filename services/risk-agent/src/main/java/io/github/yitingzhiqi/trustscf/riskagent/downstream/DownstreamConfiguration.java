@@ -38,6 +38,7 @@ class DownstreamConfiguration {
     IotWindowStore iotWindowStore(RiskAgentProperties properties) {
         RiskAgentProperties.ClickHouse ch = properties.clickhouse();
         RestClient.Builder builder = builder("clickhouse", ch.baseUrl(), ch.connectTimeout(), ch.readTimeout())
+                .defaultHeader(CALLER_ID_HEADER, properties.scfCore().callerId())
                 .defaultHeader("X-ClickHouse-User", ch.username());
         if (ch.password() != null && !ch.password().isEmpty()) {
             builder.defaultHeader("X-ClickHouse-Key", ch.password());
