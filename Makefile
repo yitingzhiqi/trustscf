@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval agent-eval
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -106,6 +106,12 @@ ai-probe: ## Time DashScope/Anthropic reachability and tiny model calls, e.g. AR
 # Rules only by default; --judge openai also grades with another vendor's model (TRUSTSCF_OPENAI_API_KEY).
 rag-eval: ## Evaluate knowledge question answering, e.g. ARGS="--manifest target/doc-datagen/manifest.json --judge openai" (see tools/rag-eval/README.md)
 	java -jar tools/rag-eval/target/rag-eval-0.1.0-SNAPSHOT.jar $(ARGS)
+
+# T306 live evaluation. Compile the reactor, then run only the opt-in Failsafe test.
+agent-eval: ## Run live risk-agent evaluation, e.g. ARGS="--models qwen,deepseek,openai --repeat 3"
+	$(MVN) $(MVN_FLAGS) -pl services/risk-agent -am verify -Dtest='!*' -Dsurefire.failIfNoSpecifiedTests=false \
+	  -Dit.test=AgentEvalIT -Dfailsafe.failIfNoSpecifiedTests=false -Dtrustscf.ai.live=true \
+	  -Dtrustscf.agent-eval.root="$(CURDIR)" -Dtrustscf.agent-eval.args="$(ARGS)"
 
 clean: ## Remove build output
 	$(MVN) $(MVN_FLAGS) clean

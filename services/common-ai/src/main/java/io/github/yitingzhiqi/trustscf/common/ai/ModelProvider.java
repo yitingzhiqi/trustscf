@@ -14,5 +14,7 @@ public enum ModelProvider {
      * OpenAI Chat Completions. Chat only, used as the evaluation judge (T207) so that answers from Qwen are not
      * graded by Qwen. Reasoning models: no temperature, the token limit includes reasoning tokens.
      */
-    OPENAI
+    OPENAI,
+    /** DeepSeek Chat Completions (OpenAI-compatible protocol). Chat and tool calling only. */
+    DEEPSEEK
 }
