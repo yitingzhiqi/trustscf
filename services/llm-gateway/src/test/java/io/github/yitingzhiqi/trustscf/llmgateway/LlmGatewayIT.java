@@ -31,7 +31,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "trustscf.llm-gateway.rate-limit.enabled=false")
+        properties = {"trustscf.llm-gateway.rate-limit.enabled=false",
+            "trustscf.llm-gateway.cache.enabled=false"})
 class LlmGatewayIT {
 
     private static final String KEY = "synthetic-gateway-key";
