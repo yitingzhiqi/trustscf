@@ -30,6 +30,7 @@
     <module>reconcile-api</module>
     <module>scf-core-api</module>
     <module>demo-service</module>
+    <module>llm-gateway</module>
     <module>iot-ingest-api</module>
     <module>iot-ingest</module>
     <module>gateway-edge</module>

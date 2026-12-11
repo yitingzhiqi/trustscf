@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.common.ai;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.ai.anthropic.AnthropicChatModel;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
@@ -21,6 +22,18 @@ import org.springframework.ai.openai.OpenAiEmbeddingOptions;
  */
 public final class ModelClients {
 
+    private static final String GATEWAY_KEY = "gateway-placeholder";
+
+    private record Gateway(String url, String callerId) {
+        String model(ModelProvider provider, String name) {
+            return provider.name().toLowerCase(Locale.ROOT) + "/" + name;
+        }
+
+        Map<String, String> headers() {
+            return Map.of("X-Caller-Id", callerId);
+        }
+    }
+
     private ModelClients() {
     }
 
@@ -38,27 +51,47 @@ public final class ModelClients {
         return create(props, qwenApiKey, claudeApiKey, openAiApiKey, null);
     }
 
-    /** Adds a DeepSeek chat backend when its key is present. */
+    /** In direct mode, adds a DeepSeek chat backend when its key is present. */
     public static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey,
             String openAiApiKey, String deepSeekApiKey) {
+        if (props.getGateway().isEnabled()) {
+            return createViaGateway(props, props.getGateway().getBaseUrl(), props.getGateway().getCallerId());
+        }
+        return create(props, qwenApiKey, claudeApiKey, openAiApiKey, deepSeekApiKey, null);
+    }
+
+    static DefaultModelClient createViaGateway(ModelClientProperties props, String baseUrl, String callerId) {
+        if (!hasText(baseUrl)) {
+            throw new IllegalArgumentException("trustscf.ai.gateway.base-url is required in gateway mode");
+        }
+        if (callerId == null || !callerId.matches("[A-Za-z0-9:._-]{1,64}")) {
+            throw new IllegalArgumentException("trustscf.ai.gateway.caller-id must match [A-Za-z0-9:._-]{1,64}");
+        }
+        String url = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        return create(props, GATEWAY_KEY, null, GATEWAY_KEY, GATEWAY_KEY, new Gateway(url + "/v1", callerId));
+    }
+
+    private static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey,
+            String openAiApiKey, String deepSeekApiKey, Gateway gateway) {
         List<ChatBackend> chat = new ArrayList<>();
         EmbeddingBackend embedding = null;
         RerankBackend rerank = null;
         if (hasText(qwenApiKey)) {
-            chat.add(qwenChat(props, qwenApiKey));
-            embedding = qwenEmbedding(props, qwenApiKey);
+            chat.add(qwenChat(props, qwenApiKey, gateway));
+            embedding = qwenEmbedding(props, qwenApiKey, gateway);
             ModelClientProperties.Qwen qwen = props.getQwen();
-            rerank = new RerankBackend(ModelProvider.QWEN, qwen.getRerankBaseUrl(), qwenApiKey,
-                    qwen.getRerankModel(), qwen.getRerankTimeout());
+            String rerankUrl = gateway == null ? qwen.getRerankBaseUrl() : gateway.url();
+            rerank = new RerankBackend(ModelProvider.QWEN, rerankUrl, qwenApiKey, qwen.getRerankModel(),
+                    qwen.getRerankTimeout(), gateway == null ? null : gateway.callerId());
         }
         if (hasText(claudeApiKey)) {
             chat.add(claudeChat(props, claudeApiKey));
         }
         if (hasText(openAiApiKey)) {
-            chat.add(openAiChat(props, openAiApiKey));
+            chat.add(openAiChat(props, openAiApiKey, gateway));
         }
         if (hasText(deepSeekApiKey)) {
-            chat.add(deepSeekChat(props, deepSeekApiKey));
+            chat.add(deepSeekChat(props, deepSeekApiKey, gateway));
         }
         if (!EmbeddingRequest.SUPPORTED_DIMENSIONS.contains(props.getQwen().getEmbeddingDimensions())) {
             throw new IllegalArgumentException("trustscf.ai.qwen.embedding-dimensions must be one of "
@@ -68,33 +101,37 @@ public final class ModelClients {
                 props.getQwen().getEmbeddingDimensions());
     }
 
-    private static ChatBackend qwenChat(ModelClientProperties props, String apiKey) {
+    private static ChatBackend qwenChat(ModelClientProperties props, String apiKey, Gateway gateway) {
         ModelClientProperties.Qwen qwen = props.getQwen();
+        String modelName = gateway == null ? qwen.getChatModel() : gateway.model(ModelProvider.QWEN, qwen.getChatModel());
         OpenAiChatModel model = OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
-                        .baseUrl(qwen.getBaseUrl())
+                        .baseUrl(gateway == null ? qwen.getBaseUrl() : gateway.url())
                         .apiKey(apiKey)
-                        .model(qwen.getChatModel())
+                        .customHeaders(gateway == null ? Map.of() : gateway.headers())
+                        .model(modelName)
                         .timeout(props.getTimeout())
                         .maxRetries(props.getMaxRetries())
                         .build())
                 .build();
         return new ChatBackend(ModelProvider.QWEN, model, qwen.getChatModel(),
                 (maxTokens, temperature) -> OpenAiChatOptions.builder()
-                        .model(qwen.getChatModel())
+                        .model(modelName)
                         .maxTokens(maxTokens)
                         .temperature(temperature)
                         // Qwen3 hybrid models reject non-streaming calls with thinking on.
                         .extraBody(Map.of("enable_thinking", false)));
     }
 
-    private static EmbeddingBackend qwenEmbedding(ModelClientProperties props, String apiKey) {
+    private static EmbeddingBackend qwenEmbedding(ModelClientProperties props, String apiKey, Gateway gateway) {
         ModelClientProperties.Qwen qwen = props.getQwen();
+        String modelName = gateway == null ? qwen.getEmbeddingModel() : gateway.model(ModelProvider.QWEN, qwen.getEmbeddingModel());
         OpenAiEmbeddingModel model = OpenAiEmbeddingModel.builder()
                 .options(OpenAiEmbeddingOptions.builder()
-                        .baseUrl(qwen.getBaseUrl())
+                        .baseUrl(gateway == null ? qwen.getBaseUrl() : gateway.url())
                         .apiKey(apiKey)
-                        .model(qwen.getEmbeddingModel())
+                        .customHeaders(gateway == null ? Map.of() : gateway.headers())
+                        .model(modelName)
                         .timeout(props.getTimeout())
                         .maxRetries(props.getMaxRetries())
                         .encodingFormat(OpenAiEmbeddingOptions.EncodingFormat.FLOAT)
@@ -102,7 +139,7 @@ public final class ModelClients {
                 .build();
         return new EmbeddingBackend(ModelProvider.QWEN, model, qwen.getEmbeddingModel(), qwen.getEmbeddingBatchSize(),
                 dimensions -> OpenAiEmbeddingOptions.builder()
-                        .model(qwen.getEmbeddingModel())
+                        .model(modelName)
                         // DashScope compatible mode only accepts float; the SDK may default to base64.
                         .encodingFormat(OpenAiEmbeddingOptions.EncodingFormat.FLOAT)
                         .dimensions(dimensions)
@@ -127,13 +164,15 @@ public final class ModelClients {
                         .temperature(temperature));
     }
 
-    private static ChatBackend openAiChat(ModelClientProperties props, String apiKey) {
+    private static ChatBackend openAiChat(ModelClientProperties props, String apiKey, Gateway gateway) {
         ModelClientProperties.OpenAi openai = props.getOpenai();
+        String modelName = gateway == null ? openai.getChatModel() : gateway.model(ModelProvider.OPENAI, openai.getChatModel());
         OpenAiChatModel model = OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
-                        .baseUrl(openai.getBaseUrl())
+                        .baseUrl(gateway == null ? openai.getBaseUrl() : gateway.url())
                         .apiKey(apiKey)
-                        .model(openai.getChatModel())
+                        .customHeaders(gateway == null ? Map.of() : gateway.headers())
+                        .model(modelName)
                         .timeout(props.getTimeout())
                         .maxRetries(props.getMaxRetries())
                         .build())
@@ -141,7 +180,7 @@ public final class ModelClients {
         String effort = hasText(openai.getReasoningEffort()) ? openai.getReasoningEffort() : null;
         return new ChatBackend(ModelProvider.OPENAI, model, openai.getChatModel(),
                 (maxTokens, temperature) -> OpenAiChatOptions.builder()
-                        .model(openai.getChatModel())
+                        .model(modelName)
                         // GPT-5 family rejects max_tokens; the limit includes reasoning tokens.
                         .maxCompletionTokens(maxTokens)
                         // Reasoning models only accept the default temperature, so send one only when asked.
@@ -149,20 +188,22 @@ public final class ModelClients {
                         .reasoningEffort(effort));
     }
 
-    private static ChatBackend deepSeekChat(ModelClientProperties props, String apiKey) {
+    private static ChatBackend deepSeekChat(ModelClientProperties props, String apiKey, Gateway gateway) {
         ModelClientProperties.DeepSeek deepseek = props.getDeepseek();
+        String modelName = gateway == null ? deepseek.getChatModel() : gateway.model(ModelProvider.DEEPSEEK, deepseek.getChatModel());
         OpenAiChatModel model = OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
-                        .baseUrl(deepseek.getBaseUrl())
+                        .baseUrl(gateway == null ? deepseek.getBaseUrl() : gateway.url())
                         .apiKey(apiKey)
-                        .model(deepseek.getChatModel())
+                        .customHeaders(gateway == null ? Map.of() : gateway.headers())
+                        .model(modelName)
                         .timeout(props.getTimeout())
                         .maxRetries(props.getMaxRetries())
                         .build())
                 .build();
         return new ChatBackend(ModelProvider.DEEPSEEK, model, deepseek.getChatModel(),
                 (maxTokens, temperature) -> OpenAiChatOptions.builder()
-                        .model(deepseek.getChatModel())
+                        .model(modelName)
                         .maxTokens(maxTokens)
                         .temperature(temperature)
                         // The tool loop does not replay the reasoning_content required by DeepSeek thinking mode.

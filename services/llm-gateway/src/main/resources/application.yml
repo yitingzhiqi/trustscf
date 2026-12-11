@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: llm-gateway
+  servlet:
+    multipart:
+      # Let the proxy enforce one body limit and JSON error shape for every request.
+      enabled: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+
+logging:
+  structured:
+    format:
+      console: logstash
+
+trustscf:
+  llm-gateway:
+    connect-timeout: ${TRUSTSCF_LLM_GATEWAY_CONNECT_TIMEOUT:5s}
+    read-timeout: ${TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT:120s}
+    max-request-body: ${TRUSTSCF_LLM_GATEWAY_MAX_REQUEST_BODY:2MB}
+    max-response-body: ${TRUSTSCF_LLM_GATEWAY_MAX_RESPONSE_BODY:16MB}
+    qwen:
+      base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      rerank-base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_RERANK_BASE_URL:https://dashscope.aliyuncs.com/compatible-api/v1}
+      api-key: ${TRUSTSCF_DASHSCOPE_API_KEY:}
+    deepseek:
+      base-url: ${TRUSTSCF_LLM_GATEWAY_DEEPSEEK_BASE_URL:https://api.deepseek.com}
+      api-key: ${TRUSTSCF_DEEPSEEK_API_KEY:}
+    openai:
+      base-url: ${TRUSTSCF_LLM_GATEWAY_OPENAI_BASE_URL:https://api.openai.com/v1}
+      api-key: ${TRUSTSCF_OPENAI_API_KEY:}
