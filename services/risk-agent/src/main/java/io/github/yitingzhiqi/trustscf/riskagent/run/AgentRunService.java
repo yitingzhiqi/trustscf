@@ -59,10 +59,19 @@ public class AgentRunService {
     }
 
     public AgentRun run(String question) {
+        return run(question, null);
+    }
+
+    /**
+     * @param taskInstructions appended to the fixed system prompt for one kind of task (e.g. the answer format of
+     *                         a financing review, T303); {@code null} for none. Never built from user input.
+     */
+    public AgentRun run(String question, String taskInstructions) {
         String runId = UUID.randomUUID().toString();
         MDC.put(MDC_KEY, runId);
         try {
-            ChatRequest chat = new ChatRequest(properties.provider(), SYSTEM_PROMPT,
+            String system = taskInstructions == null ? SYSTEM_PROMPT : SYSTEM_PROMPT + "\n" + taskInstructions;
+            ChatRequest chat = new ChatRequest(properties.provider(), system,
                     List.of(ChatMessage.user(question)), properties.maxTokens(), null);
             ToolChatResult result;
             try {

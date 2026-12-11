@@ -13,6 +13,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
+import io.github.yitingzhiqi.trustscf.riskagent.review.InMemoryProposalStore;
+import io.github.yitingzhiqi.trustscf.riskagent.review.ProposalStore;
 
 /**
  * The real model (Qwen by default) with a fake scf-core: does the model actually pick the tool, pass the
@@ -20,8 +23,15 @@ import org.springframework.test.context.DynamicPropertySource;
  * {@code ./mvnw -pl services/risk-agent verify -Dit.test=RiskAgentLiveIT -Dtrustscf.ai.live=true}
  * with {@code TRUSTSCF_DASHSCOPE_API_KEY} set. {@code -Dtrustscf.risk-agent.provider=CLAUDE} tries another vendor.
  */
-@SpringBootTest
-class RiskAgentLiveIT {
+@SpringBootTest(properties = NoDatabase.EXCLUDE)
+public class RiskAgentLiveIT {
+
+    @TestBean
+    ProposalStore proposals;
+
+    static ProposalStore proposals() {
+        return new InMemoryProposalStore();
+    }
 
     static final FakeHttp SCF = new FakeHttp();
 
@@ -72,7 +82,24 @@ class RiskAgentLiveIT {
      */
     @Test
     void modelChainsTheToolsForAFinancingReview() {
-        SCF.always(r -> switch (r.path()) {
+        SCF.always(RiskAgentLiveIT::financingReviewWorld);
+
+        ToolChatResult r = runs.run("资金方要审批应收 42 下的融资 77，请评估风险并给出建议。").result();
+
+        System.out.printf("live chain: outcome=%s turns=%d steps=%s tokens=%s latency=%dms%nanswer: %s%n",
+                r.outcome(), r.modelTurns(), r.steps().stream().map(s -> s.tool() + s.arguments()).toList(),
+                r.usage(), r.latency().toMillis(), r.text());
+        assertThat(r.outcome()).isEqualTo(ToolChatResult.Outcome.ANSWERED);
+        assertThat(r.steps()).extracting(s -> s.tool()).contains("getFinancing", "getOrder", "getBatchTemperature");
+        assertThat(r.text()).contains("超温");
+    }
+
+    /**
+     * Receivable 42, financing 77 (REQUESTED, 80000), order 41 on batch BATCH-001 with one window of 9 excursion
+     * readings, a clean reconciliation and a policy that asks for a 20% cut: the world of a financing review.
+     */
+    public static Reply financingReviewWorld(FakeHttp.Recorded r) {
+        return switch (r.path()) {
             case "/api/scf/receivables/42" -> Reply.ok(FakeHttp.RECEIVABLE_42);
             case "/api/scf/receivables/42/financings/77" -> Reply.ok("""
                     {"id":"77","financingNo":"FIN-77","receivableId":"42","applicationRef":"APP-1","amount":80000.00,
@@ -101,15 +128,6 @@ class RiskAgentLiveIT {
                      "verification":"VERIFIED"}],"warnings":[]}""");
             default -> r.path().startsWith("/api/ledger/anchors/") ? Reply.ok("{\"status\":\"MATCH\"}")
                     : new Reply(404, "{}");
-        });
-
-        ToolChatResult r = runs.run("资金方要审批应收 42 下的融资 77，请评估风险并给出建议。").result();
-
-        System.out.printf("live chain: outcome=%s turns=%d steps=%s tokens=%s latency=%dms%nanswer: %s%n",
-                r.outcome(), r.modelTurns(), r.steps().stream().map(s -> s.tool() + s.arguments()).toList(),
-                r.usage(), r.latency().toMillis(), r.text());
-        assertThat(r.outcome()).isEqualTo(ToolChatResult.Outcome.ANSWERED);
-        assertThat(r.steps()).extracting(s -> s.tool()).contains("getFinancing", "getOrder", "getBatchTemperature");
-        assertThat(r.text()).contains("超温");
+        };
     }
 }

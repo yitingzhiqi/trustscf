@@ -1,6 +1,11 @@
 spring:
   application:
     name: risk-agent
+  # Proposals waiting for a funder (T303). SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD come from the
+  # environment (deploy: database trustscf_risk_agent, account trustscf_risk_agent, see deploy/compose/mysql/init),
+  # or from Testcontainers @ServiceConnection in the integration tests. Nothing is hard-coded.
+  flyway:
+    locations: classpath:db/migration
 
 trustscf:
   risk-agent:
@@ -40,6 +45,9 @@ trustscf:
     iot-ingest:
       base-url: ${TRUSTSCF_RISK_AGENT_IOT_INGEST_BASE_URL:}
       read-timeout: 10s
+    # Financing reviews (T303): the agent's advice waits for a funder this long, then must be asked for again.
+    review:
+      proposal-ttl: 30m
     iot:
       max-windows: 2016
       max-verified-windows: 50

@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp.Reply;
+import io.github.yitingzhiqi.trustscf.riskagent.review.InMemoryProposalStore;
+import io.github.yitingzhiqi.trustscf.riskagent.review.ProposalStore;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,15 +19,23 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * The whole service with the real common-ai tool loop and the real scf-core client, against a fake Qwen and a
  * fake scf-core: what the model is offered, what reaches scf-core (caller headers), what the caller gets back.
  */
-@SpringBootTest
+@SpringBootTest(properties = NoDatabase.EXCLUDE)
 @AutoConfigureMockMvc
 class RiskAgentApiTest {
+
+    @TestBean
+    ProposalStore proposals;
+
+    static ProposalStore proposals() {
+        return new InMemoryProposalStore();
+    }
 
     static final FakeHttp QWEN = new FakeHttp();
     static final FakeHttp SCF = new FakeHttp();
