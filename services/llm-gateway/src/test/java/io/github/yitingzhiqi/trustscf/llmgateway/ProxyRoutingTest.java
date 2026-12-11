@@ -373,7 +373,8 @@ class ProxyRoutingTest {
         return MockMvcBuilders.standaloneSetup(
                 new ProxyController(new ProxyService(properties), FakeUpstream.JSON, properties,
                         new CallerRateLimits(RateLimitSettings.disabled(), null, Clock.systemUTC()),
-                        MemoryResponseCache.disabled())).build();
+                        MemoryResponseCache.disabled(),
+                        new PromptRedactor(FakeUpstream.JSON, true, PromptRedactor.DEFAULT_TYPES))).build();
     }
 
     private static ResultActions send(MockMvc mvc, String path, String body, String caller) throws Exception {

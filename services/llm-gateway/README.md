@@ -252,3 +252,45 @@ while the current request still reports `unavailable`.
 Both TTLs must be positive. The entry size limit must be positive and at most
 `max-response-body`. The cache uses the existing Redis timeout and can be disabled
 independently of caller rate limiting.
+
+## 脱敏
+
+Before routing `/v1/chat/completions`, the gateway replaces supported personal
+identifiers in message strings, text parts and string-valued tool-call arguments.
+Tool definitions, message metadata and other fields retain their original values.
+Embeddings and reranks continue to use the original text.
+
+| Type | Detection |
+|---|---|
+| `PHONE` | Mainland China mobile number, optionally prefixed by `+86` or `86` with an optional space or hyphen |
+| `ID_CARD` | 18-character Chinese resident ID with a valid birth date and GB 11643 check digit |
+| `BANK_CARD` | 16–19 consecutive digits passing Luhn validation |
+| `EMAIL` | Common `local@domain.tld` format |
+
+Matches have ASCII alphanumeric boundaries. Overlaps are resolved in the order
+`ID_CARD`, `BANK_CARD`, `PHONE`, `EMAIL`. A distinct value receives a stable
+placeholder such as `[PHONE_1]` within the request. Literal placeholders already
+present in the request reserve their numbers. The gateway restores only issued
+placeholders, in successful chat message content, text parts, tool-call arguments
+and `reasoning_content`. Non-2xx upstream replies keep their original bodies.
+An invalid JSON success body is returned as received with a
+`redaction_restore_failed` warning.
+
+With redaction enabled, chat replies include `X-Gateway-Redactions` with the number
+of distinct replacements, including zero. Gateway validation and rate-limit
+rejections omit the header. Request logs report per-type counts in `redactions`
+after `cache`. The mapping exists only in memory for the current request.
+
+The cache hashes the original request and stores the redacted upstream response.
+The chat key segment is `chat-r<fingerprint>` for an enabled type set and `chat`
+with redaction disabled. Existing `chat` entries expire according to their TTL.
+See [ADR-0027](../../docs/adr/0027-llm-gateway-redaction.md) for the fingerprint.
+
+| Environment variable | Default |
+|---|---|
+| `TRUSTSCF_LLM_GATEWAY_REDACTION_ENABLED` | `true` |
+| `TRUSTSCF_LLM_GATEWAY_REDACTION_TYPES` | `PHONE,ID_CARD,BANK_CARD,EMAIL` |
+
+Use a comma-separated list of enabled types. Unknown type names fail startup.
+When redaction is disabled, chat uses the original bodies and omits the
+redaction header, and the log counts are empty.

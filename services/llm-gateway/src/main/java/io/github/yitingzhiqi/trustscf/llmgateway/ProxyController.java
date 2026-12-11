@@ -34,9 +34,11 @@ final class ProxyController {
     private final int bodyLimit;
     private final CallerRateLimits rateLimits;
     private final ResponseCaches caches;
+    private final PromptRedactor redactor;
 
     ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties,
-            CallerRateLimits rateLimits, ResponseCaches caches) {
+            CallerRateLimits rateLimits, ResponseCaches caches, PromptRedactor redactor) {
+        this.redactor = redactor;
         this.caches = caches;
         this.rateLimits = rateLimits;
         this.proxy = proxy;
@@ -75,6 +77,7 @@ final class ProxyController {
         boolean usageMissing = false;
         ProxyService.Result result = null;
         ModelTarget served = null;
+        Map<String, Integer> redactions = Map.of();
         response.setIntHeader(ATTEMPTS, 0);
         try {
             caller = callerId(request);
@@ -97,7 +100,9 @@ final class ProxyController {
                 throw new GatewayError(429, "rate_limit_error", rateLimit, message,
                         Long.toString(decision.retryAfter()));
             }
-            var cached = caches.lookup(endpoint, caller, body,
+            var redaction = redactor.redact(endpoint, body);
+            redactions = redaction.counts();
+            var cached = caches.lookup(endpoint, caller, body, redaction.cacheSegment(),
                     Collections.list(request.getHeaders(HttpHeaders.CACHE_CONTROL)));
             cacheStatus = cached.status();
             if (cached.entry() != null) {
@@ -108,11 +113,15 @@ final class ProxyController {
                 usageMissing = usageTokens(usage) == null;
                 response.setHeader(SERVED_MODEL, entry.servedModel());
                 response.setHeader(CACHE, cacheStatus);
-                writeReply(response, status, entry.contentType(), null, entry.body());
+                writeReply(response, status, entry.contentType(), null,
+                        redaction.restoreReply(response, status, entry.body()));
                 return;
             }
-            result = proxy.route(endpoint, caller, route, body, json);
+            result = proxy.route(endpoint, caller, route, redaction.body(), json);
             var outcome = result.outcome();
+            if (outcome.error() != null && outcome.error().status() / 100 == 5) {
+                redaction.setReplyHeader(response);
+            }
             served = outcome.target();
             response.setIntHeader(ATTEMPTS, result.attempts());
             response.setHeader(SERVED_MODEL, served.qualifiedName());
@@ -130,7 +139,8 @@ final class ProxyController {
             }
             cacheStatus = caches.store(endpoint, cached, result);
             response.setHeader(CACHE, cacheStatus.equals("too_large") ? "miss" : cacheStatus);
-            writeReply(response, status, reply.contentType(), reply.retryAfter(), reply.body());
+            writeReply(response, status, reply.contentType(), reply.retryAfter(),
+                    redaction.restoreReply(response, status, reply.body()));
         } catch (GatewayError error) {
             status = error.status();
             response.setStatus(status);
@@ -150,6 +160,7 @@ final class ProxyController {
                     .addKeyValue("fallbackReasons", result == null ? List.of() : result.fallbackReasons())
                     .addKeyValue("rateLimit", rateLimit)
                     .addKeyValue("cache", cacheStatus)
+                    .addKeyValue("redactions", redactions)
                     .addKeyValue("chargedTokens", chargedTokens)
                     .addKeyValue("usageMissing", usageMissing)
                     .addKeyValue("latencyMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));

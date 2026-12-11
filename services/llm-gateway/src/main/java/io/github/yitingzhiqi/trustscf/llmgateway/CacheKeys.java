@@ -34,13 +34,18 @@ final class CacheKeys {
     }
 
     static String key(String prefix, String endpoint, String caller, ObjectNode body) {
+        return key(prefix, endpoint, caller, body, null);
+    }
+
+    static String key(String prefix, String endpoint, String caller, ObjectNode body, String cacheSegment) {
         MessageDigest digest = sha256();
         digest.update("v1\n".getBytes(StandardCharsets.UTF_8));
         var output = new DigestOutputStream(OutputStream.nullOutputStream(), digest);
         try (JsonGenerator writer = CANONICAL_JSON.createGenerator(output)) {
             writeCanonical(writer, body);
         }
-        String endpointName = ChatRoutes.CHAT.equals(endpoint) ? "chat" : endpoint.substring(1);
+        String endpointName = cacheSegment != null ? cacheSegment
+                : ChatRoutes.CHAT.equals(endpoint) ? "chat" : endpoint.substring(1);
         return prefix + ":cache:" + endpointName + ":" + caller + ":" + HexFormat.of().formatHex(digest.digest());
     }
 
@@ -67,7 +72,7 @@ final class CacheKeys {
         }
     }
 
-    private static MessageDigest sha256() {
+    static MessageDigest sha256() {
         try {
             return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException error) {
