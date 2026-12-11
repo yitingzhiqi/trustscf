@@ -155,7 +155,7 @@ final class ProxyController {
 
     private static void validateRoute(String endpoint, String provider) {
         if (provider.equals("claude")) {
-            throw GatewayError.invalid("provider_unsupported", "Claude：T401 未支持");
+            throw GatewayError.invalid("provider_unsupported", "Claude is not supported by the gateway yet (T401)");
         }
         if (!PROVIDERS.contains(provider)) {
             throw GatewayError.invalid("unknown_provider", "Unknown provider");

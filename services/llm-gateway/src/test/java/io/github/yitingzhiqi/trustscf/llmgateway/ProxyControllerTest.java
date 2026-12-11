@@ -30,6 +30,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 class ProxyControllerTest {
 
+    private static final int RESPONSE_LIMIT = 1024;
     private static final String CHAT = "/v1/chat/completions";
     private static final String EMBED = "/v1/embeddings";
     private static final String RERANK = "/v1/reranks";
@@ -111,7 +112,7 @@ class ProxyControllerTest {
         var result = expectError(send(mvc("http://127.0.0.1:1", UPSTREAM_KEY, Duration.ofSeconds(1)), CHAT,
                 "{\"model\":\"claude/name\"}", CALLER), 400, "provider_unsupported");
         assertThat(FakeUpstream.JSON.readTree(result.andReturn().getResponse().getContentAsByteArray())
-                .path("error").path("message").asString()).contains("T401 未支持");
+                .path("error").path("message").asString()).isEqualTo("Claude is not supported by the gateway yet (T401)");
     }
 
     @Test
@@ -123,6 +124,37 @@ class ProxyControllerTest {
             send(mvc, CHAT, atLimit, CALLER).andExpect(status().isOk());
             expectError(send(mvc, CHAT, atLimit + " ", CALLER), 413, "body_too_large");
             assertThat(upstream.requests()).hasSize(1);
+        }
+    }
+
+    @Test
+    void passesThroughUpstreamBodyAtTheExactLimit() throws Exception {
+        String body = ANSWER + " ".repeat(RESPONSE_LIMIT - ANSWER.length());
+        try (FakeUpstream upstream = new FakeUpstream(req -> FakeUpstream.Reply.json(200, body))) {
+            send(mvc(upstream.url(""), UPSTREAM_KEY, Duration.ofSeconds(2)), CHAT, REQUEST, CALLER)
+                    .andExpect(status().isOk()).andExpect(content().string(body));
+        }
+    }
+
+    @Test
+    void rejectsOversizedUpstreamBodyAndLogsOneFailure() throws Exception {
+        String body = "upstream-marker" + " ".repeat(RESPONSE_LIMIT + 1 - "upstream-marker".length());
+        var logger = (Logger) LoggerFactory.getLogger(ProxyController.class);
+        var capture = new ListAppender<ILoggingEvent>();
+        capture.start();
+        logger.addAppender(capture);
+        try (FakeUpstream upstream = new FakeUpstream(req -> FakeUpstream.Reply.json(200, body))) {
+            var result = expectError(
+                    send(mvc(upstream.url(""), UPSTREAM_KEY, Duration.ofSeconds(2)), CHAT, REQUEST, CALLER),
+                    502, "upstream_body_too_large");
+            assertThat(result.andReturn().getResponse().getContentAsString()).doesNotContain("upstream-marker");
+            assertThat(capture.list).singleElement().satisfies(event -> {
+                assertThat(event.getLevel().toString()).isEqualTo("INFO");
+                var fields = event.getKeyValuePairs().stream().collect(Collectors.toMap(kv -> kv.key, kv -> kv.value));
+                assertThat(fields).containsEntry("status", 502);
+            });
+        } finally {
+            logger.detachAppender(capture);
         }
     }
 
@@ -201,7 +233,8 @@ class ProxyControllerTest {
 
     private static MockMvc mvc(String upstream, String key, Duration timeout) {
         GatewayProperties properties = new GatewayProperties(Duration.ofSeconds(1), timeout,
-                DataSize.ofKilobytes(1), new GatewayProperties.Provider(upstream + "/qwen/", upstream + "/qwen-rerank", key),
+                DataSize.ofKilobytes(1), DataSize.ofBytes(RESPONSE_LIMIT),
+                new GatewayProperties.Provider(upstream + "/qwen/", upstream + "/qwen-rerank", key),
                 new GatewayProperties.Provider(upstream + "/deepseek", null, key),
                 new GatewayProperties.Provider(upstream + "/openai", null, key));
         return MockMvcBuilders.standaloneSetup(

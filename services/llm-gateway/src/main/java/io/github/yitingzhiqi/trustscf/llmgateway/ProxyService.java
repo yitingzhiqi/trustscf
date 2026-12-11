@@ -16,9 +16,16 @@ final class ProxyService {
 
     private final GatewayProperties properties;
     private final RestClient client;
+    private final int responseLimit;
 
     ProxyService(GatewayProperties properties) {
         this.properties = properties;
+        long maxResponseBytes = properties.maxResponseBody().toBytes();
+        if (maxResponseBytes < 1 || maxResponseBytes >= Integer.MAX_VALUE) {
+            throw new IllegalArgumentException(
+                    "trustscf.llm-gateway.max-response-body must be between 1 and 2147483646 bytes");
+        }
+        this.responseLimit = (int) maxResponseBytes;
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(properties.connectTimeout());
         factory.setReadTimeout(properties.readTimeout());
@@ -46,9 +53,17 @@ final class ProxyService {
                     .body(body)
                     .exchange((request, response) -> {
                         int status = response.getStatusCode().value();
-                        return new Reply(status, response.getHeaders().getFirst(HttpHeaders.CONTENT_TYPE),
-                                status == 429 ? response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null,
-                                response.getBody().readAllBytes());
+                        // Close the stream here so the request factory does not drain an oversized body.
+                        try (var upstreamBody = response.getBody()) {
+                            byte[] responseBody = upstreamBody.readNBytes(responseLimit + 1);
+                            if (responseBody.length > responseLimit) {
+                                throw new GatewayError(502, "server_error", "upstream_body_too_large",
+                                        "Upstream response body exceeds the limit");
+                            }
+                            return new Reply(status, response.getHeaders().getFirst(HttpHeaders.CONTENT_TYPE),
+                                    status == 429 ? response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null,
+                                    responseBody);
+                        }
                     });
         } catch (ResourceAccessException error) {
             if (error.getCause() instanceof SocketTimeoutException) {

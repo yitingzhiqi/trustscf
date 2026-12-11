@@ -12,8 +12,9 @@ with `model` set to `<provider>/<model-name>`, such as `qwen/qwen-plus`, and an
 
 The gateway strips the provider prefix and forwards all other JSON fields, including tools
 and vendor extensions. It uses its own vendor key and drops the client's authorization
-and caller ID before forwarding. Upstream status, body and Content-Type are returned as
-received, with Retry-After included for 429. Tool execution stays in the calling service.
+and caller ID before forwarding. For responses within the body limit, the gateway returns
+the upstream status, body and Content-Type as received, with Retry-After included for 429.
+Tool execution stays in the calling service.
 
 ## Configuration
 
@@ -32,6 +33,7 @@ database or Redis. Set the vendor keys in its environment before calling an upst
 | `connect-timeout` | `TRUSTSCF_LLM_GATEWAY_CONNECT_TIMEOUT` | 5 s |
 | `read-timeout` | `TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT` | 120 s |
 | `max-request-body` | `TRUSTSCF_LLM_GATEWAY_MAX_REQUEST_BODY` | 2 MiB |
+| `max-response-body` | `TRUSTSCF_LLM_GATEWAY_MAX_RESPONSE_BODY` | 16 MiB |
 
 On a service already using `ModelClient`, set `TRUSTSCF_AI_GATEWAY_ENABLED=true` and
 `TRUSTSCF_AI_GATEWAY_URL=http://llm-gateway:8080` (the root URL). Set
@@ -52,4 +54,5 @@ The gateway's own errors use `{"error":{"message":"...","type":"...","code":"...
 | 413 | `body_too_large` | Request body exceeds the limit |
 | 503 | `provider_unavailable` | Provider key is missing |
 | 502 | `upstream_io` | Upstream connection or read failed |
+| 502 | `upstream_body_too_large` | Upstream body exceeds the limit |
 | 504 | `upstream_timeout` | Upstream connection or read timed out |

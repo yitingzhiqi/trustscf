@@ -6,6 +6,7 @@ import org.springframework.util.unit.DataSize;
 
 @ConfigurationProperties("trustscf.llm-gateway")
 record GatewayProperties(Duration connectTimeout, Duration readTimeout, DataSize maxRequestBody,
+        DataSize maxResponseBody,
         Provider qwen, Provider deepseek, Provider openai) {
 
     record Provider(String baseUrl, String rerankBaseUrl, String apiKey) {
