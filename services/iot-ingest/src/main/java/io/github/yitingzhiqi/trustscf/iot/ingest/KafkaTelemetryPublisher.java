@@ -1,6 +1,8 @@
 package io.github.yitingzhiqi.trustscf.iot.ingest;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.yitingzhiqi.trustscf.iot.api.TelemetryEvent;
+import io.github.yitingzhiqi.trustscf.iot.api.TelemetryReading;
 import java.time.Duration;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -22,9 +24,15 @@ class KafkaTelemetryPublisher implements TelemetryPublisher {
 
     KafkaTelemetryPublisher(KafkaTemplate<String, String> kafka, JsonMapper json, String topic, Duration timeout) {
         this.kafka = kafka;
-        this.json = json;
+        this.json = telemetryJson(json);
         this.topic = topic;
         this.timeout = timeout;
+    }
+
+    static JsonMapper telemetryJson(JsonMapper json) {
+        return json.rebuild().withConfigOverride(TelemetryReading.class, config ->
+                config.setInclude(JsonInclude.Value.construct(JsonInclude.Include.NON_NULL,
+                        JsonInclude.Include.USE_DEFAULTS))).build();
     }
 
     @Override

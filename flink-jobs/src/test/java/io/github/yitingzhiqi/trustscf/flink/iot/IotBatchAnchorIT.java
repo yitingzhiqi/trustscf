@@ -2,6 +2,8 @@ package io.github.yitingzhiqi.trustscf.flink.iot;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -190,6 +192,60 @@ class IotBatchAnchorIT {
         }
     }
 
+    @Test
+    void anchorsFinalWindowWithoutAnyLaterReadingsAndVerifierMatches() throws Exception {
+        String batch = BATCH + "-end";
+        String topic = TOPIC + ".transport-end";
+        String rawTable = "transport_end_raw";
+        String batchTable = "transport_end_anchor";
+        query(Files.readString(Path.of("src/main/resources/clickhouse/iot_telemetry_raw.sql"))
+                .replace("CREATE TABLE IF NOT EXISTS iot_telemetry_raw", "CREATE TABLE IF NOT EXISTS " + rawTable));
+        query(Files.readString(Path.of("src/main/resources/clickhouse/iot_batch_anchor.sql"))
+                .replace("CREATE TABLE IF NOT EXISTS iot_batch_anchor", "CREATE TABLE IF NOT EXISTS " + batchTable));
+        try (Admin admin = admin()) {
+            admin.createTopics(List.of(new NewTopic(topic, 3, (short) 1))).all().get();
+        }
+        Map<String, String> env = new HashMap<>(environment("it-end-group"));
+        env.put("KAFKA_TOPIC", topic);
+        env.put("CLICKHOUSE_RAW_TABLE", rawTable);
+        env.put("CLICKHOUSE_BATCH_TABLE", batchTable);
+
+        JobClient job = start("it-end-group", env);
+        try (var producer = producer()) {
+            for (int d = 1; d <= 2; d++) {
+                send(producer, topic, Readings.payload("DEV-00000" + d, batch, 1, T0.plusSeconds(20 + d), 4.0));
+            }
+            producer.flush();
+            await(() -> count("SELECT count() FROM " + rawTable + " FINAL") == 2);
+            assertThat(count("SELECT count() FROM " + batchTable + " FINAL")).isZero();
+
+            for (int d = 1; d <= 2; d++) {
+                send(producer, topic, Readings.endPayload("DEV-00000" + d, batch, 2, T0.plusSeconds(30 + d), 4.1));
+            }
+            producer.flush();
+            await(() -> count("SELECT count() FROM " + batchTable + " FINAL") == 1);
+            String root = query("SELECT merkle_root FROM " + batchTable + " FINAL").strip();
+            assertThat(query("SELECT leaf_count, device_count, anchor_status FROM " + batchTable + " FINAL FORMAT TSV")
+                    .strip()).isEqualTo("4\t2\tSUCCEEDED");
+            assertThat(ledger.verify("IOT:it:" + batch + ":20261209T0800Z", root).status())
+                    .isEqualTo(LedgerClient.VerifyOutcome.Status.MATCH);
+
+            try (var store = S3ObjectStore.open(s3Config())) {
+                String key = "iot-batches/it/" + batch + "/20261209T0800Z.ndjson";
+                String original = new String(store.get(key).orElseThrow(), StandardCharsets.UTF_8);
+                assertThat(original.lines()).hasSize(4);
+            }
+            var output = new ByteArrayOutputStream();
+            try (var print = new PrintStream(output, true, StandardCharsets.UTF_8)) {
+                assertThat(VerifyBatchTool.run(new String[] {"--batch", batch, "--window", "20261209T0800Z"},
+                        env, print, print)).isZero();
+            }
+            assertThat(output.toString(StandardCharsets.UTF_8)).contains("status:          MATCH");
+        } finally {
+            job.cancel().get();
+        }
+    }
+
     /** 30 readings of device {@code d} in 08:00-08:10, then one at 08:20 that moves its partition's watermark. */
     private static void sendWindow(KafkaProducer<String, String> producer, int d) {
         for (int seq = 1; seq <= 30; seq++) {
@@ -201,6 +257,10 @@ class IotBatchAnchorIT {
     }
 
     private JobClient start(String group) throws Exception {
+        return start(group, environment(group));
+    }
+
+    private static Map<String, String> environment(String group) {
         Map<String, String> env = new HashMap<>();
         env.put("TRUSTSCF_ENV", ENV);
         env.put("KAFKA_BOOTSTRAP_SERVERS", KAFKA.getBootstrapServers());
@@ -213,6 +273,10 @@ class IotBatchAnchorIT {
         env.put("S3_SECRET_KEY", S3_SECRET);
         env.put("TRUSTSCF_LEDGER_URL", ledgerUrl);
         env.put("CHECKPOINT_INTERVAL_MS", "1000");
+        return env;
+    }
+
+    private static JobClient start(String group, Map<String, String> env) throws Exception {
         JobConfig config = JobConfig.fromEnv(env);
         StreamExecutionEnvironment flink = StreamExecutionEnvironment.createLocalEnvironment(1);
         IotBatchAnchorJob.build(flink, config, S3ObjectStore.factory(config.s3()),
@@ -235,9 +299,13 @@ class IotBatchAnchorIT {
 
     /** Key = deviceId as iot-ingest writes it; DEV-00000n goes to partition n - 1 (mod 3). */
     private static void send(KafkaProducer<String, String> producer, String payload) {
+        send(producer, TOPIC, payload);
+    }
+
+    private static void send(KafkaProducer<String, String> producer, String topic, String payload) {
         String deviceId = payload.substring(13, payload.indexOf('"', 13));
         int partition = (Integer.parseInt(deviceId.substring(deviceId.length() - 1)) - 1) % 3;
-        producer.send(new ProducerRecord<>(TOPIC, partition, deviceId, Readings.envelope(payload)));
+        producer.send(new ProducerRecord<>(topic, partition, deviceId, Readings.envelope(payload)));
     }
 
     private static Admin admin() {

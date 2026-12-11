@@ -20,6 +20,32 @@ class ReadingGeneratorTest {
     }
 
     @Test
+    void transportEndMarksOnlyTheLastPayloadOfEachDevice() {
+        var enabled = SimulatorConfig.parse(new String[] {"--devices", "2", "--readings", "3", "--transport-end"});
+        var disabled = SimulatorConfig.parse(new String[] {"--devices", "2", "--readings", "3"});
+        for (int device = 0; device < enabled.devices(); device++) {
+            var marked = new ReadingGenerator(enabled.deviceId(device), enabled.batchId(device), enabled.seed(), device);
+            var ordinary = new ReadingGenerator(disabled.deviceId(device), disabled.batchId(device),
+                    disabled.seed(), device);
+            for (int round = 1; round <= enabled.readings(); round++) {
+                long seq = 50 + round; // Resumed devices number readings independently of the run.
+                var plain = ordinary.next(seq, java.time.Instant.EPOCH, disabled.endsTransportOnRound(round));
+                var flagged = marked.next(seq, java.time.Instant.EPOCH, enabled.endsTransportOnRound(round));
+                String payload = DeviceSimulator.JSON.writeValueAsString(plain);
+                String actual = DeviceSimulator.JSON.writeValueAsString(flagged);
+                var legacyJson = DeviceSimulator.JSON.createObjectNode().put("deviceId", plain.deviceId())
+                        .put("batchId", plain.batchId()).put("seq", seq).put("ts", plain.ts().toString())
+                        .put("temperature", plain.temperature()).put("humidity", plain.humidity())
+                        .put("latitude", plain.latitude()).put("longitude", plain.longitude())
+                        .put("battery", plain.battery());
+                assertThat(payload).isEqualTo(DeviceSimulator.JSON.writeValueAsString(legacyJson));
+                assertThat(actual).isEqualTo(round == enabled.readings()
+                        ? payload.substring(0, payload.length() - 1) + ",\"transportEnd\":true}" : payload);
+            }
+        }
+    }
+
+    @Test
     void sameSeedGivesTheSameReadings() {
         assertThat(generate(42, 3, 200)).isEqualTo(generate(42, 3, 200));
         assertThat(generate(42, 3, 50)).isNotEqualTo(generate(43, 3, 50));

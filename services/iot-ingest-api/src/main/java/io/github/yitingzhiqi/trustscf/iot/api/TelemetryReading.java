@@ -20,6 +20,7 @@ import java.time.Instant;
  * @param latitude    WGS-84 latitude
  * @param longitude   WGS-84 longitude
  * @param battery     battery level in percent
+ * @param transportEnd optional marker for the last reading in this transport
  */
 public record TelemetryReading(
         String deviceId,
@@ -30,7 +31,13 @@ public record TelemetryReading(
         double humidity,
         double latitude,
         double longitude,
-        double battery) {
+        double battery,
+        Boolean transportEnd) {
+
+    public TelemetryReading(String deviceId, String batchId, long seq, Instant ts, double temperature,
+            double humidity, double latitude, double longitude, double battery) {
+        this(deviceId, batchId, seq, ts, temperature, humidity, latitude, longitude, battery, null);
+    }
 
     /** MQTT 5 user property holding the Base64 Ed25519 signature over the payload bytes. */
     public static final String SIGNATURE_PROPERTY = "sig";

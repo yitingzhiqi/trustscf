@@ -51,9 +51,11 @@ public final class TelemetryRecords {
             String ts = text(n, "ts");
             JsonNode temperature = n.get("temperature");
             JsonNode humidity = n.get("humidity");
+            JsonNode transportEnd = n.path("transportEnd");
             if (!isId(deviceId) || !isId(batchId) || seq == null || !seq.isIntegralNumber() || !seq.canConvertToLong()
                     || seq.asLong() < 1 || ts == null || temperature == null || !temperature.isNumber()
-                    || humidity == null || !humidity.isNumber()) {
+                    || humidity == null || !humidity.isNumber()
+                    || (!transportEnd.isMissingNode() && !transportEnd.isBoolean())) {
                 return Optional.empty();
             }
             long eventTime = Instant.parse(ts).toEpochMilli();
@@ -63,7 +65,7 @@ public final class TelemetryRecords {
             long sequence = seq.asLong();
             return Optional.of(new TelemetryRecord(deviceId + ":" + sequence, deviceId, batchId, sequence, eventTime,
                     temperature.asDouble(), humidity.asDouble(), Base64.getEncoder().encodeToString(payload),
-                    Base64.getEncoder().encodeToString(signature)));
+                    Base64.getEncoder().encodeToString(signature), transportEnd.booleanValue()));
         } catch (IOException | IllegalArgumentException | DateTimeException | ArithmeticException e) {
             return Optional.empty();
         }

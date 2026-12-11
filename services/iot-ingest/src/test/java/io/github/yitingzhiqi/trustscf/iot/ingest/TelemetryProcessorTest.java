@@ -2,6 +2,12 @@ package io.github.yitingzhiqi.trustscf.iot.ingest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import io.github.yitingzhiqi.trustscf.common.idempotency.IdempotencyGuard;
 import io.github.yitingzhiqi.trustscf.common.idempotency.InMemoryIdempotencyStore;
@@ -22,8 +28,11 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.kafka.core.KafkaTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 class TelemetryProcessorTest {
@@ -31,7 +40,7 @@ class TelemetryProcessorTest {
     private static final Instant NOW = Instant.parse("2026-12-09T08:00:00Z");
     private static final String DEVICE = "DEV-000001";
 
-    private final JsonMapper json = JsonMapper.builder().build();
+    private final JsonMapper json = KafkaTelemetryPublisher.telemetryJson(JsonMapper.builder().build());
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private final MutableClock clock = new MutableClock(NOW);
     private final FakeKeys keys = new FakeKeys();
@@ -86,6 +95,57 @@ class TelemetryProcessorTest {
                     event.signature())).isTrue();
         });
         assertThat(count(IngestOutcome.ACCEPTED)).isEqualTo(1);
+    }
+
+    @Test
+    void transportEndIsForwardedThroughTheKafkaPublisherWithoutChangingThePayload() {
+        KafkaTemplate<String, String> template = mock();
+        var publisher = new KafkaTelemetryPublisher(template, JsonMapper.builder().build(), "telemetry", Duration.ofSeconds(1));
+        var value = ArgumentCaptor.forClass(String.class);
+        when(template.send(eq("telemetry"),
+                eq(DEVICE), anyString()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        var guard = new IdempotencyGuard(new InMemoryIdempotencyStore(clock), "idem:iot-ingest:");
+        processor = new TelemetryProcessor(properties, keys, guard, publisher, json, clock, meters);
+
+        var marked = new TelemetryReading(DEVICE, "BATCH-00000", 1, NOW, 4.2, 88.5, 23.1, 113.2, 95.0, true);
+        var markedBytes = payload(marked);
+        var legacyBytes = payload(reading(2, NOW));
+        assertThat(send(markedBytes)).isEqualTo(IngestOutcome.ACCEPTED);
+        assertThat(send(markedBytes)).isEqualTo(IngestOutcome.DUPLICATE);
+        assertThat(send(legacyBytes)).isEqualTo(IngestOutcome.ACCEPTED);
+        verify(template, times(2)).send(
+                eq("telemetry"), eq(DEVICE), value.capture());
+
+        var markedEvent = json.readValue(value.getAllValues().getFirst(), TelemetryEvent.class);
+        assertThat(markedEvent.reading().transportEnd()).isTrue();
+        assertThat(markedEvent.schemaVersion()).isEqualTo(1);
+        assertThat(Base64.getDecoder().decode(markedEvent.rawPayload())).isEqualTo(markedBytes);
+
+        // Construct the old envelope from the original nine fields, in their original order.
+        var legacyReading = json.readTree("""
+                {"deviceId":"DEV-000001","batchId":"BATCH-00000","seq":2,"ts":"2026-12-09T08:00:00Z",
+                 "temperature":4.2,"humidity":88.5,"latitude":23.1,"longitude":113.2,"battery":95.0}""");
+        var legacyEvent = json.createObjectNode().put("schemaVersion", 1).put("eventId", DEVICE + ":2")
+                .put("receivedAt", NOW.toString());
+        legacyEvent.set("reading", legacyReading);
+        legacyEvent.put("rawPayload", Base64.getEncoder().encodeToString(legacyBytes));
+        legacyEvent.put("signature", DeviceSignatures.sign(device.getPrivate(), legacyBytes));
+        assertThat(value.getAllValues().getLast()).isEqualTo(json.writeValueAsString(legacyEvent));
+    }
+
+    @Test
+    void transportEndRejectsEveryNonBooleanJsonType() {
+        var legacy = new String(payload(reading(1, NOW)), StandardCharsets.UTF_8);
+        for (String value : List.of("\"true\"", "1", "null", "[]", "{}")) {
+            var invalid = legacy.substring(0, legacy.length() - 1) + ",\"transportEnd\":" + value + "}";
+            assertThat(send(invalid.getBytes(StandardCharsets.UTF_8))).isEqualTo(IngestOutcome.MALFORMED);
+        }
+        assertThat(kafka.events).isEmpty();
+        var explicitFalse = new TelemetryReading(DEVICE, "BATCH-00000", 1, NOW, 4.2, 88.5, 23.1, 113.2, 95.0,
+                false);
+        assertThat(send(payload(explicitFalse))).isEqualTo(IngestOutcome.ACCEPTED);
+        assertThat(kafka.events).singleElement().satisfies(event -> assertThat(event.reading().transportEnd()).isFalse());
     }
 
     @Test

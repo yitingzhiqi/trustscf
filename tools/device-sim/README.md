@@ -17,6 +17,7 @@ make device-sim ARGS="--devices 20 --interval 1s --readings 60 --devices-per-bat
 | `--devices N` | 5 | 设备数 |
 | `--interval D` | 1s | 每台设备两次上报的间隔（频率），如 `500ms`、`2s`、`PT0.5S` |
 | `--readings N` | 10 | 每台设备发几条，0 表示一直发到 Ctrl+C |
+| `--transport-end` | 关闭 | 每台设备最后一条读数带 `transportEnd: true`，要求 `--readings > 0` |
 | `--devices-per-batch N` | 20 | 每个发货批次的设备数；批次号 `BATCH-00000`、`BATCH-00001`… |
 | `--batch-prefix S` / `--device-prefix S` | BATCH / DEV | 批次号、设备号前缀 |
 | `--seed N` | 42 | 随机种子 |

@@ -112,3 +112,12 @@ make iot-batch-verify ARGS="--batch BATCH-00000 --window 20261209T0800Z"
 make dev-run S=ledger &                                   # JDK 25：临时 MySQL + 内存账本，端口见日志
 IT_LEDGER_URL=http://localhost:<端口> make test-integration-flink JAVA21_HOME=...
 ```
+
+
+## 7. 运输结束关窗（T113）
+
+设备在本批次最后一条正常读数中设置 `transportEnd: true`。这条读数保留温度等字段，按原有规则签名、去重并进入所属窗口的 Merkle 叶子。Flink 也把它作为结束信号送给与 `[ts − outOfOrderness, ts)` 重叠的更早窗口。结束信号副本不计入这些窗口的叶子或读数条数，仅有副本的窗口不上链。
+
+一个窗口有真实读数，且其中出现过的设备都已送达结束信号时，窗口立即触发、生成批次并清空读数缓冲，`windowsClosedByTransportEnd` 加一。关闭标记保留至事件时间清理。此期间落在已关闭窗口内的新读数令 `readingsAfterTransportEnd` 加一，水位线清理窗口状态后到达的同窗口读数通过 `LATE` 侧输出令 `lateReadings` 加一。两个指标互不重复计数，这些读数都保留在 `iot_telemetry_raw`，窗口也不会再生成第二个批次。没有触发提前关窗的窗口按原有水位线规则处理。
+
+若同一批次某台设备所在的 Kafka 分区严重滞后，其他设备全部结束时，窗口可能还没看到该设备的第一条读数，因而提前关闭。该设备随后到达的同窗口读数只留在原始表并计数。重放时若这些读数赶在关窗前到达，根可能改变，按第 4 节记 `OBJECT_CONFLICT`，保留已有原文和链上根。窗口纳入的真实读数集合相同时，设备之间的交错顺序不影响根。

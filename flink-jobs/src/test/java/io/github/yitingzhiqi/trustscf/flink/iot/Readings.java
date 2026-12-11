@@ -26,6 +26,11 @@ final class Readings {
                 deviceId, batchId, seq, ts, temperature);
     }
 
+    static String endPayload(String deviceId, String batchId, long seq, Instant ts, double temperature) {
+        String reading = payload(deviceId, batchId, seq, ts, temperature);
+        return reading.substring(0, reading.length() - 1) + ",\"transportEnd\":true}";
+    }
+
     static String sign(String payload) {
         try {
             Signature s = Signature.getInstance("Ed25519");

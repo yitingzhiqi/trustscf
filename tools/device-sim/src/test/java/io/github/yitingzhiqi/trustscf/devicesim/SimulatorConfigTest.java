@@ -45,6 +45,12 @@ class SimulatorConfigTest {
     }
 
     @Test
+    void transportEndRequiresAFiniteRun() {
+        assertThatThrownBy(() -> SimulatorConfig.parse(new String[] {"--transport-end", "--readings", "0"}))
+                .hasMessageContaining("--transport-end requires --readings > 0");
+    }
+
+    @Test
     void invalidOptionsAreRejected() {
         assertThatThrownBy(() -> SimulatorConfig.parse(new String[] {"--devices", "0"}))
                 .isInstanceOf(IllegalArgumentException.class);

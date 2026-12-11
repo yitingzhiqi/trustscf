@@ -91,12 +91,20 @@ public class TelemetryProcessor {
         }
         TelemetryReading reading;
         try {
-            reading = json.readValue(payload, TelemetryReading.class);
+            var body = json.readTree(payload);
+            if (body == null || !body.isObject()) {
+                // Includes a signed JSON null, which would bind to a null reading.
+                return IngestOutcome.MALFORMED;
+            }
+            var transportEnd = body.path("transportEnd");
+            if (!transportEnd.isMissingNode() && !transportEnd.isBoolean()) {
+                return IngestOutcome.MALFORMED;
+            }
+            reading = json.treeToValue(body, TelemetryReading.class);
         } catch (JacksonException e) {
             return IngestOutcome.MALFORMED;
         }
-        // A signed JSON "null" deserialises to null without an exception.
-        if (reading == null || reading.ts() == null || reading.seq() <= 0) {
+        if (reading.ts() == null || reading.seq() <= 0) {
             return IngestOutcome.MALFORMED;
         }
         if (!deviceId.equals(reading.deviceId())) {
