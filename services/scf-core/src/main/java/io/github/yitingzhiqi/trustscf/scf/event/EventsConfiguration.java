@@ -12,7 +12,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.scheduling.annotation.EnableScheduling;
 
 @Configuration(proxyBeanMethods = false)
 class EventsConfiguration {
@@ -36,13 +35,12 @@ class EventsConfiguration {
      * hand). Rows are written either way; they wait in the table until a dispatcher runs.
      */
     @Configuration(proxyBeanMethods = false)
-    @EnableScheduling
     @ConditionalOnProperty(name = "trustscf.scf.events.enabled", havingValue = "true", matchIfMissing = true)
     static class PublishingConfiguration {
 
         @Bean
         EventScheduler eventScheduler(EventDispatcher dispatcher, ScfProperties properties) {
-            return new EventScheduler(dispatcher, properties.events().batchSize());
+            return new EventScheduler(dispatcher, properties.events().batchSize(), properties.events().pollInterval());
         }
 
         /**
