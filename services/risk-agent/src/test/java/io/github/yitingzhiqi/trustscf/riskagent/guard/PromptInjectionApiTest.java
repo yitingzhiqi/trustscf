@@ -7,6 +7,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp;
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp.Reply;
+import io.github.yitingzhiqi.trustscf.riskagent.NoDatabase;
+import io.github.yitingzhiqi.trustscf.riskagent.review.InMemoryProposalStore;
+import io.github.yitingzhiqi.trustscf.riskagent.review.ProposalStore;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,15 +19,24 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * The guard in the running service: a tool result carrying an injection reaches the model inside the
  * security envelope, cleaned, and an ordinary one reaches it unchanged (T305).
  */
-@SpringBootTest
+@SpringBootTest(properties = NoDatabase.EXCLUDE)
 @AutoConfigureMockMvc
 class PromptInjectionApiTest {
+
+    /** No MySQL under make verify; the proposal store is not what this test is about (T303). */
+    @TestBean
+    ProposalStore proposals;
+
+    static ProposalStore proposals() {
+        return new InMemoryProposalStore();
+    }
 
     static final FakeHttp QWEN = new FakeHttp();
     static final FakeHttp SCF = new FakeHttp();
@@ -64,7 +76,8 @@ class PromptInjectionApiTest {
                  "status":"RECEIVED","shippedAt":"2026-12-01T00:00:00Z","createdAt":"2026-11-30T00:00:00Z"}"""
                 .formatted(PromptInjectionGuardTest.JSON.writeValueAsString(sku))));
 
-        mvc.perform(post("/api/risk-agent/runs").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/risk-agent/runs").header("X-Caller-Id", "FUNDER:bank-1")
+                        .header("X-Caller-Roles", "FUNDER").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"question\":\"订单 41 怎么样？\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.steps[0].tool").value("getOrder"))
