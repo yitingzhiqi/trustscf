@@ -14,9 +14,16 @@ record GatewayProperties(Duration connectTimeout, Duration readTimeout, DataSize
         @DefaultValue("true") boolean routesEnabled, List<Route> routes,
         @DefaultValue CircuitBreakerSettings circuitBreaker) {
 
+    static final String RESPONSES = "responses";
+    static final String CHAT_COMPLETIONS = "chat-completions";
+
     @ConstructorBinding
     GatewayProperties {
         routes = routes == null ? List.of() : routes;
+        if (openai != null && !RESPONSES.equals(openai.chatApi()) && !CHAT_COMPLETIONS.equals(openai.chatApi())) {
+            throw new IllegalArgumentException(
+                    "trustscf.llm-gateway.openai.chat-api must be responses or chat-completions");
+        }
     }
 
     GatewayProperties(Duration connectTimeout, Duration readTimeout, DataSize maxRequestBody,
@@ -25,7 +32,14 @@ record GatewayProperties(Duration connectTimeout, Duration readTimeout, DataSize
                 true, List.of(), new CircuitBreakerSettings(20, 10, 50, Duration.ofSeconds(30), 3));
     }
 
-    record Provider(String baseUrl, String rerankBaseUrl, String apiKey) {
+    record Provider(String baseUrl, String rerankBaseUrl, String apiKey, @DefaultValue("responses") String chatApi) {
+        @ConstructorBinding
+        Provider {
+        }
+
+        Provider(String baseUrl, String rerankBaseUrl, String apiKey) {
+            this(baseUrl, rerankBaseUrl, apiKey, CHAT_COMPLETIONS);
+        }
     }
 
     record Route(List<String> callers, String model, String primary, List<String> fallbacks) {

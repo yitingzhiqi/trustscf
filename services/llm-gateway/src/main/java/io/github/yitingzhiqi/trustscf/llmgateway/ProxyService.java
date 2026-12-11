@@ -123,10 +123,15 @@ final class ProxyService {
         }
 
         long start = System.nanoTime();
+        boolean adapt = ChatRoutes.CHAT.equals(endpoint) && target.provider().equals("openai")
+                && GatewayProperties.RESPONSES.equals(upstream.chatApi());
+        boolean sent = false;
         Attempt result;
         try {
-            byte[] request = json.writeValueAsBytes(ChatRoutes.rewrite(body, requested, target));
-            Reply reply = forward(upstream, endpoint, request);
+            ObjectNode rewritten = ChatRoutes.rewrite(body, requested, target);
+            byte[] request = json.writeValueAsBytes(adapt ? OpenAiResponsesAdapter.toResponsesRequest(rewritten) : rewritten);
+            sent = true;
+            Reply reply = forward(upstream, adapt ? "/responses" : endpoint, request);
             String reason = null;
             if (reply.status() == 429) {
                 reason = "upstream_429";
@@ -139,7 +144,7 @@ final class ProxyService {
                 case "upstream_timeout", "upstream_io" -> error.code();
                 default -> null;
             };
-            result = new Attempt(target, null, error, reason, true);
+            result = new Attempt(target, null, error, reason, sent);
         } catch (RuntimeException error) {
             breaker.releasePermission();
             throw error;
@@ -150,6 +155,17 @@ final class ProxyService {
         } else {
             // Ignored results do not fill the window or consume a half-open probe.
             breaker.releasePermission();
+        }
+        if (adapt && result.reply() != null && result.reply().status() / 100 == 2) {
+            // Circuit breaker accounting uses the upstream HTTP result.
+            Reply reply = result.reply();
+            try {
+                Reply converted = new Reply(reply.status(), MediaType.APPLICATION_JSON_VALUE, reply.retryAfter(),
+                        OpenAiResponsesAdapter.toChatCompletion(reply.body()));
+                return new Attempt(target, converted, null, null, true);
+            } catch (GatewayError error) {
+                return new Attempt(target, null, error, null, true);
+            }
         }
         return result;
     }

@@ -54,3 +54,4 @@ trustscf:
     openai:
       base-url: ${TRUSTSCF_LLM_GATEWAY_OPENAI_BASE_URL:https://api.openai.com/v1}
       api-key: ${TRUSTSCF_OPENAI_API_KEY:}
+      chat-api: ${TRUSTSCF_LLM_GATEWAY_OPENAI_CHAT_API:responses}
