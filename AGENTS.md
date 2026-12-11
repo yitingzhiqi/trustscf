@@ -63,13 +63,14 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make doc-datagen` | 生成合成的中文合同、制度文档与事实清单（`manifest.json`，供 T207 出评测题），加 `--knowledge-url` 时导入 knowledge（原文进 S3、哈希经 ledger 存证）（`ARGS="--contracts 2 --revise 1 --knowledge-url http://localhost:8083"`），见 `tools/doc-datagen/README.md` | T203 落地 |
 | `make demo-p1` / `make demo-p1-down` | P1 端到端演示：一次性起依赖与服务，跑完设备上报→Merkle 上链→应收确权→融资放款→结清→四方对账，含两处篡改校验，结束即删（`KEEP=1` 保留，`demo-p1-down` 清理）；云端会话或 ≥5 GB 空闲的远程主机，需 `JAVA21_HOME`，见 `docs/demo/p1.md` | T109 落地 |
 | `make demo-p2` / `make demo-p2-down` | P2 端到端演示：一次性起 MySQL、SeaweedFS、ES、Milvus 与 ledger、knowledge，导入合成合同与制度（哈希上链），演示带引用的问答、冲突并列作答、拒答、检索调试输出，再篡改一份原文验证答案不再采用它；结束即删（`KEEP=1` 保留，`demo-p2-down` 清理）；云端会话或约 3 GB 空闲的远程主机，需 `TRUSTSCF_DASHSCOPE_API_KEY`，见 `docs/demo/p2.md` | T208 落地 |
+| `make demo-p3` / `make demo-p3-down` | P3 端到端演示：一次性起 P1、P2 的全部依赖与六个服务（含 risk-agent），两批读数（一批超温）上链、导入合同制度与一份埋有注入指令的制度，Agent 评估三笔融资、资金方确认后才审批，演示越权与过期建议被拒、注入被识别、改过的运行记录核验失败；结束即删（`KEEP=1` 保留，`demo-p3-down` 清理）；云端会话或约 10 GB 空闲的远程主机，需 `JAVA21_HOME` 与 `TRUSTSCF_DASHSCOPE_API_KEY`，见 `docs/demo/p3.md` | T307 落地 |
 | `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse/SeaweedFS 集成测试（Testcontainers，远程或 CI） | 已落地（T007；T104 起指向 `flink-jobs/`） |
 | `make iot-batch-verify` | 校验一个 IoT 批次窗口：从 S3 取原文重算 Merkle Root 与链上比对（`ARGS="--batch <批次> --window 20261209T0800Z"`），见 `docs/iot/merkle-batches.md` | T104 落地 |
 | `make dependency-scan` | OWASP Dependency-Check（两套构建），需环境变量 `NVD_API_KEY`，CVSS ≥ 7 失败 | 已落地（T009） |
 | `make clean` | 清理构建产物 | 已落地（T003） |
 | `make up-base` / `make up-data` / `make up-search` / `make down` | 启停远程依赖（分组），作用于远程主机；`up-search` 只起 ES 与 Milvus（常驻 dev-kamatera），要求 `.env` 有 `MILVUS_ROOT_PASSWORD` | 已落地（T005；`up-search` T202） |
-| `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` / `make mysql-accounts` | 生成 `.env`、查看状态与日志、校验 compose、备份数据、补建每服务 MySQL 账号（T102）；同样只在远程主机执行 | 已落地（T005） |
+| `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` / `make mysql-accounts` / `make clickhouse-accounts` | 生成 `.env`、查看状态与日志、校验 compose、备份数据、补建每服务 MySQL 账号（T102）、补建 ClickHouse 只读账号 `iot_query_ro`（T307）；同样只在远程主机执行 | 已落地（T005） |
 | `make perf-jar` | 构建被测服务的 jar（需 JDK 25） | T012 落地 |
 | `make perf-image` | 在 Docker 主机把 jar 打成 `trustscf/vm-web:perf` 镜像 | T012 落地 |
 | `make perf-baseline` | 在远程 Docker 主机跑 k6 基线压测，参数见 `tools/perf/README.md` | T012 落地 |

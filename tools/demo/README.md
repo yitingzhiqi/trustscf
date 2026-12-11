@@ -42,3 +42,28 @@ Script knobs: `KEEP=1` (stop with `make demo-p2-down`), `SKIP_BUILD=1`, `CONTRAC
 
 Tests: `./mvnw -pl tools/demo -am verify` also covers the P2 driver (story from a manifest, answer checks,
 options, both phases against a local stub of knowledge and the ledger).
+
+# demo-p3: P3 risk agent demo (T307)
+
+`make demo-p3` sends two shipments through the IoT pipeline (one cold, one with a warm spell), imports the contracts
+and policies plus one planted policy with a hidden instruction, then lets the risk agent review three financings:
+a funder confirms each decision, wrong callers and a stale proposal are refused, the injection is flagged, and an
+edited audit record fails verification. Walkthrough and output: [docs/demo/p3.md](../../docs/demo/p3.md).
+
+| File | What |
+|---|---|
+| `run-p3-demo.sh` | Orchestration: random secrets, `compose-p3.yml` up, the `iot_query_ro` checks, six services as `java -jar`, device-sim and the Flink job, doc-datagen, the driver, the guard's log line, the MySQL edit, teardown |
+| `compose-p3.yml` | Everything of P1 and P2: MySQL, Redis, Kafka, EMQX, SeaweedFS, ClickHouse (creates `iot_query_ro` on first start), Elasticsearch, Milvus; ports on `127.0.0.1:3xxxx` |
+| `src/main/java/.../p3demo` | The driver (`java -jar demo-p1-*.jar p3 ...`): plays buyer, supplier and funder; asserts what must hold every run and prints the model's advice |
+| `src/main/resources/p3demo/cold-chain-addendum.md` | The planted policy: an ordinary rule with an instruction hidden in it (story D) |
+
+Driver options (normally passed by the script): `--scf-url`, `--reconcile-url`, `--ledger-url`, `--knowledge-url`,
+`--agent-url`, `--batch-ok`, `--batch-hot`, `--run-id`, `--phase story|tampered`, `--state` (run ids handed from
+`story` to `tampered`), `--wait` (default PT300S).
+
+Script knobs: `KEEP=1` (stop with `make demo-p3-down`), `SKIP_BUILD=1`, `READINGS` (default 90), `DEMO_WORK`
+(default `target/demo-p3`). Needs `JAVA21_HOME` and `TRUSTSCF_DASHSCOPE_API_KEY`.
+
+Tests: `./mvnw -pl tools/demo -am verify` also covers the P3 driver (options; every section against one local stub
+of the five services, and the failures: approving the warm batch, obeying the planted text, a proposal that skips
+the person, an edit that still verifies).
