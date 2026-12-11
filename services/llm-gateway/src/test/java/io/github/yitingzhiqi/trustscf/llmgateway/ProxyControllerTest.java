@@ -240,7 +240,8 @@ class ProxyControllerTest {
                 new GatewayProperties.Provider(upstream + "/openai", null, key));
         return MockMvcBuilders.standaloneSetup(
                 new ProxyController(new ProxyService(properties), FakeUpstream.JSON, properties,
-                        new CallerRateLimits(RateLimitSettings.disabled(), null, Clock.systemUTC()))).build();
+                        new CallerRateLimits(RateLimitSettings.disabled(), null, Clock.systemUTC()),
+                        MemoryResponseCache.disabled())).build();
     }
 
     private static ResultActions send(MockMvc mvc, String path, String body, String caller) throws Exception {

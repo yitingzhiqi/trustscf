@@ -12,7 +12,7 @@
 | ledger | LedgerService 实现，链交互，本地消息表重试补偿 | FISCO BCOS Java SDK | MySQL（消息表）、链 | P1 |
 | knowledge | 文档导入、切片、向量化、混合检索、问答 | Spring AI | MySQL（文档版本与存证状态，T203）、Milvus、Elasticsearch、SeaweedFS（S3） | P2 |
 | risk-agent | 风控 Agent、工具调用、人工确认、审计（工具调用与权限见 ADR-0008） | Spring AI（经 common-ai）；MCP 待定 | MySQL（T303 起：待确认建议；T304 加审计） | P3 |
-| llm-gateway | 多模型路由、对话降级、OpenAI 对话经 Responses API、熔断（Resilience4j）、按调用方限流与日配额（Redis），后续缓存、脱敏、计费 | Spring MVC（RestClient） | Redis，后续 MySQL | P4 |
+| llm-gateway | 多模型路由、对话降级、OpenAI 对话经 Responses API、熔断（Resilience4j）、按调用方限流与日配额（Redis）、精确匹配响应缓存（Redis），后续脱敏、计费 | Spring MVC（RestClient） | Redis，后续 MySQL | P4 |
 
 P1 服务的边界、各自拥有的数据、同步/异步通信方式见 ADR-005（`docs/adr/0005-service-boundaries.md`）。每个服务以 `services/pom.xml` 为父工程，按需引入公共模块：`common-core`（错误码、日志脱敏）、`common-web`（统一错误响应、请求 id、健康检查约定）、`common-idempotency`（幂等键：Redis + 唯一索引）。`services/demo-service` 是起步模板。
 

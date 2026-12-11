@@ -3,6 +3,7 @@ package io.github.yitingzhiqi.trustscf.llmgateway;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +25,7 @@ final class ProxyController {
 
     private static final String CALLER_HEADER = "X-Caller-Id";
     private static final String SERVED_MODEL = "X-Gateway-Served-Model";
+    private static final String CACHE = "X-Gateway-Cache";
     private static final String ATTEMPTS = "X-Gateway-Attempts";
     private static final Logger log = LoggerFactory.getLogger(ProxyController.class);
 
@@ -31,8 +33,11 @@ final class ProxyController {
     private final JsonMapper json;
     private final int bodyLimit;
     private final CallerRateLimits rateLimits;
+    private final ResponseCaches caches;
 
-    ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties, CallerRateLimits rateLimits) {
+    ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties,
+            CallerRateLimits rateLimits, ResponseCaches caches) {
+        this.caches = caches;
         this.rateLimits = rateLimits;
         this.proxy = proxy;
         this.json = json;
@@ -65,6 +70,7 @@ final class ProxyController {
         int status = 500;
         JsonNode usage = null;
         String rateLimit = rateLimits.initialStatus();
+        String cacheStatus = caches.initialStatus();
         long chargedTokens = 0;
         boolean usageMissing = false;
         ProxyService.Result result = null;
@@ -91,12 +97,27 @@ final class ProxyController {
                 throw new GatewayError(429, "rate_limit_error", rateLimit, message,
                         Long.toString(decision.retryAfter()));
             }
+            var cached = caches.lookup(endpoint, caller, body,
+                    Collections.list(request.getHeaders(HttpHeaders.CACHE_CONTROL)));
+            cacheStatus = cached.status();
+            if (cached.entry() != null) {
+                var entry = cached.entry();
+                served = ModelTarget.parse(entry.servedModel());
+                status = entry.status();
+                usage = usage(entry.body());
+                usageMissing = usageTokens(usage) == null;
+                response.setHeader(SERVED_MODEL, entry.servedModel());
+                response.setHeader(CACHE, cacheStatus);
+                writeReply(response, status, entry.contentType(), null, entry.body());
+                return;
+            }
             result = proxy.route(endpoint, caller, route, body, json);
             var outcome = result.outcome();
             served = outcome.target();
             response.setIntHeader(ATTEMPTS, result.attempts());
             response.setHeader(SERVED_MODEL, served.qualifiedName());
             if (outcome.error() != null) {
+                response.setHeader(CACHE, cacheStatus);
                 throw outcome.error();
             }
             ProxyService.Reply reply = outcome.reply();
@@ -107,14 +128,9 @@ final class ProxyController {
                 usageMissing = tokens == null;
                 chargedTokens = rateLimits.charge(decision, usageMissing ? 0 : tokens);
             }
-            response.setStatus(status);
-            if (reply.contentType() != null) {
-                response.setHeader(HttpHeaders.CONTENT_TYPE, reply.contentType());
-            }
-            if (reply.retryAfter() != null) {
-                response.setHeader(HttpHeaders.RETRY_AFTER, reply.retryAfter());
-            }
-            response.getOutputStream().write(reply.body());
+            cacheStatus = caches.store(endpoint, cached, result);
+            response.setHeader(CACHE, cacheStatus.equals("too_large") ? "miss" : cacheStatus);
+            writeReply(response, status, reply.contentType(), reply.retryAfter(), reply.body());
         } catch (GatewayError error) {
             status = error.status();
             response.setStatus(status);
@@ -133,6 +149,7 @@ final class ProxyController {
                     .addKeyValue("attempts", result == null ? 0 : result.attempts())
                     .addKeyValue("fallbackReasons", result == null ? List.of() : result.fallbackReasons())
                     .addKeyValue("rateLimit", rateLimit)
+                    .addKeyValue("cache", cacheStatus)
                     .addKeyValue("chargedTokens", chargedTokens)
                     .addKeyValue("usageMissing", usageMissing)
                     .addKeyValue("latencyMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
@@ -141,6 +158,18 @@ final class ProxyController {
             token(event, usage, "total_tokens", "totalTokens");
             event.log("LLM gateway request");
         }
+    }
+
+    private static void writeReply(HttpServletResponse response, int status, String contentType, String retryAfter,
+            byte[] body) throws IOException {
+        response.setStatus(status);
+        if (contentType != null) {
+            response.setHeader(HttpHeaders.CONTENT_TYPE, contentType);
+        }
+        if (retryAfter != null) {
+            response.setHeader(HttpHeaders.RETRY_AFTER, retryAfter);
+        }
+        response.getOutputStream().write(body);
     }
 
     private static String callerId(HttpServletRequest request) {

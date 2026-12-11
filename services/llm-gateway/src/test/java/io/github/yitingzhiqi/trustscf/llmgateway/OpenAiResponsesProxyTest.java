@@ -259,7 +259,9 @@ class OpenAiResponsesProxyTest {
     }
 
     private static MockMvc mvc(ProxyService proxy, GatewayProperties properties, CallerRateLimits limits) {
-        return MockMvcBuilders.standaloneSetup(new ProxyController(proxy, FakeUpstream.JSON, properties, limits)).build();
+        return MockMvcBuilders.standaloneSetup(
+                new ProxyController(proxy, FakeUpstream.JSON, properties, limits, MemoryResponseCache.disabled()))
+                .build();
     }
 
     private static ResultActions send(MockMvc mvc, String body) throws Exception {
