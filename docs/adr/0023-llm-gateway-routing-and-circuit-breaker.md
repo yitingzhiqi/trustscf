@@ -27,6 +27,8 @@
 
 ## 熔断与超时
 
+`read-timeout` 是每次尝试从发出请求到读完响应体的总时限（JDK HttpClient + Spring TimeoutHandler）；若上游已返回响应头、在响应体阶段超时，网关返回 502 `upstream_io` 而不是 504。
+
 Resilience4j 的 `CircuitBreakerRegistry` 为每个厂商与端点组合维护一个本地熔断器，如 `qwen:chat`、`qwen:embeddings` 和 `qwen:reranks`。程序式调用把放行、外部请求、统计和忽略规则放在同一路径中，可直接核对 HTTP 结果与熔断记账。使用 BOM 管理的 `resilience4j-circuitbreaker`，无需 Spring Cloud 抽象、Spring Boot starter 或 AOP 注解。
 
 默认按最近 20 次计入统计的调用计算失败率，至少积累 10 次才计算。失败率达到 50% 时从 CLOSED 切到 OPEN。等待 30 秒后，下次调用触发 HALF_OPEN，并允许 3 次探测，由探测失败率决定关闭或重新打开。慢调用不计为失败。每次状态转换记录含 `breaker`、`from`、`to` 的 WARN。

@@ -32,7 +32,7 @@ database or Redis. Set the vendor keys in its environment before calling an upst
 | `openai.base-url` | `TRUSTSCF_LLM_GATEWAY_OPENAI_BASE_URL` | `https://api.openai.com/v1` |
 | `openai.api-key` | `TRUSTSCF_OPENAI_API_KEY` | Empty |
 | `connect-timeout` | `TRUSTSCF_LLM_GATEWAY_CONNECT_TIMEOUT` | 5 s |
-| `read-timeout` | `TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT` | 120 s |
+| `read-timeout` | `TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT` | 120 s<br>`read-timeout` 是每次尝试从发出请求到读完响应体的总时限（JDK HttpClient + Spring TimeoutHandler）；若上游已返回响应头、在响应体阶段超时，网关返回 502 `upstream_io` 而不是 504。 |
 | `max-request-body` | `TRUSTSCF_LLM_GATEWAY_MAX_REQUEST_BODY` | 2 MiB |
 | `max-response-body` | `TRUSTSCF_LLM_GATEWAY_MAX_RESPONSE_BODY` | 16 MiB |
 | `routes-enabled` | `TRUSTSCF_LLM_GATEWAY_ROUTES_ENABLED` | `true` |
