@@ -6,16 +6,16 @@ with `model` set to `<provider>/<model-name>`, such as `qwen/qwen-plus`, and an
 
 | POST endpoint | Providers | Upstream path |
 |---|---|---|
-| `/v1/chat/completions` | Qwen, DeepSeek, OpenAI | `/chat/completions` |
+| `/v1/chat/completions` | Qwen, DeepSeek, OpenAI | Qwen and DeepSeek use `/chat/completions`. OpenAI defaults to `/responses`. |
 | `/v1/embeddings` | Qwen | `/embeddings` |
 | `/v1/reranks` | Qwen | `/reranks` (on the Qwen rerank base URL) |
 
-The gateway strips the provider prefix. It keeps the remaining JSON unchanged for the
-same provider and translates provider-specific fields when chat switches providers.
-It uses its own vendor key and drops the client's authorization
-and caller ID before forwarding. For responses within the body limit, the gateway returns
-the upstream status, body and Content-Type as received, with Retry-After included for 429.
-Tool execution stays in the calling service.
+The gateway strips the provider prefix and translates provider-specific fields when
+chat switches providers. It uses its own vendor key and drops the client's authorization
+and caller ID before forwarding. For responses within the body limit, the gateway
+preserves upstream status, body, and Content-Type, with Retry-After included for 429.
+Successful OpenAI Responses calls return a converted JSON body. Tool execution stays
+in the calling service.
 
 ## Configuration
 
@@ -31,6 +31,7 @@ database or Redis. Set the vendor keys in its environment before calling an upst
 | `deepseek.api-key` | `TRUSTSCF_DEEPSEEK_API_KEY` | Empty |
 | `openai.base-url` | `TRUSTSCF_LLM_GATEWAY_OPENAI_BASE_URL` | `https://api.openai.com/v1` |
 | `openai.api-key` | `TRUSTSCF_OPENAI_API_KEY` | Empty |
+| `openai.chat-api` | `TRUSTSCF_LLM_GATEWAY_OPENAI_CHAT_API` | `responses` |
 | `connect-timeout` | `TRUSTSCF_LLM_GATEWAY_CONNECT_TIMEOUT` | 5 s |
 | `read-timeout` | `TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT` | 120 s<br>`read-timeout` 是每次尝试从发出请求到读完响应体的总时限（JDK HttpClient + Spring TimeoutHandler）；若上游已返回响应头、在响应体阶段超时，网关返回 502 `upstream_io` 而不是 504。 |
 | `max-request-body` | `TRUSTSCF_LLM_GATEWAY_MAX_REQUEST_BODY` | 2 MiB |
@@ -78,7 +79,35 @@ failure, timeout, open circuit, or a missing provider key. Other 4xx responses a
 oversized upstream bodies end the request. Each target receives at most one attempt.
 When exhausted, the last actual attempt determines the result. For cross-provider
 targets, including a rerouted primary, the gateway rebuilds from the original JSON and
-translates thinking and token-limit fields. Messages and tools remain intact.
+translates thinking and token-limit fields before any OpenAI Responses conversion.
+
+## OpenAI Responses API
+
+Each actual OpenAI chat attempt uses `POST /responses` after routing rewrites its
+target model and provider-specific fields. Callers continue to use
+`POST /v1/chat/completions` and receive a Chat Completions response. This supports
+function tools together with `reasoning_effort` on `gpt-5.5`.
+
+| Chat Completions | Responses API |
+|---|---|
+| `messages` | Ordered `input` items for text, function calls, and tool outputs |
+| `tools`, `tool_choice`, `parallel_tool_calls` | Function definitions and choices are flattened. Omitted function `strict` becomes `false`. |
+| `reasoning_effort`, `max_completion_tokens` or `max_tokens` | `reasoning.effort` and `max_output_tokens` |
+| `response_format` | `text.format` for JSON object or schema |
+| `temperature`, `top_p`, `user` | Passed through |
+| `stream:false`, `n:1`, `store` | Dropped. Each request sets `store:false`. |
+| `choices[0]` and `usage` | Built from Responses output items, finish status, and token counts |
+
+Unsupported request parameters, roles, parts, and tool types produce HTTP 400
+`unsupported_parameter` before contacting that upstream. An HTTP 2xx response with
+an invalid JSON object or `status=failed` produces HTTP 502 `upstream_invalid_response`
+without failover. Upstream non-2xx bodies pass through unchanged and remain subject
+to the existing failover rules.
+
+Set `TRUSTSCF_LLM_GATEWAY_OPENAI_CHAT_API=chat-completions` to restore the original
+upstream path and request shape. Invalid values fail startup. Production defaults
+to `responses` in `application.yml`. The legacy Java constructor retains
+`chat-completions` for existing test fixtures.
 
 ## Caller rate limits and daily quotas
 
