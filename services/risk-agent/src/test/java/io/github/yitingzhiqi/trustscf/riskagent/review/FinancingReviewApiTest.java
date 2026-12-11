@@ -36,7 +36,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest(properties = NoDatabase.EXCLUDE)
 @AutoConfigureMockMvc
-class FinancingReviewApiTest {
+class FinancingReviewApiTest extends NoDatabase {
 
     static final FakeHttp QWEN = new FakeHttp();
     static final FakeHttp SCF = new FakeHttp();

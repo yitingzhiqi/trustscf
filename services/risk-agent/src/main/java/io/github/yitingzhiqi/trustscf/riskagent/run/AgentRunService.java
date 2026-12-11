@@ -9,23 +9,21 @@ import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentErrorCode;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentProperties;
+import io.github.yitingzhiqi.trustscf.riskagent.audit.AuditRun;
+import io.github.yitingzhiqi.trustscf.riskagent.audit.RunAuditStore;
 import io.github.yitingzhiqi.trustscf.riskagent.tool.ToolRegistry;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
-/**
- * One agent run: the question goes to the model with the allow-listed tools; common-ai runs the tool loop
- * and logs every step. The run id is put in the logging MDC for the whole run, so the model and tool log
- * lines of one run can be found together (ADR-0008).
- *
- * <p>A run changes nothing (every offered tool is read-only), so repeating a request is safe: it costs tokens
- * but no state. Persisting runs, and with it a request id to de-duplicate them, arrives with the audit
- * records in T304.
- */
+/** Executes the model outside the audit transactions and fences each attempt by its stored attempt number. */
 @Service
 public class AgentRunService {
 
@@ -51,45 +49,97 @@ public class AgentRunService {
     private final ModelClient model;
     private final ToolRegistry tools;
     private final RiskAgentProperties properties;
+    private final RunAuditStore audit;
+    private final Clock clock;
 
-    public AgentRunService(ModelClient model, ToolRegistry tools, RiskAgentProperties properties) {
+    public AgentRunService(ModelClient model, ToolRegistry tools, RiskAgentProperties properties, RunAuditStore audit,
+            Clock clock) {
         this.model = model;
         this.tools = tools;
         this.properties = properties;
+        this.audit = audit;
+        this.clock = clock;
     }
 
-    public AgentRun run(String question) {
-        return run(question, null);
-    }
-
-    /**
-     * @param taskInstructions appended to the fixed system prompt for one kind of task (e.g. the answer format of
-     *                         a financing review, T303); {@code null} for none. Never built from user input.
-     */
-    public AgentRun run(String question, String taskInstructions) {
-        String runId = UUID.randomUUID().toString();
-        MDC.put(MDC_KEY, runId);
+    public AuditRun runQuestion(String question, String requestedBy, String requestId) {
+        AuditRun run = newRun(question, AuditRun.Kind.QUESTION, requestedBy);
         try {
+            audit.start(run, requestId, leaseFrom(run.startedAt()));
+        } catch (DuplicateKeyException duplicate) {
+            AuditRun existing = audit.findByRequest(requestedBy, requestId).orElseThrow(() -> duplicate);
+            if (!existing.questionSha256().equals(run.questionSha256())) {
+                throw new BusinessException(RiskAgentErrorCode.IDEMPOTENCY_KEY_REUSED);
+            }
+            if (existing.status() == AuditRun.Status.COMPLETED) {
+                return existing;
+            }
+            Instant started = now();
+            if (!audit.reclaim(existing, started, leaseFrom(started))) {
+                throw new BusinessException(RiskAgentErrorCode.RUN_IN_PROGRESS);
+            }
+            run = AuditRun.running(existing.runId(), existing.kind(), requestedBy, run.question(),
+                    existing.attempts() + 1, started);
+        }
+        execute(run, null);
+        return findOwned(run.runId(), requestedBy);
+    }
+
+    /** Financing reviews have their own idempotency key on the proposal. The advice parser needs the live trace. */
+    public AgentRun runFinancingReview(String question, String taskInstructions, String requestedBy) {
+        AuditRun run = newRun(question, AuditRun.Kind.FINANCING_REVIEW, requestedBy);
+        audit.start(run, null, leaseFrom(run.startedAt()));
+        return new AgentRun(run.runId(), execute(run, taskInstructions));
+    }
+
+    public AuditRun findOwned(String runId, String requestedBy) {
+        return audit.findOwned(runId, requestedBy)
+                .orElseThrow(() -> new BusinessException(RiskAgentErrorCode.RUN_NOT_FOUND));
+    }
+
+    private AuditRun newRun(String question, AuditRun.Kind kind, String requestedBy) {
+        return AuditRun.running(UUID.randomUUID().toString(), kind, requestedBy, question.trim(), 1, now());
+    }
+
+    /** Task instructions come from service code. User text goes only into the user message. */
+    private ToolChatResult execute(AuditRun run, String taskInstructions) {
+        MDC.put(MDC_KEY, run.runId());
+        try {
+            log.info("risk agent run started runId={} attempt={} summarySha256={} anchorStatus={}",
+                    run.runId(), run.attempts(), run.summarySha256(), run.anchorStatus());
             String system = taskInstructions == null ? SYSTEM_PROMPT : SYSTEM_PROMPT + "\n" + taskInstructions;
             ChatRequest chat = new ChatRequest(properties.provider(), system,
-                    List.of(ChatMessage.user(question)), properties.maxTokens(), null);
+                    List.of(ChatMessage.user(run.question())), properties.maxTokens(), null);
             ToolChatResult result;
             try {
                 result = model.chatWithTools(new ToolChatRequest(chat, tools.tools(), properties.maxTurns()));
             } catch (ModelClientException e) {
-                log.warn("risk agent run failed runId={} kind={} provider={}", runId, e.kind(), e.provider());
+                boolean recorded = audit.fail(run, e.kind().name(), now());
+                log.warn("risk agent run failed runId={} attempt={} recorded={} kind={} summarySha256={} anchorStatus={}",
+                        run.runId(), run.attempts(), recorded, e.kind(), run.summarySha256(), run.anchorStatus());
                 throw new BusinessException(RiskAgentErrorCode.MODEL_UNAVAILABLE,
                         RiskAgentErrorCode.MODEL_UNAVAILABLE.defaultMessage(), e);
             }
-            log.info("risk agent run done runId={} outcome={} turns={} toolCalls={} latencyMs={}", runId,
-                    result.outcome(), result.modelTurns(), result.steps().size(), result.latency().toMillis());
-            return new AgentRun(runId, result);
+            AuditRun completed = run.completed(result, now());
+            if (!audit.complete(completed)) {
+                throw new BusinessException(RiskAgentErrorCode.RUN_IN_PROGRESS);
+            }
+            log.info("risk agent run completed runId={} summarySha256={} anchorStatus={} outcome={} toolCalls={}",
+                    run.runId(), completed.summarySha256(), completed.anchorStatus(), result.outcome(),
+                    result.steps().size());
+            return result;
         } finally {
             MDC.remove(MDC_KEY);
         }
     }
 
-    /** A finished run and its id. */
+    private Instant leaseFrom(Instant started) {
+        return started.plus(properties.audit().runLease());
+    }
+
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MILLIS);
+    }
+
     public record AgentRun(String runId, ToolChatResult result) {
     }
 }

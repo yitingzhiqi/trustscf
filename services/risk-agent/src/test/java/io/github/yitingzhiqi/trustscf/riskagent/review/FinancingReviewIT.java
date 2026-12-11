@@ -1,6 +1,7 @@
 package io.github.yitingzhiqi.trustscf.riskagent.review;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -36,7 +37,8 @@ import tools.jackson.databind.json.JsonMapper;
  * T303 on real MySQL 8.4 (Flyway V1, {@link JdbcProposalStore}) with a fake Qwen and scf-core: the snapshot
  * survives the round trip through DATETIME(6) and DECIMAL, and two funders deciding at once send one decision.
  */
-@SpringBootTest
+// Anchor dispatch is exercised separately by AgentAuditIT.
+@SpringBootTest(properties = "trustscf.risk-agent.audit.anchor-interval=1h")
 @AutoConfigureMockMvc
 @Import(FinancingReviewIT.Containers.class)
 class FinancingReviewIT {
@@ -107,6 +109,18 @@ class FinancingReviewIT {
         SCF.always(r -> r.method().equals("GET") ? Reply.ok(FINANCING)
                 : Reply.ok(FINANCING.replace("REQUESTED", "APPROVED")));
         String id = review("it-1");
+
+        var audited = jdbc.sql("""
+                SELECT p.run_id, r.kind, r.requested_by, r.status, r.request_id
+                FROM ra_proposal p JOIN ra_agent_run r ON r.run_id = p.run_id
+                WHERE p.id = :id
+                """).param("id", Long.parseLong(id)).query().singleRow();
+        assertThat(audited).containsEntry("kind", "FINANCING_REVIEW").containsEntry("requested_by", "FUNDER:bank-1")
+                .containsEntry("status", "COMPLETED").containsEntry("request_id", null);
+        mvc.perform(get("/api/risk-agent/runs/" + audited.get("run_id")).header("X-Caller-Id", "FUNDER:bank-1")
+                        .header("X-Caller-Roles", "FUNDER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.steps[0].tool").value("getFinancing"));
 
         // Snapshot read back from DATETIME(6) / DECIMAL(19,4) must still match scf-core, or every decision is stale.
         mvc.perform(post("/api/risk-agent/proposals/" + id + "/decision").header("X-Caller-Id", "FUNDER:bank-1")

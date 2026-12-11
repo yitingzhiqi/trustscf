@@ -17,7 +17,7 @@ class DownstreamConfigurationTest {
         return new RiskAgentProperties(null, 6, 1024, List.of(),
                 new RiskAgentProperties.ScfCore(url, "risk-agent", Duration.ofSeconds(1), Duration.ofSeconds(2)),
                 service, service, service, service,
-                new RiskAgentProperties.Iot(10, 5));
+                new RiskAgentProperties.Iot(10, 5), null);
     }
 
     @Test
@@ -27,6 +27,25 @@ class DownstreamConfigurationTest {
                 .hasMessageContaining("TRUSTSCF_RISK_AGENT_LEDGER_BASE_URL");
         assertThatThrownBy(() -> config.iotQueryApi(properties(null)))
                 .hasMessageContaining("TRUSTSCF_RISK_AGENT_IOT_INGEST_BASE_URL");
+    }
+
+    @Test
+    void sendsTheRunSummaryToTheLedgerAnchorEndpoint() {
+        try (FakeHttp server = new FakeHttp()) {
+            server.then(new Reply(202, "{\"duplicate\":true}"));
+            var ledger = new DownstreamConfiguration().ledgerApi(properties(server.url("")));
+            String businessKey = "agent-run:01234567-89ab-cdef-0123-456789abcdef";
+            String hash = "a".repeat(64);
+            assertThat(ledger.anchor(new LedgerApi.AnchorBody(businessKey, hash)).getStatusCode().value())
+                    .isEqualTo(202);
+            assertThat(server.requests()).singleElement().satisfies(request -> {
+                assertThat(request.method()).isEqualTo("POST");
+                assertThat(request.path()).isEqualTo("/api/ledger/anchors");
+                var body = tools.jackson.databind.json.JsonMapper.builder().build().readTree(request.body());
+                assertThat(body.path("businessKey").asString()).isEqualTo(businessKey);
+                assertThat(body.path("hash").asString()).isEqualTo(hash);
+            });
+        }
     }
 
     @Test

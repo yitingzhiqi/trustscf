@@ -23,7 +23,13 @@ public enum RiskAgentErrorCode implements ErrorCode {
     /** T303: overriding the recommendation (or deciding a MANUAL_REVIEW) needs a written reason. */
     REASON_REQUIRED(400, "A reason is required when the decision differs from the recommendation"),
     /** T303: scf-core could not be reached or failed; a decision may be retried with the same choice. */
-    SCF_CORE_UNAVAILABLE(503, "scf-core is temporarily unavailable; retry the same decision later");
+    SCF_CORE_UNAVAILABLE(503, "scf-core is temporarily unavailable; retry the same decision later"),
+
+    IDEMPOTENCY_KEY_REUSED(409, "This idempotency key was already used for a different question"),
+    RUN_IN_PROGRESS(409, "This agent run is in progress"),
+    RUN_NOT_FOUND(404, "Agent run not found"),
+    RUN_NOT_COMPLETED(409, "Only a completed run can be verified"),
+    LEDGER_UNAVAILABLE(503, "Ledger verification is temporarily unavailable");
 
     private final int httpStatus;
     private final String defaultMessage;

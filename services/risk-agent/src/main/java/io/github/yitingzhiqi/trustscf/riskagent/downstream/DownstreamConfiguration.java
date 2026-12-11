@@ -11,7 +11,7 @@ import org.springframework.web.client.support.RestClientAdapter;
 import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 
 /**
- * Clients of the services behind the T302 tools. All of them only read; every request carries
+ * Clients for the T302 tools and the T304 audit dispatcher. Every request carries
  * {@code X-Caller-Id} so the callee's logs show the agent. A missing base URL stops the service at startup.
  */
 @Configuration(proxyBeanMethods = false)

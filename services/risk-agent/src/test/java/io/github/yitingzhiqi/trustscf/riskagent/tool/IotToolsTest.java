@@ -37,7 +37,7 @@ class IotToolsTest {
 
     private IotTools tools(int maxWindows, int maxVerified) {
         var properties = new RiskAgentProperties(null, 6, 1024, List.of(), null, null, null, null, null,
-                new RiskAgentProperties.Iot(maxWindows, maxVerified));
+                new RiskAgentProperties.Iot(maxWindows, maxVerified), null);
         return new IotTools(TestClients.proxy(IotQueryApi.class, iot),
                 TestClients.proxy(LedgerApi.class, ledger), properties);
     }

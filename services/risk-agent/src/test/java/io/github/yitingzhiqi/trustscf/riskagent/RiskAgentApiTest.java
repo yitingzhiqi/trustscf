@@ -2,19 +2,28 @@ package io.github.yitingzhiqi.trustscf.riskagent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp.Reply;
+import io.github.yitingzhiqi.trustscf.riskagent.audit.AuditRun;
 import io.github.yitingzhiqi.trustscf.riskagent.review.InMemoryProposalStore;
 import io.github.yitingzhiqi.trustscf.riskagent.review.ProposalStore;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -29,7 +38,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  */
 @SpringBootTest(properties = NoDatabase.EXCLUDE)
 @AutoConfigureMockMvc
-class RiskAgentApiTest {
+@ExtendWith(OutputCaptureExtension.class)
+class RiskAgentApiTest extends NoDatabase {
 
     @TestBean
     ProposalStore proposals;
@@ -65,6 +75,7 @@ class RiskAgentApiTest {
     void reset() {
         QWEN.reset();
         SCF.reset();
+        clearInvocations(audit);
     }
 
     private static MockHttpServletRequestBuilder funder(MockHttpServletRequestBuilder request) {
@@ -89,12 +100,12 @@ class RiskAgentApiTest {
     }
 
     @Test
-    void runCallsScfCoreAsTheRiskAgentAndReportsEveryStep() throws Exception {
+    void runCallsScfCoreAsTheRiskAgentAndReportsEveryStep(CapturedOutput output) throws Exception {
         QWEN.then(Reply.ok(FakeHttp.toolCall("call_1", "getReceivable", "{\"receivableId\":\"42\"}")))
                 .then(Reply.ok(FakeHttp.chatAnswer("结论：应收 42 已确权，可以进入融资审批。")));
         SCF.then(Reply.ok(FakeHttp.RECEIVABLE_42));
 
-        mvc.perform(funder(post("/api/risk-agent/runs")).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(funder(post("/api/risk-agent/runs")).header("Idempotency-Key", "audit-step").contentType(MediaType.APPLICATION_JSON)
                         .content(question("应收 42 能融资吗？")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.outcome").value("ANSWERED"))
@@ -107,7 +118,9 @@ class RiskAgentApiTest {
                 .andExpect(jsonPath("$.steps[0].arguments").value("{\"receivableId\":\"42\"}"))
                 .andExpect(jsonPath("$.steps[0].failed").value(false))
                 .andExpect(jsonPath("$.steps[0].resultSha256").value(org.hamcrest.Matchers.matchesPattern("[0-9a-f]{64}")))
-                .andExpect(jsonPath("$.runId").isNotEmpty());
+                .andExpect(jsonPath("$.runId").isNotEmpty())
+                .andExpect(jsonPath("$.summarySha256").isNotEmpty())
+                .andExpect(jsonPath("$.steps[0].argumentsTruncated").value(false));
 
         FakeHttp.Recorded scf = SCF.requests().getFirst();
         assertThat(scf.method()).isEqualTo("GET");
@@ -119,6 +132,9 @@ class RiskAgentApiTest {
         assertThat(firstTurn).contains("\"name\":\"getReceivable\"").contains("融资风控助手");
         String secondTurn = QWEN.requests().get(1).body();
         assertThat(secondTurn).contains("\"role\":\"tool\"").contains("AR-2026-0042");
+        assertThat(output.getOut()).contains("risk agent run started runId=", "risk agent run completed runId=",
+                "summarySha256=", "anchorStatus=PENDING")
+                .doesNotContain("应收 42 能融资吗？", "结论：应收 42 已确权，可以进入融资审批。", "AR-2026-0042");
     }
 
     @Test
@@ -127,7 +143,7 @@ class RiskAgentApiTest {
                 .then(Reply.ok(FakeHttp.chatAnswer("查不到应收 99。")));
         SCF.then(new Reply(404, "{\"code\":\"COMMON.NOT_FOUND\",\"detail\":\"internal detail\"}"));
 
-        mvc.perform(funder(post("/api/risk-agent/runs")).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(funder(post("/api/risk-agent/runs")).header("Idempotency-Key", "audit-scf-failure").contentType(MediaType.APPLICATION_JSON)
                         .content(question("应收 99 怎么样？")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.steps[0].failed").value(true));
@@ -141,18 +157,55 @@ class RiskAgentApiTest {
     void modelOutageIs503WithoutAnInventedAnswer() throws Exception {
         QWEN.always(r -> new Reply(503, "{\"error\":{\"message\":\"overloaded\"}}"));
 
-        mvc.perform(funder(post("/api/risk-agent/runs")).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(funder(post("/api/risk-agent/runs")).header("Idempotency-Key", "audit-model-outage").contentType(MediaType.APPLICATION_JSON)
                         .content(question("应收 42 能融资吗？")))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("RISK_AGENT.MODEL_UNAVAILABLE"));
+        verify(audit).fail(org.mockito.ArgumentMatchers.argThat(run -> run.status() == AuditRun.Status.RUNNING),
+                eq("UNAVAILABLE"), any());
+        verify(audit, never()).complete(any());
+        assertThat(SCF.requests()).isEmpty();
+    }
+
+    @Test
+    void requiresVisibleAsciiIdempotencyKeyBeforeCallingTheModel() throws Exception {
+        mvc.perform(funder(post("/api/risk-agent/runs")).contentType(MediaType.APPLICATION_JSON).content(question("x")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON.IDEMPOTENCY_KEY_MISSING"));
+        for (String key : new String[] {"", "a b", "中", "a".repeat(129)}) {
+            mvc.perform(funder(post("/api/risk-agent/runs")).header("Idempotency-Key", key)
+                            .contentType(MediaType.APPLICATION_JSON).content(question("x")))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(QWEN.requests()).isEmpty();
+    }
+
+    @Test
+    void onlyTheOwningFunderCanReadOrVerifyARun() throws Exception {
+        QWEN.then(Reply.ok(FakeHttp.chatAnswer("answer")));
+        var response = mvc.perform(funder(post("/api/risk-agent/runs")).header("Idempotency-Key", "owner")
+                        .contentType(MediaType.APPLICATION_JSON).content(question("x")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String runId = tools.jackson.databind.json.JsonMapper.builder().build().readTree(response).path("runId")
+                .asString();
+        String path = "/api/risk-agent/runs/" + runId;
+        mvc.perform(funder(get(path))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+        for (String route : new String[] {path, path + "/verification"}) {
+            mvc.perform(get(route).header("X-Caller-Id", "FUNDER:bank-1").header("X-Caller-Roles", "BUYER"))
+                    .andExpect(status().isForbidden());
+            mvc.perform(get(route).header("X-Caller-Id", "FUNDER:bank-2").header("X-Caller-Roles", "FUNDER"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("RISK_AGENT.RUN_NOT_FOUND"));
+        }
         assertThat(SCF.requests()).isEmpty();
     }
 
     @Test
     void blankOrHugeQuestionIsRejectedBeforeAnyModelCall() throws Exception {
-        mvc.perform(funder(post("/api/risk-agent/runs")).contentType(MediaType.APPLICATION_JSON).content(question(" ")))
+        mvc.perform(funder(post("/api/risk-agent/runs")).header("Idempotency-Key", "audit-blank-question").contentType(MediaType.APPLICATION_JSON).content(question(" ")))
                 .andExpect(status().isBadRequest());
-        mvc.perform(funder(post("/api/risk-agent/runs")).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(funder(post("/api/risk-agent/runs")).header("Idempotency-Key", "audit-huge-question").contentType(MediaType.APPLICATION_JSON)
                         .content(question("问".repeat(2001))))
                 .andExpect(status().isBadRequest());
         assertThat(QWEN.requests()).isEmpty();

@@ -94,7 +94,7 @@ public class FinancingReviewService {
             throw new BusinessException(RiskAgentErrorCode.SCF_CORE_UNAVAILABLE);
         }
         String question = "请评估应收 " + receivableId + " 下的融资 " + financingId + " 能否批准。";
-        AgentRunService.AgentRun run = agent.run(question, INSTRUCTIONS);
+        AgentRunService.AgentRun run = agent.runFinancingReview(question, INSTRUCTIONS, funder.id());
         RiskAdvice advice = AdviceParser.parse(run.result());
         Instant now = clock.instant();
         Proposal pending = new Proposal(0, funder.id(), requestId, run.runId(), receivableId, financingId,

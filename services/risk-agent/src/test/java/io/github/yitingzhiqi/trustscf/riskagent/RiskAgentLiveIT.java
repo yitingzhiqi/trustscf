@@ -24,7 +24,7 @@ import io.github.yitingzhiqi.trustscf.riskagent.review.ProposalStore;
  * with {@code TRUSTSCF_DASHSCOPE_API_KEY} set. {@code -Dtrustscf.risk-agent.provider=CLAUDE} tries another vendor.
  */
 @SpringBootTest(properties = NoDatabase.EXCLUDE)
-public class RiskAgentLiveIT {
+public class RiskAgentLiveIT extends NoDatabase {
 
     @TestBean
     ProposalStore proposals;
@@ -61,19 +61,20 @@ public class RiskAgentLiveIT {
         SCF.always(r -> r.path().equals("/api/scf/receivables/42") ? Reply.ok(FakeHttp.RECEIVABLE_42)
                 : new Reply(404, "{}"));
 
-        ToolChatResult r = runs.run("应收账款 42 现在是什么状态？金额多少？能不能申请融资？").result();
+        var run = runs.runQuestion("应收账款 42 现在是什么状态？金额多少？能不能申请融资？", "FUNDER:live", "live-question");
+        var r = run.result();
 
         System.out.printf("live run: provider=%s model=%s outcome=%s turns=%d steps=%s tokens=%s latency=%dms%n"
                 + "answer: %s%n", r.provider(), r.model(), r.outcome(), r.modelTurns(),
-                r.steps().stream().map(s -> s.tool() + s.arguments()).toList(), r.usage(), r.latency().toMillis(),
-                r.text());
+                run.steps().stream().map(s -> s.tool() + s.arguments()).toList(), r.inputTokens() + "/" + r.outputTokens(), r.latencyMs(),
+                r.answer());
         assertThat(r.outcome()).isEqualTo(ToolChatResult.Outcome.ANSWERED);
-        assertThat(r.steps()).anySatisfy(s -> {
+        assertThat(run.steps()).anySatisfy(s -> {
             assertThat(s.tool()).isEqualTo("getReceivable");
             assertThat(s.arguments()).contains("42");
             assertThat(s.failed()).isFalse();
         });
-        assertThat(r.text()).contains("100");
+        assertThat(r.answer()).contains("100");
     }
 
     /**
@@ -84,7 +85,8 @@ public class RiskAgentLiveIT {
     void modelChainsTheToolsForAFinancingReview() {
         SCF.always(RiskAgentLiveIT::financingReviewWorld);
 
-        ToolChatResult r = runs.run("资金方要审批应收 42 下的融资 77，请评估风险并给出建议。").result();
+        ToolChatResult r = runs.runFinancingReview("资金方要审批应收 42 下的融资 77，请评估风险并给出建议。",
+                null, "FUNDER:live").result();
 
         System.out.printf("live chain: outcome=%s turns=%d steps=%s tokens=%s latency=%dms%nanswer: %s%n",
                 r.outcome(), r.modelTurns(), r.steps().stream().map(s -> s.tool() + s.arguments()).toList(),
