@@ -14,6 +14,7 @@ import java.util.List;
  * @param devices         number of simulated devices
  * @param interval        time between two readings of one device (the frequency)
  * @param readings        readings per device; 0 means run until stopped
+ * @param transportEnd    marks the last reading for each device
  * @param devicesPerBatch devices that travel in one shipment batch
  * @param batchPrefix     batch ids are {@code <batchPrefix>-00000}, {@code -00001}, ...
  * @param devicePrefix    device ids are {@code <devicePrefix>-000000}, ...
@@ -28,6 +29,7 @@ public record SimulatorConfig(
         int devices,
         Duration interval,
         long readings,
+        boolean transportEnd,
         int devicesPerBatch,
         String batchPrefix,
         String devicePrefix,
@@ -43,6 +45,7 @@ public record SimulatorConfig(
               --devices N            number of devices (default 5)
               --interval DURATION    time between readings of one device, e.g. 1s, 500ms (default 1s)
               --readings N           readings per device, 0 = until stopped (default 10)
+              --transport-end        mark each last reading; requires positive --readings
               --devices-per-batch N  devices per shipment batch (default 20)
               --batch-prefix S       batch id prefix (default BATCH)
               --device-prefix S      device id prefix (default DEV)
@@ -59,6 +62,7 @@ public record SimulatorConfig(
         require(devices > 0 && devices <= 1_000_000, "--devices must be 1..1000000");
         require(!interval.isNegative() && !interval.isZero(), "--interval must be positive");
         require(readings >= 0, "--readings must be >= 0");
+        require(!transportEnd || readings > 0, "--transport-end requires --readings > 0");
         require(devicesPerBatch > 0, "--devices-per-batch must be positive");
         require(IotTopics.isValidId(batchPrefix + "-00000"), "--batch-prefix: letters, digits, '-', '_' only");
         require(IotTopics.isValidId(devicePrefix + "-000000"), "--device-prefix: letters, digits, '-', '_' only");
@@ -74,6 +78,7 @@ public record SimulatorConfig(
         int devices = 5;
         Duration interval = Duration.ofSeconds(1);
         long readings = 10;
+        boolean transportEnd = false;
         int devicesPerBatch = 20;
         String batchPrefix = "BATCH";
         String devicePrefix = "DEV";
@@ -87,6 +92,10 @@ public record SimulatorConfig(
         var rest = new ArrayList<>(List.of(args));
         while (!rest.isEmpty()) {
             var name = rest.removeFirst();
+            if ("--transport-end".equals(name)) {
+                transportEnd = true;
+                continue;
+            }
             require(!rest.isEmpty(), "Missing value for " + name);
             var value = rest.removeFirst();
             try {
@@ -109,7 +118,7 @@ public record SimulatorConfig(
                 throw new IllegalArgumentException("Not a number for " + name + ": " + value, e);
             }
         }
-        return new SimulatorConfig(devices, interval, readings, devicesPerBatch, batchPrefix, devicePrefix, seed, env,
+        return new SimulatorConfig(devices, interval, readings, transportEnd, devicesPerBatch, batchPrefix, devicePrefix, seed, env,
                 mqttHost, mqttPort, ingestUrl, stateFile);
     }
 
@@ -125,6 +134,10 @@ public record SimulatorConfig(
             return Duration.ofMinutes(Long.parseLong(value.substring(0, value.length() - 1)));
         }
         return Duration.parse(value);
+    }
+
+    boolean endsTransportOnRound(long round) {
+        return transportEnd && round == readings;
     }
 
     public String deviceId(int index) {

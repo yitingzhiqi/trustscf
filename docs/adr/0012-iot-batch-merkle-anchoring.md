@@ -79,3 +79,10 @@
 | 经 ledger 上链，重算一致，重复提交幂等 | `PipelineMiniClusterTest`（打乱顺序整体重放）；`IotBatchAnchorIT`（换消费组无状态重放得到同一个根，ledger 只有一条）；对真实 ledger 服务（`make dev-run S=ledger`，内存账本）跑同一 IT |
 | 校验工具，篡改任一条报不一致（单测） | `BatchVerifierTest` 对 33 条逐条篡改均报 `MISMATCH`；`IotBatchAnchorIT` 篡改 S3 中一条后报 `MISMATCH` |
 | 聚合写入 ClickHouse（沿用 T007 约定） | `iot_batch_anchor.sql`（`ReplacingMergeTree`，按 `(batch_id, window_start)`）；`IotBatchAnchorIT` 查询 `FINAL` 结果 |
+
+
+## 补充（T113）
+
+设备最后一条正常读数带可选的 `transportEnd: true`。Flink 自定义 Trigger 在窗口内出现过的设备都发出结束信号后立即触发，并保留关闭状态直到事件时间清理。窗口边界附近的结束信号也会送到可能尚未清理的更早窗口，副本只参与触发判断。Merkle 叶子、批次文件和存证键沿用本 ADR 的既有规则。
+
+处理时间超时关窗会让纳入窗口的读数取决于墙钟和重放速度，结果不可重现，所以采用设备明确给出的结束信号。跨分区延迟仍可能使作业在看到某台设备的读数之前提前关窗，重放产生不同原文时沿用 `OBJECT_CONFLICT`。详见 [运输结束关窗](../iot/merkle-batches.md#7-运输结束关窗t113)。

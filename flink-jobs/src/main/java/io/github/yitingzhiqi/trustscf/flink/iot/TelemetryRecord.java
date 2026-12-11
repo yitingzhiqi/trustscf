@@ -11,6 +11,7 @@ package io.github.yitingzhiqi.trustscf.flink.iot;
  * @param eventTime   device measurement time, epoch milliseconds (the event time of the windows)
  * @param rawPayload  Base64 (standard alphabet, padded) of the exact payload bytes the device signed
  * @param signature   Base64 Ed25519 signature over those bytes, kept for auditors
+ * @param transportEnd whether this is the device's last reading for the transport
  */
 public record TelemetryRecord(
         String eventId,
@@ -21,7 +22,12 @@ public record TelemetryRecord(
         double temperatureC,
         double humidityPct,
         String rawPayload,
-        String signature) {
+        String signature,
+        boolean transportEnd) {
+
+    boolean belongsTo(long windowStart, long windowEnd) {
+        return eventTime >= windowStart && eventTime < windowEnd;
+    }
 
     /** The exact payload bytes the device signed. */
     public byte[] payloadBytes() {

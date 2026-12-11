@@ -107,7 +107,7 @@ class IotIngestIT {
     @Autowired
     IotIngestProperties properties;
 
-    private final JsonMapper json = JsonMapper.builder().build();
+    private final JsonMapper json = KafkaTelemetryPublisher.telemetryJson(JsonMapper.builder().build());
     private final HttpClient http = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
     private final List<TelemetryEvent> received = new ArrayList<>();
     private KafkaConsumer<String, String> consumer;

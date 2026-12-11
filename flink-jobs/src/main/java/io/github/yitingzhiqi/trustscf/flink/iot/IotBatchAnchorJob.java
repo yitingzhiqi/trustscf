@@ -14,7 +14,6 @@ import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.sink.v2.DiscardingSink;
-import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindows;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.functions.RichFlatMapFunction;
 import org.apache.flink.metrics.Counter;
@@ -104,7 +103,7 @@ public final class IotBatchAnchorJob {
             ClientFactory<ObjectStore> store, ClientFactory<LedgerClient> ledger) {
         SingleOutputStreamOperator<MerkleBatch> batches = readings
                 .keyBy(TelemetryRecord::batchId)
-                .window(TumblingEventTimeWindows.of(settings.window()))
+                .window(new TransportEndWindows(settings.window(), settings.outOfOrderness()))
                 .sideOutputLateData(LATE)
                 .process(new MerkleWindowFunction()).name("merkle-batch").uid("merkle-batch");
         batches.getSideOutput(LATE)

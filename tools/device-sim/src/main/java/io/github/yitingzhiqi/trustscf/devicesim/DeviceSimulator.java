@@ -1,5 +1,6 @@
 package io.github.yitingzhiqi.trustscf.devicesim;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.hivemq.client.mqtt.MqttClient;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
@@ -34,7 +35,9 @@ public final class DeviceSimulator implements AutoCloseable {
 
     private final SimulatorConfig config;
     private final DeviceStateStore state;
-    private final JsonMapper json = JsonMapper.builder().build();
+    static final JsonMapper JSON = JsonMapper.builder().withConfigOverride(TelemetryReading.class, config ->
+            config.setInclude(JsonInclude.Value.construct(JsonInclude.Include.NON_NULL,
+                    JsonInclude.Include.USE_DEFAULTS))).build();
     private final Clock clock;
     private final List<SimulatedDevice> devices = new ArrayList<>();
     private final AtomicLong published = new AtomicLong();
@@ -103,7 +106,7 @@ public final class DeviceSimulator implements AutoCloseable {
                 .connectTimeout(Duration.ofSeconds(5)).build()) {
             for (var device : devices) {
                 var uri = URI.create(config.ingestUrl() + "/api/iot/devices/" + device.id() + "/public-key");
-                var body = json.writeValueAsString(
+                var body = JSON.writeValueAsString(
                         java.util.Map.of("publicKey", DeviceSignatures.encodePublicKey(device.keys().publicKey())));
                 var response = http.send(HttpRequest.newBuilder(uri)
                         .header("Content-Type", "application/json")
@@ -121,7 +124,7 @@ public final class DeviceSimulator implements AutoCloseable {
         long round = 0;
         long nextAt = System.nanoTime();
         while (config.readings() == 0 || round < config.readings()) {
-            publishRound();
+            publishRound(config.endsTransportOnRound(round + 1));
             round++;
             nextAt += config.interval().toNanos();
             long sleep = nextAt - System.nanoTime();
@@ -138,11 +141,11 @@ public final class DeviceSimulator implements AutoCloseable {
      * sequence numbers are reserved and saved <em>before</em> publishing, so an interrupted run can
      * skip numbers but never reuse one that may already have reached iot-ingest.
      */
-    public void publishRound() {
+    private void publishRound(boolean transportEnd) {
         var readings = new ArrayList<TelemetryReading>(devices.size());
         for (var device : devices) {
             long seq = device.nextSeq().getAndIncrement();
-            readings.add(device.generator().next(seq, clock.instant()));
+            readings.add(device.generator().next(seq, clock.instant(), transportEnd));
             state.setNextSeq(device.id(), device.nextSeq().get());
         }
         try {
@@ -158,7 +161,7 @@ public final class DeviceSimulator implements AutoCloseable {
     }
 
     private CompletableFuture<?> publish(SimulatedDevice device, TelemetryReading reading) {
-        byte[] payload = json.writeValueAsBytes(reading);
+        byte[] payload = JSON.writeValueAsBytes(reading);
         var signature = DeviceSignatures.sign(device.keys().privateKey(), payload);
         return device.client().publishWith()
                 .topic(device.topic())

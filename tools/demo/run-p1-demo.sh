@@ -23,7 +23,7 @@ JAVA21_HOME=${JAVA21_HOME:-${JAVA_HOME:-}}
 IOT_ENV=dev
 BATCH=BATCH-00000                 # device-sim numbers batches BATCH-00000, BATCH-00001, ...; all devices go to the first
 DEVICES=${DEVICES:-3}
-READINGS=${READINGS:-90}          # one per second per device: spans at least one closed 1-minute window
+READINGS=${READINGS:-90}          # one per second per device: crosses at least one 1-minute boundary
 COMPOSE=(docker compose -f "$DEMO/compose.yml")
 
 PORT_LEDGER=18080 PORT_SCF=18081 PORT_RECONCILE=18082 PORT_INGEST=18083
@@ -184,7 +184,7 @@ PIDS+=("$FLINK_PID")
 info "Flink job started locally (1-minute windows instead of 10 so the demo is short)"
 rm -f "$WORK/device-sim-state.properties"
 "$JAVA25" -jar "$(jar_of tools/device-sim)" --env $IOT_ENV --devices "$DEVICES" --devices-per-batch "$DEVICES" \
-  --interval 1s --readings "$READINGS" --mqtt-host 127.0.0.1 --mqtt-port 11883 \
+  --interval 1s --readings "$READINGS" --transport-end --mqtt-host 127.0.0.1 --mqtt-port 11883 \
   --ingest-url "http://127.0.0.1:$PORT_INGEST" --state-file "$WORK/device-sim-state.properties" \
   > "$WORK/device-sim.log" 2>&1 || die "device simulator failed, see $WORK/device-sim.log"
 info "[A1] $((DEVICES * READINGS)) signed readings published over MQTT, verified and forwarded to Kafka by iot-ingest"
@@ -195,21 +195,37 @@ windows() {
              ifNull(tx_hash, '')
       FROM iot_batch_anchor FINAL WHERE batch_id = '$BATCH' ORDER BY window_start FORMAT TSV"
 }
+window_coverage() {
+  ch "SELECT sum(r.readings),
+             sumIf(r.readings, a.anchor_status = 'SUCCEEDED' AND a.leaf_count = r.readings)
+      FROM (
+          SELECT toStartOfInterval(event_time, INTERVAL 1 MINUTE) AS reading_window, count() AS readings
+          FROM iot_telemetry_raw FINAL WHERE batch_id = '$BATCH' GROUP BY reading_window
+      ) AS r
+      LEFT JOIN (
+          SELECT window_start, leaf_count, anchor_status
+          FROM iot_batch_anchor FINAL WHERE batch_id = '$BATCH'
+      ) AS a ON r.reading_window = a.window_start FORMAT TSV"
+}
+EXPECTED_READINGS=$((DEVICES * READINGS))
+EXPECTED_COVERAGE="$EXPECTED_READINGS"$'	'"$EXPECTED_READINGS"
+COVERAGE=
 for _ in $(seq 1 90); do
-  [[ -n "$(windows | awk -F'\t' '$9 == "SUCCEEDED"')" ]] && break
+  COVERAGE=$(window_coverage)
+  [[ "$COVERAGE" == "$EXPECTED_COVERAGE" ]] && break
   kill -0 "$FLINK_PID" 2>/dev/null || die "Flink job stopped, see $WORK/flink-job.log"
   sleep 2
 done
+[[ "$COVERAGE" == "$EXPECTED_COVERAGE" ]] ||
+  die "expected $EXPECTED_READINGS raw and anchored readings across all windows; got [$COVERAGE], see $WORK/flink-job.log"
 WINDOWS=$(windows)
-[[ -n "$(awk -F'\t' '$9 == "SUCCEEDED"' <<<"$WINDOWS")" ]] || die "no IoT window anchored, see $WORK/flink-job.log"
-info "[A2] Flink closed event-time windows, wrote the originals to S3 and anchored each Merkle root:"
+info "[A2] Flink closed all populated event-time windows, wrote the originals to S3 and anchored each Merkle root:"
 while IFS=$'\t' read -r b w leaves devices tmin tmax exc root status tx; do
   printf '       %s %s  %3s readings / %s devices  %s..%s C  excursions %s  root %.12s…  %s tx %.18s…\n' \
     "$b" "$w" "$leaves" "$devices" "$tmin" "$tmax" "$exc" "$root" "$status" "$tx"
 done <<<"$WINDOWS"
 WINDOW=$(awk -F'\t' '$9 == "SUCCEEDED" {print $2; exit}' <<<"$WINDOWS")
-RAW_COUNT=$(ch "SELECT count() FROM (SELECT event_id FROM iot_telemetry_raw FINAL WHERE batch_id = '$BATCH')")
-info "[A3] ClickHouse iot_telemetry_raw holds $RAW_COUNT readings so far of $BATCH for dashboards (T007)"
+info "[A3] ClickHouse iot_telemetry_raw holds all $EXPECTED_READINGS readings of $BATCH for dashboards (T007)"
 
 verify_window() {
   env "${S3_ENV[@]}" "$JAVA21" -cp "$ROOT/flink-jobs/target/flink-jobs-0.1.0-SNAPSHOT.jar:$ROOT/flink-jobs/target/verifier-lib/*" \

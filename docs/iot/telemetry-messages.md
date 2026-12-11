@@ -43,6 +43,7 @@ Kafka 主题名在 ADR-005 的 `trustscf.<领域>.<事件>` 前加环境前缀�
 | `humidity` | double | 相对湿度 % |
 | `latitude` / `longitude` | double | WGS-84 |
 | `battery` | double | 电量 % |
+| `transportEnd` | boolean，可选 | `true` 表示本设备在该批次运输中的最后一条读数，缺省等同 `false`。仅接受 JSON 布尔值，其他类型按 `malformed` 拒收 |
 
 ## 3. iot-ingest → Kafka
 
@@ -62,6 +63,7 @@ Kafka 主题名在 ADR-005 的 `trustscf.<领域>.<事件>` 前加环境前缀�
 
 - `eventId` = `deviceId:seq`，**消费者必须按它去重**：iot-ingest 只在去重窗口内、且 Redis 不丢键时保证不重复（残留窗口见 ADR-0011“后果”）。
 - `rawPayload` + `signature` + 设备公钥即可复核“这条数据确实是该设备发出的、未被改动”。T104 计算 Merkle 叶子时建议以 `rawPayload` 的原始字节为准，而不是重新序列化的 `reading`。
+- `transportEnd` 与其他字段一起签名，并沿用 `deviceId:seq` 去重。设备省略该字段时，Kafka 信封的 `reading` 也省略该字段。
 - 新增字段只加不改；不兼容的改动把 `schemaVersion` 加 1。
 
 ## 4. 处理结果与计数

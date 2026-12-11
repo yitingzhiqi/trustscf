@@ -41,6 +41,10 @@ public final class ReadingGenerator {
     }
 
     public TelemetryReading next(long seq, Instant ts) {
+        return next(seq, ts, false);
+    }
+
+    TelemetryReading next(long seq, Instant ts, boolean transportEnd) {
         if (excursionLeft == 0 && random.nextDouble() < EXCURSION_RATE) {
             excursionLeft = 10 + random.nextInt(31);
         }
@@ -54,7 +58,8 @@ public final class ReadingGenerator {
         lon += dLon;
         battery = Math.max(0.0, battery - 0.001);
         return new TelemetryReading(deviceId, batchId, seq, ts,
-                round(temperature, 2), round(humidity, 1), round(lat, 6), round(lon, 6), round(battery, 2));
+                round(temperature, 2), round(humidity, 1), round(lat, 6), round(lon, 6), round(battery, 2),
+                transportEnd ? Boolean.TRUE : null);
     }
 
     private double uniform(double low, double high) {

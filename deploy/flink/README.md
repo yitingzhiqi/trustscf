@@ -66,3 +66,17 @@ Flink only while part of the base group (for example Nacos and EMQX) is stopped,
     (P1 windows) needs JobManager HA or a stop-with-savepoint and `--fromSavepoint` restart.
 - `docker kill` does not trigger `restart: unless-stopped` (Docker treats it as a manual stop); a crash or OOM kill
   does.
+
+
+### Upgrading the IoT job to T113
+
+T113 changes the `TelemetryRecord` serializer schema and introduces new window trigger state. Compatibility
+with a pre-T113 savepoint is unverified. Stop the old job with a savepoint and retain it, together with the
+old job artifact, for rollback. If a restore with the new artifact fails, start T113 without that savepoint
+using a fresh Kafka consumer group and replay the retained topic from its earliest available offsets
+(the job falls back to earliest when the group has no committed offsets). Check that Kafka retention covers the unfinished
+windows before switching. A restart from committed offsets alone can omit the old job's buffered readings.
+
+Replaying completed windows uses the existing S3 and ledger idempotency checks. If replay computes different
+bytes for an existing window, the job records `OBJECT_CONFLICT` and preserves the existing original and root.
+This development job has no production restore requirement for pre-T113 state.
