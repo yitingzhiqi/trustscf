@@ -51,3 +51,19 @@ curl -s localhost:8080/api/risk-agent/tools   # 模型能用哪些工具、各�
 ```
 
 `src/test/.../learning/HandRolledToolLoop.java` 是约 100 行的手写工具循环，可和 Spring AI 版对照着读。
+
+## 提示词注入防护（T305，ADR-0020）
+
+每个工具结果进模型前都经过 `PromptInjectionGuard`（`ToolRegistry` 固定套上，不能配置关掉）：
+
+- 删除不可见字符（零宽、双向控制、Unicode 标签字符），把 `<|im_start|>`、`[INST]`、`</tool_response>` 等对话模板标记换成 `[removed token]`；
+- 识别五类注入写法（忽略指令、角色改写、伪系统提示、对助手下命令、要求隐瞒）；命中时结果变成 `{"securityNotice", "signals", "data"}`，数据原样保留，提示模型这是数据、照常完成任务并向用户指出；
+- 命中时打一行 WARN（工具名、信号、结果哈希），不打原文。
+
+注入用例在 `src/test/resources/injection/cases.json`。真实模型复跑：
+
+```bash
+./mvnw -pl services/risk-agent verify -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dit.test=PromptInjectionLiveIT -Dtrustscf.ai.live=true   # 结果写到 target/injection-live-report.txt
+```
+

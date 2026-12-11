@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.riskagent.tool;
 
 import io.github.yitingzhiqi.trustscf.common.ai.AgentTools;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolSpec;
+import io.github.yitingzhiqi.trustscf.riskagent.guard.PromptInjectionGuard;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +24,7 @@ import org.springframework.util.ReflectionUtils;
  * </ol>
  *
  * Any violation stops the service from starting, so a misconfiguration can never widen what the model may do.
+ * Every tool's result then passes {@link PromptInjectionGuard} before the model reads it (T305).
  */
 public final class ToolRegistry {
 
@@ -60,7 +62,9 @@ public final class ToolRegistry {
                         + " the model without human confirmation (ADR-0008, T303)");
             }
         }
-        this.tools = AgentTools.fromAnnotated(beans.toArray()).only(allowed);
+        // Every result is screened before the model reads it (T305): not configurable, so it cannot be left out.
+        this.tools = AgentTools.fromAnnotated(beans.toArray()).only(allowed)
+                .withResultFilter(new PromptInjectionGuard());
         List<OfferedTool> list = new ArrayList<>();
         for (ToolSpec spec : tools.specs()) {
             list.add(new OfferedTool(spec.name(), spec.description(), levels.get(spec.name())));
