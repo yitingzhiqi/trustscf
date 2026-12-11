@@ -30,8 +30,10 @@ final class ProxyController {
     private final ProxyService proxy;
     private final JsonMapper json;
     private final int bodyLimit;
+    private final CallerRateLimits rateLimits;
 
-    ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties) {
+    ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties, CallerRateLimits rateLimits) {
+        this.rateLimits = rateLimits;
         this.proxy = proxy;
         this.json = json;
         this.bodyLimit = Math.toIntExact(properties.maxRequestBody().toBytes());
@@ -62,6 +64,9 @@ final class ProxyController {
         String model = null;
         int status = 500;
         JsonNode usage = null;
+        String rateLimit = rateLimits.initialStatus();
+        long chargedTokens = 0;
+        boolean usageMissing = false;
         ProxyService.Result result = null;
         ModelTarget served = null;
         response.setIntHeader(ATTEMPTS, 0);
@@ -75,6 +80,17 @@ final class ProxyController {
             if (body.path("stream").isBoolean() && body.path("stream").booleanValue()) {
                 throw GatewayError.invalid("stream_unsupported", "Streaming is not supported");
             }
+            var decision = rateLimits.check(caller);
+            rateLimit = decision.status();
+            if (decision.rejected()) {
+                response.setIntHeader("X-RateLimit-Limit-Requests", decision.requestLimit());
+                response.setIntHeader("X-RateLimit-Remaining-Requests", decision.remainingRequests());
+                response.setIntHeader("X-RateLimit-Remaining-Tokens", decision.remainingTokens());
+                String message = rateLimit.equals("quota_exceeded")
+                        ? "Daily token quota exceeded" : "Request rate limit exceeded";
+                throw new GatewayError(429, "rate_limit_error", rateLimit, message,
+                        Long.toString(decision.retryAfter()));
+            }
             result = proxy.route(endpoint, caller, route, body, json);
             var outcome = result.outcome();
             served = outcome.target();
@@ -86,6 +102,11 @@ final class ProxyController {
             ProxyService.Reply reply = outcome.reply();
             status = reply.status();
             usage = usage(reply.body());
+            if (status / 100 == 2) {
+                Long tokens = usageTokens(usage);
+                usageMissing = tokens == null;
+                chargedTokens = rateLimits.charge(decision, usageMissing ? 0 : tokens);
+            }
             response.setStatus(status);
             if (reply.contentType() != null) {
                 response.setHeader(HttpHeaders.CONTENT_TYPE, reply.contentType());
@@ -111,6 +132,9 @@ final class ProxyController {
                     .addKeyValue("servedModel", served == null ? null : served.model())
                     .addKeyValue("attempts", result == null ? 0 : result.attempts())
                     .addKeyValue("fallbackReasons", result == null ? List.of() : result.fallbackReasons())
+                    .addKeyValue("rateLimit", rateLimit)
+                    .addKeyValue("chargedTokens", chargedTokens)
+                    .addKeyValue("usageMissing", usageMissing)
                     .addKeyValue("latencyMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             token(event, usage, "prompt_tokens", "promptTokens");
             token(event, usage, "completion_tokens", "completionTokens");
@@ -181,6 +205,30 @@ final class ProxyController {
         } catch (JacksonException ignored) {
             return null;
         }
+    }
+
+    private static Long usageTokens(JsonNode usage) {
+        if (usage == null) {
+            return null;
+        }
+        Long total = tokenCount(usage.path("total_tokens"));
+        if (total != null) {
+            return total;
+        }
+        Long prompt = tokenCount(usage.path("prompt_tokens"));
+        Long completion = tokenCount(usage.path("completion_tokens"));
+        if (prompt == null) {
+            return completion;
+        }
+        if (completion == null) {
+            return prompt;
+        }
+        return prompt <= Long.MAX_VALUE - completion ? prompt + completion : null;
+    }
+
+    private static Long tokenCount(JsonNode node) {
+        return node.isIntegralNumber() && node.canConvertToLong() && node.longValue() >= 0
+                ? node.longValue() : null;
     }
 
     private static void token(LoggingEventBuilder event, JsonNode usage, String field, String key) {

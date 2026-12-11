@@ -11,6 +11,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -370,7 +371,8 @@ class ProxyRoutingTest {
         var properties = new GatewayProperties(Duration.ofSeconds(1), Duration.ofMillis(500), DataSize.ofKilobytes(2),
                 DataSize.ofKilobytes(1), qwen, deepseek, openai, enabled, List.of(routes), settings);
         return MockMvcBuilders.standaloneSetup(
-                new ProxyController(new ProxyService(properties), FakeUpstream.JSON, properties)).build();
+                new ProxyController(new ProxyService(properties), FakeUpstream.JSON, properties,
+                        new CallerRateLimits(RateLimitSettings.disabled(), null, Clock.systemUTC()))).build();
     }
 
     private static ResultActions send(MockMvc mvc, String path, String body, String caller) throws Exception {
