@@ -1,26 +1,24 @@
 package io.github.yitingzhiqi.trustscf.riskagent.tool;
 
-import io.github.yitingzhiqi.trustscf.common.ai.AgentToolException;
+import static io.github.yitingzhiqi.trustscf.riskagent.tool.ToolCalls.call;
+import static io.github.yitingzhiqi.trustscf.riskagent.tool.ToolCalls.numericId;
+
 import io.github.yitingzhiqi.trustscf.riskagent.scf.ScfCoreApi;
-import java.util.regex.Pattern;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClientException;
-import org.springframework.web.client.RestClientResponseException;
 
 /**
- * Read-only tools over scf-core. T301 has one, enough to prove the loop end to end; T302 adds orders,
- * financings and the other services.
+ * Read-only tools over scf-core: the order (and its shipment batch), the goods receipt with the receivable it
+ * created, the receivable, and one financing. scf-core authorises them by the {@code RISK_AGENT} role (T112).
  *
- * <p>Failures become {@link AgentToolException} with a short text the model may read and act on ("not
- * found", "try later"); scf-core's addresses and response bodies never reach the model.
+ * <p>Failures become {@link io.github.yitingzhiqi.trustscf.common.ai.AgentToolException} with a short text the
+ * model may read and act on ("not found", "try later"); scf-core's addresses and response bodies never reach it.
  */
 @Component
 public class ScfCoreTools implements RiskTool {
 
-    /** scf-core ids are 64-bit snowflake numbers; anything else is the model's mistake, not a lookup. */
-    private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,18}");
+    private static final String SERVICE = "scf-core";
 
     private final ScfCoreApi scf;
 
@@ -34,24 +32,39 @@ public class ScfCoreTools implements RiskTool {
     @ToolAccess(AccessLevel.READ_ONLY)
     public ScfCoreApi.ReceivableView getReceivable(
             @ToolParam(description = "应收账款 id，十进制数字字符串，例如 \"712345678901234567\"") String receivableId) {
-        if (receivableId == null || !ID.matcher(receivableId.trim()).matches()) {
-            throw new AgentToolException("receivableId must be a decimal number string");
-        }
-        String id = receivableId.trim();
-        try {
-            ScfCoreApi.ReceivableView view = scf.receivable(id);
-            if (view == null) {
-                throw new AgentToolException("scf-core is temporarily unavailable; try later");
-            }
-            return view;
-        } catch (RestClientResponseException e) {
-            throw switch (e.getStatusCode().value()) {
-                case 404 -> new AgentToolException("receivable " + id + " not found", e);
-                case 401, 403 -> new AgentToolException("the risk agent may not read receivable " + id, e);
-                default -> new AgentToolException("scf-core is temporarily unavailable; try later", e);
-            };
-        } catch (RestClientException e) {
-            throw new AgentToolException("scf-core is temporarily unavailable; try later", e);
-        }
+        String id = numericId("receivableId", receivableId);
+        return call(SERVICE, "receivable " + id, () -> scf.receivable(id));
+    }
+
+    @Tool(name = "getOrder", description = "按订单 id 查询采购订单：编号、发货批次号 batchNo（用来查该批货物的温度、"
+            + "存证和对账）、买方、供应商、货品、数量、单价、账期天数、状态和发货时间。")
+    @ToolAccess(AccessLevel.READ_ONLY)
+    public ScfCoreApi.OrderView getOrder(
+            @ToolParam(description = "订单 id，十进制数字字符串，例如应收里的 orderId") String orderId) {
+        String id = numericId("orderId", orderId);
+        return call(SERVICE, "order " + id, () -> scf.order(id));
+    }
+
+    @Tool(name = "getGoodsReceipt", description = "按订单 id 查询收货单：实收数量、收货金额、收货时间，以及收货时"
+            + "生成的那笔应收。订单还没收货时返回未找到。")
+    @ToolAccess(AccessLevel.READ_ONLY)
+    public ScfCoreApi.ReceiptView getGoodsReceipt(
+            @ToolParam(description = "订单 id，十进制数字字符串") String orderId) {
+        String id = numericId("orderId", orderId);
+        return call(SERVICE, "goods receipt of order " + id, () -> scf.receipt(id));
+    }
+
+    @Tool(name = "getFinancing", description = "查询一笔应收下的一笔融资申请：编号、申请金额、状态（REQUESTED 待审批、"
+            + "APPROVED 已批准、PENDING_CONFIRMATION 待人工确认放款、DISBURSED 已放款、SETTLED 已结清、REJECTED 已拒绝）"
+            + "和时间。"
+            + "需要应收 id 和融资 id 两个参数。")
+    @ToolAccess(AccessLevel.READ_ONLY)
+    public ScfCoreApi.FinancingView getFinancing(
+            @ToolParam(description = "应收账款 id，十进制数字字符串") String receivableId,
+            @ToolParam(description = "融资 id，十进制数字字符串") String financingId) {
+        String receivable = numericId("receivableId", receivableId);
+        String financing = numericId("financingId", financingId);
+        return call(SERVICE, "financing " + financing + " of receivable " + receivable,
+                () -> scf.financing(receivable, financing));
     }
 }

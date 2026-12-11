@@ -24,6 +24,11 @@
       <groupId>io.github.yitingzhiqi.trustscf</groupId>
       <artifactId>common-ai</artifactId>
     </dependency>
+    <!-- Contract types only: the shipment batch number rule shared by scf-core, IoT and reconcile (T111). -->
+    <dependency>
+      <groupId>io.github.yitingzhiqi.trustscf</groupId>
+      <artifactId>scf-core-api</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.springframework.boot</groupId>

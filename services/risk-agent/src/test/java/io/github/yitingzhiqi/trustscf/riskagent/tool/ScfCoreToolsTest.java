@@ -7,15 +7,9 @@ import io.github.yitingzhiqi.trustscf.common.ai.AgentToolException;
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp;
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp.Reply;
 import io.github.yitingzhiqi.trustscf.riskagent.scf.ScfCoreApi;
-import java.net.http.HttpClient;
-import java.time.Duration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.support.RestClientAdapter;
-import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 
 /** How scf-core answers become what the model sees. */
 class ScfCoreToolsTest {
@@ -26,11 +20,7 @@ class ScfCoreToolsTest {
     @BeforeEach
     void setUp() {
         scf = new FakeHttp();
-        var factory = new JdkClientHttpRequestFactory(HttpClient.newHttpClient());
-        factory.setReadTimeout(Duration.ofSeconds(2));
-        RestClient client = RestClient.builder().baseUrl(scf.url("")).requestFactory(factory).build();
-        tools = new ScfCoreTools(HttpServiceProxyFactory.builderFor(RestClientAdapter.create(client)).build()
-                .createClient(ScfCoreApi.class));
+        tools = new ScfCoreTools(TestClients.proxy(ScfCoreApi.class, scf));
     }
 
     @AfterEach
@@ -75,5 +65,64 @@ class ScfCoreToolsTest {
         scf.close();
         assertThatThrownBy(() -> tools.getReceivable("1")).isInstanceOf(AgentToolException.class)
                 .hasMessage("scf-core is temporarily unavailable; try later");
+    }
+
+    @Test
+    void readsTheOrderWithItsBatch() {
+        scf.then(Reply.ok("""
+                {"id":"41","orderNo":"PO-41","batchNo":"BATCH-001","buyerId":"BUYER:001","supplierId":"SUPPLIER:001",
+                 "sku":"FRUIT-CHERRY","quantity":100,"unitPrice":1000.00,"currency":"CNY","paymentTermDays":90,
+                 "status":"RECEIVED","version":3,"shippedAt":"2026-12-01T00:00:00Z","createdAt":"2026-11-30T00:00:00Z"}
+                """));
+
+        ScfCoreApi.OrderView order = tools.getOrder("41");
+
+        assertThat(order.batchNo()).isEqualTo("BATCH-001");
+        assertThat(order.status()).isEqualTo("RECEIVED");
+        assertThat(scf.requests().getFirst().path()).isEqualTo("/api/scf/orders/41");
+    }
+
+    @Test
+    void readsTheGoodsReceiptAndItsReceivable() {
+        scf.then(Reply.ok("""
+                {"id":"43","orderId":"41","receivedQuantity":98,"amount":98000.00,"receivedAt":"2026-12-03T00:00:00Z",
+                 "receivable":%s}
+                """.formatted(FakeHttp.RECEIVABLE_42)));
+
+        ScfCoreApi.ReceiptView receipt = tools.getGoodsReceipt("41");
+
+        assertThat(receipt.receivedQuantity()).isEqualTo(98);
+        assertThat(receipt.receivable().receivableNo()).isEqualTo("AR-2026-0042");
+        assertThat(scf.requests().getFirst().path()).isEqualTo("/api/scf/orders/41/receipt");
+    }
+
+    @Test
+    void readsOneFinancingOfAReceivable() {
+        scf.then(Reply.ok("""
+                {"id":"77","financingNo":"FIN-77","receivableId":"42","applicationRef":"APP-1","amount":80000.00,
+                 "status":"REQUESTED","createdAt":"2026-12-04T00:00:00Z","updatedAt":"2026-12-04T00:00:00Z"}
+                """)).then(new Reply(404, "{}"));
+
+        assertThat(tools.getFinancing("42", "77").status()).isEqualTo("REQUESTED");
+        assertThat(scf.requests().getFirst().path()).isEqualTo("/api/scf/receivables/42/financings/77");
+        assertThatThrownBy(() -> tools.getFinancing("42", "78")).hasMessage("financing 78 of receivable 42 not found");
+    }
+
+    @Test
+    void everyIdIsCheckedBeforeAnyRequest() {
+        assertThatThrownBy(() -> tools.getOrder("41/receipt")).hasMessage("orderId must be a decimal number string");
+        assertThatThrownBy(() -> tools.getGoodsReceipt("x")).hasMessage("orderId must be a decimal number string");
+        assertThatThrownBy(() -> tools.getFinancing("42", "../approval"))
+                .hasMessage("financingId must be a decimal number string");
+        assertThatThrownBy(() -> tools.getFinancing(null, "1"))
+                .hasMessage("receivableId must be a decimal number string");
+        assertThat(scf.requests()).isEmpty();
+    }
+
+    @Test
+    void anOrderNotYetReceivedHasNoReceipt() {
+        scf.then(new Reply(404, "{\"detail\":\"This order has no goods receipt\"}"));
+        assertThatThrownBy(() -> tools.getGoodsReceipt("41")).isInstanceOf(AgentToolException.class)
+                .hasMessage("goods receipt of order 41 not found");
     }
 }

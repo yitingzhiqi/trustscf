@@ -17,7 +17,23 @@ import java.util.function.Function;
 /** A local HTTP server standing in for a model vendor or scf-core: records requests, replays scripted answers. */
 public final class FakeHttp implements AutoCloseable {
 
-    public record Recorded(String method, String path, Map<String, List<String>> headers, String body) {
+    /** @param query the raw (still encoded) query string, or {@code null} */
+    public record Recorded(String method, String path, Map<String, List<String>> headers, String body, String query) {
+        /** The decoded value of one query parameter, or {@code null}. */
+        public String param(String name) {
+            if (query == null) {
+                return null;
+            }
+            for (String pair : query.split("&")) {
+                int eq = pair.indexOf('=');
+                String key = java.net.URLDecoder.decode(eq < 0 ? pair : pair.substring(0, eq), StandardCharsets.UTF_8);
+                if (key.equals(name)) {
+                    return eq < 0 ? "" : java.net.URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+                }
+            }
+            return null;
+        }
+
         public String header(String name) {
             for (var e : headers.entrySet()) {
                 if (e.getKey().equalsIgnoreCase(name)) {
@@ -49,7 +65,8 @@ public final class FakeHttp implements AutoCloseable {
         server.createContext("/", exchange -> {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             Recorded rec = new Recorded(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
-                    Map.copyOf(exchange.getRequestHeaders()), body);
+                    Map.copyOf(exchange.getRequestHeaders()), body,
+                    exchange.getRequestURI().getRawQuery());
             requests.add(rec);
             Function<Recorded, Reply> next = script.pollFirst();
             Reply reply = (next != null ? next : fallback).apply(rec);

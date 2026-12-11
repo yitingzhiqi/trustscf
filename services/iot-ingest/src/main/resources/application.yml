@@ -27,6 +27,13 @@ spring:
 trustscf:
   iot:
     env: ${TRUSTSCF_ENV:dev}
+    # Batch-window query (T302): reads flink-jobs' iot_batch_anchor with a read-only account (ADR-0008).
+    # Optional; without the URL ingestion works and GET /api/iot/batches/{id}/windows answers 503.
+    query:
+      clickhouse-url: ${TRUSTSCF_IOT_QUERY_CLICKHOUSE_URL:}
+      database: ${TRUSTSCF_IOT_QUERY_CLICKHOUSE_DATABASE:trustscf}
+      username: ${TRUSTSCF_IOT_QUERY_CLICKHOUSE_USER:iot_query_ro}
+      password: ${TRUSTSCF_IOT_QUERY_CLICKHOUSE_PASSWORD:}
     mqtt:
       # MQTT client ids are broker-wide: env prefix so dev and CI sharing one EMQX (even on one
       # host) never take over each other's session; the host part stays stable per instance.
