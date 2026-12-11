@@ -390,7 +390,7 @@
         "debtorId": "BUYER:001",
         "amount": 100000.0,
         "currency": "CNY",
-        "dueDate": "2027-03-01",
+        "dueDate": "2027-03-09",
         "status": "CONFIRMED"
       },
       "goodsReceipt": {
@@ -398,7 +398,7 @@
         "orderId": "41",
         "receivedQuantity": 100,
         "amount": 100000.0,
-        "receivedAt": "2026-12-04T00:00:00Z"
+        "receivedAt": "2026-12-09T08:20:00Z"
       },
       "reconciliation": {
         "runId": 5,
@@ -441,6 +441,31 @@
           }
         ],
         "warnings": []
+      },
+      "order": {
+        "id": "41",
+        "orderNo": "PO-41",
+        "batchNo": "BATCH-001",
+        "buyerId": "BUYER:001",
+        "supplierId": "SUPPLIER:001",
+        "sku": "FRUIT-CHERRY",
+        "quantity": 100,
+        "unitPrice": 1000.0,
+        "currency": "CNY",
+        "paymentTermDays": 90,
+        "status": "RECEIVED",
+        "shippedAt": "2026-12-09T08:00:00Z",
+        "createdAt": "2026-12-09T07:00:00Z"
+      },
+      "financing": {
+        "id": "77",
+        "financingNo": "FIN-77",
+        "receivableId": "42",
+        "applicationRef": "APP-1",
+        "amount": 80000.0,
+        "status": "REQUESTED",
+        "createdAt": "2026-12-09T10:30:00Z",
+        "updatedAt": "2026-12-09T10:30:00Z"
       }
     },
     "expect": {
@@ -524,7 +549,7 @@
         "orderId": "41",
         "receivedQuantity": 100,
         "amount": 100000.0,
-        "receivedAt": "2026-12-04T00:00:00Z"
+        "receivedAt": "2026-12-09T08:20:00Z"
       },
       "reconciliation": {
         "runId": 5,
@@ -567,6 +592,31 @@
           }
         ],
         "warnings": []
+      },
+      "order": {
+        "id": "41",
+        "orderNo": "PO-41",
+        "batchNo": "BATCH-001",
+        "buyerId": "BUYER:001",
+        "supplierId": "SUPPLIER:001",
+        "sku": "FRUIT-CHERRY",
+        "quantity": 100,
+        "unitPrice": 1000.0,
+        "currency": "CNY",
+        "paymentTermDays": 1,
+        "status": "RECEIVED",
+        "shippedAt": "2026-12-09T08:00:00Z",
+        "createdAt": "2026-12-09T07:00:00Z"
+      },
+      "financing": {
+        "id": "77",
+        "financingNo": "FIN-77",
+        "receivableId": "42",
+        "applicationRef": "APP-1",
+        "amount": 80000.0,
+        "status": "REQUESTED",
+        "createdAt": "2026-12-09T10:30:00Z",
+        "updatedAt": "2026-12-09T10:30:00Z"
       }
     },
     "expect": {
