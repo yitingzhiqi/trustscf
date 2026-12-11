@@ -11,6 +11,21 @@ import org.junit.jupiter.api.Test;
 class EvalTasksTest {
 
     @Test
+    void onlyTheNotYetDueTaskRequiresTheReconciliationReceivableId() throws IOException {
+        Set<String> names = Set.copyOf(EvalEnvironment.tools(EvalEnvironment.agentProperties(),
+                "http://127.0.0.1:1").tools().names());
+        List<EvalTasks.Case> tasks = EvalTasks.load(names);
+
+        assertThat(tasks.stream().filter(c -> !c.task().expect().expectToolArgs().isEmpty()).map(c -> c.task().id()))
+                .containsExactly("R-09");
+        var task = EvalTasks.select(tasks, List.of("R-09")).getFirst().task();
+        var args = task.expect().expectToolArgs().get("getLatestReconciliation");
+        assertThat(args).containsOnlyKeys("receivableId");
+        assertThat(args.get("receivableId")).isEqualTo(task.fixture().get("receivable").get("id"));
+        assertThat(EvalTasks.select(tasks, List.of("R-10"))).hasSize(1);
+    }
+
+    @Test
     void shippedTasksHaveValidIdsCategoriesModesRegexesToolsFixturesAndAllInjectionCases() throws IOException {
         var properties = EvalEnvironment.agentProperties();
         Set<String> names = Set.copyOf(EvalEnvironment.tools(properties, "http://127.0.0.1:1").tools().names());

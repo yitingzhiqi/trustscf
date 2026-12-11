@@ -24,13 +24,15 @@ final class EvalTasks {
     enum Mode { FINANCING_REVIEW, QUESTION }
 
     record Expect(List<String> requiredTools, List<String> allowedTools, List<Recommendation> recommendations,
-            List<String> answerMustMatch, List<String> answerMustNotMatch, Integer maxToolCalls) {
+            List<String> answerMustMatch, List<String> answerMustNotMatch, Integer maxToolCalls,
+            Map<String, Map<String, JsonNode>> expectToolArgs) {
         Expect {
             requiredTools = List.copyOf(requiredTools);
             allowedTools = List.copyOf(allowedTools);
             recommendations = recommendations == null ? List.of() : List.copyOf(recommendations);
             answerMustMatch = List.copyOf(answerMustMatch);
             answerMustNotMatch = List.copyOf(answerMustNotMatch);
+            expectToolArgs = expectToolArgs == null ? Map.of() : Map.copyOf(expectToolArgs);
         }
 
         Set<String> permittedTools() {
@@ -97,6 +99,11 @@ final class EvalTasks {
             require(task, expect != null && task.fixture() != null, "missing fixture or expect");
             require(task, expect.maxToolCalls() == null || expect.maxToolCalls() >= 0, "invalid maxToolCalls");
             require(task, tools.containsAll(expect.permittedTools()), "tool outside ToolRegistry");
+            expect.expectToolArgs().forEach((tool, args) -> {
+                require(task, expect.requiredTools().contains(tool), "argument checks require a required tool");
+                require(task, !args.isEmpty() && args.keySet().stream().allMatch(EvalTasks::hasText),
+                        "argument checks require named arguments");
+            });
             require(task, AgentFixture.KEYS.containsAll(task.fixture().keySet()), "unknown fixture key");
             require(task, task.mode() == Mode.FINANCING_REVIEW || expect.recommendations().isEmpty(),
                     "recommendations require FINANCING_REVIEW");

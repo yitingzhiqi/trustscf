@@ -48,6 +48,9 @@ public class FinancingReviewService {
              "summary":"一段中文结论","reasons":["理由，最重要的在前，最多 5 条"],
              "evidence":[{"tool":"工具名","field":"工具结果里的字段名","value":"该字段的原值"}]}
             要求：每条依据的 value 只写一个数字或一段文字（不要数组或对象），必须原样抄自该工具本次返回的结果，最多 8 条；
+            查对账时，把本次应收账款的 id 作为 receivableId 传给 getLatestReconciliation。
+            MISSING_PAYMENT 的 paymentDue 为 NOT_YET_DUE 时，未付款是应收未到期的正常状态，不算风险，也不能单独作为 MANUAL_REVIEW 的理由。
+            OVERDUE 视为风险，UNKNOWN 按事实不足处理。
             事实不足、工具查询失败或数据互相矛盾时给 MANUAL_REVIEW，并在理由里说明缺什么。
             """;
 

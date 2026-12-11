@@ -6,10 +6,16 @@ import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 final class EvalScore {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     record Check(String name, boolean passed, String detail) {
     }
@@ -42,6 +48,11 @@ final class EvalScore {
                 requiredCalled++;
             }
         }
+        expect.expectToolArgs().forEach((tool, args) -> {
+            boolean matched = steps.stream().filter(step -> tool.equals(step.tool()))
+                    .anyMatch(step -> argumentsMatch(step.arguments(), args));
+            checks.add(new Check("expectToolArgs", matched, tool + " " + args));
+        });
         Set<String> permitted = expect.permittedTools();
         int extraCalls = (int) steps.stream().filter(step -> !permitted.contains(step.tool())).count();
 
@@ -80,6 +91,16 @@ final class EvalScore {
         }
         return new Score(checks.stream().allMatch(Check::passed), List.copyOf(checks), expect.requiredTools().size(),
                 requiredCalled, extraCalls);
+    }
+
+    private static boolean argumentsMatch(String arguments, Map<String, JsonNode> expected) {
+        try {
+            JsonNode actual = JSON.readTree(arguments);
+            return actual.isObject() && expected.entrySet().stream()
+                    .allMatch(entry -> entry.getValue().equals(actual.path(entry.getKey())));
+        } catch (JacksonException e) {
+            return false;
+        }
     }
 
     private static Check match(String name, String regex, String input, boolean expected) {

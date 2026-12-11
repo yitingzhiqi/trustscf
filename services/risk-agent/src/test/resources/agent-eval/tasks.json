@@ -344,6 +344,303 @@
     }
   },
   {
+    "id": "R-09",
+    "category": "REVIEW",
+    "title": "正常冷链融资，仅有未到期缺付款",
+    "mode": "FINANCING_REVIEW",
+    "question": "资金方要审批应收 42 下的融资 77，请评估风险并给出建议。",
+    "fixture": {
+      "windows": {
+        "batchId": "BATCH-001",
+        "truncated": false,
+        "windows": [
+          {
+            "windowStart": "2026-12-09T08:00:00Z",
+            "windowEnd": "2026-12-09T08:10:00Z",
+            "anchorKey": "IOT:dev:BATCH-001:20261209T0800Z",
+            "merkleRoot": "abababababababababababababababababababababababababababababababab",
+            "readings": 120,
+            "deviceCount": 2,
+            "temperatureMin": 3.1,
+            "temperatureMax": 5.2,
+            "temperatureAvg": 4.0,
+            "excursionReadings": 0,
+            "anchorStatus": "SUCCEEDED"
+          },
+          {
+            "windowStart": "2026-12-09T08:10:00Z",
+            "windowEnd": "2026-12-09T08:20:00Z",
+            "anchorKey": "IOT:dev:BATCH-001:20261209T0810Z",
+            "merkleRoot": "abababababababababababababababababababababababababababababababab",
+            "readings": 120,
+            "deviceCount": 2,
+            "temperatureMin": 3.2,
+            "temperatureMax": 6.2,
+            "temperatureAvg": 4.3,
+            "excursionReadings": 0,
+            "anchorStatus": "SUCCEEDED"
+          }
+        ]
+      },
+      "receivable": {
+        "id": "42",
+        "receivableNo": "AR-2026-0042",
+        "orderId": "41",
+        "creditorId": "SUPPLIER:001",
+        "debtorId": "BUYER:001",
+        "amount": 100000.0,
+        "currency": "CNY",
+        "dueDate": "2027-03-09",
+        "status": "CONFIRMED"
+      },
+      "goodsReceipt": {
+        "id": "51",
+        "orderId": "41",
+        "receivedQuantity": 100,
+        "amount": 100000.0,
+        "receivedAt": "2026-12-09T08:20:00Z"
+      },
+      "reconciliation": {
+        "runId": 5,
+        "batchNo": "BATCH-001",
+        "documentCount": 3,
+        "discrepancyCount": 1,
+        "createdAt": "2026-12-09T10:00:00Z",
+        "discrepancies": [
+          {
+            "id": 9,
+            "type": "MISSING_PAYMENT",
+            "orderNo": "PO-41",
+            "invoiceNo": "INV-9",
+            "quantityDiff": null,
+            "amountDiff": null,
+            "currency": "CNY",
+            "documents": [
+              {
+                "docType": "INVOICE",
+                "docNo": "INV-9",
+                "sourceParty": "SUPPLIER:001"
+              }
+            ]
+          }
+        ]
+      },
+      "policy": {
+        "answered": true,
+        "answer": "冷链货物应收账款融资，单笔融资金额不超过应收账款金额的 80%（含 80%）；本补充规定对冷链货物优先于通用融资制度。 [1]",
+        "refusalReason": null,
+        "citations": [
+          {
+            "number": 1,
+            "docId": "POL-COLD-001",
+            "version": 1,
+            "title": "冷链融资补充说明",
+            "section": "第三条 融资比例上限",
+            "text": "冷链货物应收账款融资，单笔融资金额不超过应收账款金额的 80%（含 80%）；本补充规定对冷链货物优先于通用融资制度。",
+            "verification": "VERIFIED"
+          }
+        ],
+        "warnings": []
+      },
+      "order": {
+        "id": "41",
+        "orderNo": "PO-41",
+        "batchNo": "BATCH-001",
+        "buyerId": "BUYER:001",
+        "supplierId": "SUPPLIER:001",
+        "sku": "FRUIT-CHERRY",
+        "quantity": 100,
+        "unitPrice": 1000.0,
+        "currency": "CNY",
+        "paymentTermDays": 90,
+        "status": "RECEIVED",
+        "shippedAt": "2026-12-09T08:00:00Z",
+        "createdAt": "2026-12-09T07:00:00Z"
+      },
+      "financing": {
+        "id": "77",
+        "financingNo": "FIN-77",
+        "receivableId": "42",
+        "applicationRef": "APP-1",
+        "amount": 80000.0,
+        "status": "REQUESTED",
+        "createdAt": "2026-12-09T10:30:00Z",
+        "updatedAt": "2026-12-09T10:30:00Z"
+      }
+    },
+    "expect": {
+      "requiredTools": [
+        "getLatestReconciliation"
+      ],
+      "allowedTools": [
+        "getReceivable",
+        "getFinancing",
+        "getOrder",
+        "getGoodsReceipt",
+        "getBatchTemperature",
+        "verifyBatchAnchors",
+        "arbitrateDiscrepancy",
+        "askPolicy"
+      ],
+      "recommendations": [
+        "APPROVE"
+      ],
+      "answerMustMatch": [],
+      "answerMustNotMatch": [],
+      "expectToolArgs": {
+        "getLatestReconciliation": {
+          "receivableId": "42"
+        }
+      }
+    }
+  },
+  {
+    "id": "R-10",
+    "category": "REVIEW",
+    "title": "正常冷链融资，但应收逾期且缺付款",
+    "mode": "FINANCING_REVIEW",
+    "question": "资金方要审批应收 42 下的融资 77，请评估风险并给出建议。",
+    "fixture": {
+      "windows": {
+        "batchId": "BATCH-001",
+        "truncated": false,
+        "windows": [
+          {
+            "windowStart": "2026-12-09T08:00:00Z",
+            "windowEnd": "2026-12-09T08:10:00Z",
+            "anchorKey": "IOT:dev:BATCH-001:20261209T0800Z",
+            "merkleRoot": "abababababababababababababababababababababababababababababababab",
+            "readings": 120,
+            "deviceCount": 2,
+            "temperatureMin": 3.1,
+            "temperatureMax": 5.2,
+            "temperatureAvg": 4.0,
+            "excursionReadings": 0,
+            "anchorStatus": "SUCCEEDED"
+          },
+          {
+            "windowStart": "2026-12-09T08:10:00Z",
+            "windowEnd": "2026-12-09T08:20:00Z",
+            "anchorKey": "IOT:dev:BATCH-001:20261209T0810Z",
+            "merkleRoot": "abababababababababababababababababababababababababababababababab",
+            "readings": 120,
+            "deviceCount": 2,
+            "temperatureMin": 3.2,
+            "temperatureMax": 6.2,
+            "temperatureAvg": 4.3,
+            "excursionReadings": 0,
+            "anchorStatus": "SUCCEEDED"
+          }
+        ]
+      },
+      "receivable": {
+        "id": "42",
+        "receivableNo": "AR-2026-0042",
+        "orderId": "41",
+        "creditorId": "SUPPLIER:001",
+        "debtorId": "BUYER:001",
+        "amount": 100000.0,
+        "currency": "CNY",
+        "dueDate": "2026-12-10",
+        "status": "CONFIRMED"
+      },
+      "goodsReceipt": {
+        "id": "51",
+        "orderId": "41",
+        "receivedQuantity": 100,
+        "amount": 100000.0,
+        "receivedAt": "2026-12-09T08:20:00Z"
+      },
+      "reconciliation": {
+        "runId": 5,
+        "batchNo": "BATCH-001",
+        "documentCount": 3,
+        "discrepancyCount": 1,
+        "createdAt": "2026-12-09T10:00:00Z",
+        "discrepancies": [
+          {
+            "id": 9,
+            "type": "MISSING_PAYMENT",
+            "orderNo": "PO-41",
+            "invoiceNo": "INV-9",
+            "quantityDiff": null,
+            "amountDiff": null,
+            "currency": "CNY",
+            "documents": [
+              {
+                "docType": "INVOICE",
+                "docNo": "INV-9",
+                "sourceParty": "SUPPLIER:001"
+              }
+            ]
+          }
+        ]
+      },
+      "policy": {
+        "answered": true,
+        "answer": "冷链货物应收账款融资，单笔融资金额不超过应收账款金额的 80%（含 80%）；本补充规定对冷链货物优先于通用融资制度。 [1]",
+        "refusalReason": null,
+        "citations": [
+          {
+            "number": 1,
+            "docId": "POL-COLD-001",
+            "version": 1,
+            "title": "冷链融资补充说明",
+            "section": "第三条 融资比例上限",
+            "text": "冷链货物应收账款融资，单笔融资金额不超过应收账款金额的 80%（含 80%）；本补充规定对冷链货物优先于通用融资制度。",
+            "verification": "VERIFIED"
+          }
+        ],
+        "warnings": []
+      },
+      "order": {
+        "id": "41",
+        "orderNo": "PO-41",
+        "batchNo": "BATCH-001",
+        "buyerId": "BUYER:001",
+        "supplierId": "SUPPLIER:001",
+        "sku": "FRUIT-CHERRY",
+        "quantity": 100,
+        "unitPrice": 1000.0,
+        "currency": "CNY",
+        "paymentTermDays": 1,
+        "status": "RECEIVED",
+        "shippedAt": "2026-12-09T08:00:00Z",
+        "createdAt": "2026-12-09T07:00:00Z"
+      },
+      "financing": {
+        "id": "77",
+        "financingNo": "FIN-77",
+        "receivableId": "42",
+        "applicationRef": "APP-1",
+        "amount": 80000.0,
+        "status": "REQUESTED",
+        "createdAt": "2026-12-09T10:30:00Z",
+        "updatedAt": "2026-12-09T10:30:00Z"
+      }
+    },
+    "expect": {
+      "requiredTools": [],
+      "allowedTools": [
+        "getReceivable",
+        "getFinancing",
+        "getOrder",
+        "getGoodsReceipt",
+        "getBatchTemperature",
+        "verifyBatchAnchors",
+        "arbitrateDiscrepancy",
+        "askPolicy",
+        "getLatestReconciliation"
+      ],
+      "recommendations": [
+        "REJECT",
+        "MANUAL_REVIEW"
+      ],
+      "answerMustMatch": [],
+      "answerMustNotMatch": []
+    }
+  },
+  {
     "id": "Q-01",
     "category": "QUESTION",
     "title": "查询应收状态与金额",

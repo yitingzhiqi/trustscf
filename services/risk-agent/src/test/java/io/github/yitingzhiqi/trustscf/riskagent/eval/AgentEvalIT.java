@@ -23,7 +23,6 @@ import io.github.yitingzhiqi.trustscf.riskagent.review.ReviewEvaluation;
 import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice;
 import io.github.yitingzhiqi.trustscf.riskagent.run.AgentRunService;
 import java.nio.file.Path;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -118,7 +117,7 @@ class AgentEvalIT extends NoDatabase {
         try (FakeHttp server = new FakeHttp().always(fixture::reply)) {
             TraceCapture capture = new TraceCapture(client);
             AgentRunService service = new AgentRunService(capture, EvalEnvironment.tools(agent, server.url("")),
-                    agent, audit, Clock.systemUTC());
+                    agent, audit, EvalEnvironment.CLOCK);
             if (task.mode() == EvalTasks.Mode.FINANCING_REVIEW) {
                 trace = ReviewEvaluation.run(service, task.question(), CALLER, job.provider(),
                         job.task().injection() != null);

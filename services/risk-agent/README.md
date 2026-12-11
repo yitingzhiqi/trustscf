@@ -69,7 +69,7 @@ curl -s localhost:8080/api/risk-agent/proposals/1/decision -H 'Content-Type: app
 | `getReceivable`、`getOrder`、`getGoodsReceipt`、`getFinancing` | scf-core | 角色 `RISK_AGENT` 只读；订单给出批次号 `batchNo` |
 | `getBatchTemperature` | iot-ingest `GET /api/iot/batches/{id}/windows` | 按批次汇总 10 分钟窗口：温度区间、超出 2-8°C 的读数与窗口、存证状态计数 |
 | `verifyBatchAnchors` | iot-ingest + ledger | 每个窗口的 Merkle Root 与链上比对，超温窗口优先，最多 50 个；不重算原始文件（那是 `make iot-batch-verify`） |
-| `getLatestReconciliation`、`arbitrateDiscrepancy` | reconcile | 最近一次四方对账的差异；某条差异的链上仲裁结论 |
+| `getLatestReconciliation`、`arbitrateDiscrepancy` | reconcile | 最近一次四方对账的差异。可选传入 `receivableId`，按中国业务日期标注缺付款是否到期，统计全量差异中的未到期条数。scf-core 查询失败时，缺付款标为 `UNKNOWN`。仲裁工具返回某条差异的链上核验结论 |
 | `askPolicy` | knowledge | 制度、合同问答，只用链上校验通过的文档，带引用；没依据就拒答 |
 
 列表类结果最多 20 条，引用原文截到 200 字，免得撑大提示词。
