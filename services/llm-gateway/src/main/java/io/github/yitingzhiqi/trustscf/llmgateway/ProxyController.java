@@ -3,14 +3,12 @@ package io.github.yitingzhiqi.trustscf.llmgateway;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.spi.LoggingEventBuilder;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,11 +32,6 @@ final class ProxyController {
     private final int bodyLimit;
     private final CallerRateLimits rateLimits;
 
-    ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties) {
-        this(proxy, json, properties, new CallerRateLimits(RateLimitSettings.disabled(), null, Clock.systemUTC()));
-    }
-
-    @Autowired
     ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties, CallerRateLimits rateLimits) {
         this.rateLimits = rateLimits;
         this.proxy = proxy;
