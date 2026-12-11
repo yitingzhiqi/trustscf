@@ -6,15 +6,16 @@
 # 历史：
 #   2026-12-07 起  developer=claude-code（兼 planner、merger），reviewer=codex（含补测）
 #   2026-12-09     T106 试用 developer=codex、reviewer=claude-code，试用后换回
-#   2026-12-11 起  当前配置（用户决定：Claude 只动脑不动手，Codex 只执行不决策）
+#   2026-12-11     T304、T306 由 codex 开发、claude-code 规划与评审（用户决定：Claude 只动脑不动手，Codex 只执行不决策）
+#   2026-12-11 起  T306 合并后换回：developer=claude-code（兼 planner、merger），reviewer=codex（含补测）（用户决定）
 
 planner: claude-code      # 拆任务、写 GitHub Issue、定接口与数据流等取舍
-developer: codex          # 领 Issue、实现、跑测试（含集成测试）、开 PR
-reviewer: claude-code     # 只看 PR diff 与测试报告，留评审意见、打评审标签
+developer: claude-code    # 领 Issue、实现、跑测试（含集成测试）、开 PR
+reviewer: codex           # 只看 PR diff 与测试报告，留评审意见、打评审标签
 merger: claude-code       # 评审通过后合并（人另有交代时以人为准）
 
 # 评审者是否自己写补测（docs/workflow.md 2.4）。false：评审者只在评论里写缺什么测试，由开发者补。
-reviewer_adds_tests: false
+reviewer_adds_tests: true
 
 # 开发者修失败测试或评审意见的最多轮数；用完还不过，就停下来在 PR 里写清卡在哪。
 max_fix_rounds: 2
