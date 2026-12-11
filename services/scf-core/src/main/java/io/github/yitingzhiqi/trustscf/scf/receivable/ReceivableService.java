@@ -6,6 +6,7 @@ import io.github.yitingzhiqi.trustscf.ledger.api.ReceivableState;
 import io.github.yitingzhiqi.trustscf.scf.ScfErrorCode;
 import io.github.yitingzhiqi.trustscf.scf.command.CommandExecutor;
 import io.github.yitingzhiqi.trustscf.scf.command.CommandLog;
+import io.github.yitingzhiqi.trustscf.scf.event.BusinessEvents;
 import io.github.yitingzhiqi.trustscf.scf.outbox.LedgerOutboxRepository;
 import java.time.Clock;
 import java.time.Instant;
@@ -15,7 +16,8 @@ import org.springframework.stereotype.Service;
 /**
  * Receivable commands. Every state change, in one local transaction (opened by
  * {@link CommandExecutor}): check the transition, update the row under the optimistic lock, and
- * write the matching ledger outbox row. The ledger is never called here (ADR-0006).
+ * write the matching ledger outbox row and business event (T111). Neither the ledger nor Kafka is called
+ * here (ADR-0006).
  */
 @Service
 public class ReceivableService {
@@ -26,13 +28,15 @@ public class ReceivableService {
     private final ReceivableMapper receivables;
     private final LedgerOutboxRepository outbox;
     private final CommandExecutor commands;
+    private final BusinessEvents events;
     private final Clock clock;
 
     ReceivableService(ReceivableMapper receivables, LedgerOutboxRepository outbox, CommandExecutor commands,
-            Clock clock) {
+            BusinessEvents events, Clock clock) {
         this.receivables = receivables;
         this.outbox = outbox;
         this.commands = commands;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -74,6 +78,7 @@ public class ReceivableService {
         receivable.setUpdatedAt(now);
         receivables.insert(receivable);
         outbox.insert(receivable.getReceivableNo(), ReceivableState.NONE, ReceivableState.CREATED, now);
+        events.receivableChanged(receivable, null, now);
     }
 
     /**
@@ -99,5 +104,6 @@ public class ReceivableService {
             throw new BusinessException(ScfErrorCode.CONCURRENT_UPDATE);
         }
         outbox.insert(receivable.getReceivableNo(), from.ledgerState(), to.ledgerState(), now);
+        events.receivableChanged(receivable, from, now);
     }
 }

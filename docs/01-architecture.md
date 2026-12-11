@@ -28,9 +28,10 @@ flowchart LR
   K --> F[flink-jobs]
   F --> C[(ClickHouse)]
   F -->|Merkle Root| L[ledger]
-  S[scf-core] -->|状态变更事件| L
+  S[scf-core] -->|状态变更、凭据存证| L
   L --> B[(FISCO BCOS)]
-  S --> R[reconcile]
+  S -->|业务事件| K
+  K -->|订单事件| R[reconcile]
   KN[knowledge] -->|文档哈希| L
   A[risk-agent] -->|工具调用| S
   A -->|核验存证| L
@@ -89,6 +90,7 @@ public interface LedgerService {
 - 最终一致：链上写入不与数据库事务强绑定，采用本地消息表加重试与补偿。
 - 并发安全：同一笔应收账款、订单的状态变更用乐观锁（`version` 列，MyBatis-Plus 插件）；跨行不变量（T106 融资额度）优先用条件更新，分布式锁只在无法写成条件更新时用，且要有数据库兜底（ADR-0006）。
 - scf-core 命令幂等：`Idempotency-Key` 头即 request id，`command_log` 主键与业务更新同事务提交，重放返回原结果；应收账款状态变更写本地 `ledger_outbox`，后台任务在事务外投递 ledger 受理接口，requestId 为 `scf-core-outbox-<行 id>`，ledger 不可用或进程退出后都能补链（ADR-0006，接口见 `services/scf-core/README.md`）。
+- 业务事件（T111）：scf-core 把订单与应收的每次变化写进本地 `event_outbox`，与业务同事务，后台发到 Kafka `<env>.trustscf.scf.order-events`（键 = 订单号）与 `<env>.trustscf.scf.receivable-state-changed`（键 = 应收号），同键有序、至少一次。订单可带 `batchNo`（= IoT 批次 = 对账批次）；带批次号的订单，scf-core 作为来源方在同一事务里为订单、收货凭据写存证，reconcile 订阅订单事件生成同一份凭据（事件契约与映射在 `services/scf-core-api`，ADR-0013 补充）。发票、付款仍由卖方、资金方推送。
 - 融资（T106）：在 `/api/scf/receivables/{id}/financings` 下申请、审批、准备放款及结清。一个应收账款可关联多笔融资，共用 MySQL 条件更新控制的额度。运营人员核对待放款记录后，从内网提交限时确认，确认路径在 `/api/scf/internal/**` 下，需要运营专用凭据。放款和结清经 outbox 存证到 `FIN-<id>:DISBURSED` 与 `FIN-<id>:SETTLED`，原文保留在 scf-core，账本保存 SHA-256。应收账款的 `RCV-<id>` 键记录聚合状态（ADR-0006）。
 - 网关（ADR-0010）：gateway-edge 用 Spring Cloud Gateway（WebFlux）验证 HS256 JWT（`iss`、`aud`、`exp`、`sub`），`sub` 为调用方 id；按“调用方 × 上游服务”在 Redis 令牌桶限流，超限 429，Redis 故障时放行；转发前删除 `Authorization`、`Cookie`，写入 `X-Caller-Id` 与（令牌带 `roles` 时）`X-Caller-Roles`；`/api/*/internal/**` 不对外。各服务按这两个头自己做授权：scf-core 要求“角色 + 单据上的当事方 id”都对上，资金方可审批放款，风控 Agent 只读（T112，见 `services/scf-core/README.md`）。
 - 降级：网关与核心链路配置限流、熔断、降级；LLM 上游故障时可切换模型或返回降级结果。

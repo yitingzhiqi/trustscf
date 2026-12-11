@@ -6,7 +6,16 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /** Settings under {@code trustscf.reconcile}. Nothing secret lives here. */
 @ConfigurationProperties("trustscf.reconcile")
-public record ReconcileProperties(@DefaultValue Ledger ledger) {
+public record ReconcileProperties(@DefaultValue Ledger ledger, @DefaultValue ScfEvents scfEvents) {
+
+    /**
+     * scf-core order events (T111).
+     *
+     * @param enabled consume them (tests without a broker turn it off)
+     * @param env environment prefix of the topic ({@code TRUSTSCF_ENV}, default {@code dev})
+     */
+    public record ScfEvents(@DefaultValue("true") boolean enabled, @DefaultValue("dev") String env) {
+    }
 
     /**
      * @param baseUrl ledger service base URL, e.g. {@code http://ledger:8080}; required

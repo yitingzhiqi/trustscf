@@ -9,11 +9,11 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * The four reconciliation documents of the demo order, built from what scf-core answered.
+ * The reconciliation documents the demo's parties push themselves, built from what scf-core answered.
  *
- * <p>ADR-0013: each source party pushes its own documents to reconcile; reconcile never reads scf-core.
- * In the demo this driver plays those parties, so the documents carry exactly the numbers the business
- * flow produced. A real deployment would have each party's system push them (P2 backlog).
+ * <p>Since T111 the order and the goods receipt reach reconcile as scf-core's own events, anchored by
+ * scf-core. The invoice (seller) and the payment are not scf-core's documents: their parties anchor and push
+ * them (ADR-0013). This driver plays those two parties, so the numbers match the business flow exactly.
  */
 final class StoryDocs {
 
@@ -26,17 +26,12 @@ final class StoryDocs {
     }
 
     /**
-     * Order (buyer), goods receipt (logistics), invoice (seller) and payment (buyer pays the invoice at
-     * maturity, which repays the financing), in that order.
+     * Invoice (seller) and payment (buyer pays the invoice at maturity, which repays the financing), in that
+     * order.
      */
-    static List<ReconDocument> documents(String batchNo, ScfOutcome s, LocalDate day) {
-        BigDecimal orderAmount = s.unitPrice().multiply(BigDecimal.valueOf(s.orderedQuantity()));
+    static List<ReconDocument> partyDocuments(String batchNo, ScfOutcome s, LocalDate day) {
         String invoiceNo = "INV-" + s.receivableId();
         return List.of(
-                new ReconDocument(batchNo, DocumentType.ORDER, s.orderNo(), SourceParty.BUYER, s.orderNo(), null,
-                        s.orderedQuantity(), orderAmount, s.currency(), day),
-                new ReconDocument(batchNo, DocumentType.RECEIPT, "GR-" + s.receiptId(), SourceParty.LOGISTICS,
-                        s.orderNo(), null, s.receivedQuantity(), null, null, day),
                 new ReconDocument(batchNo, DocumentType.INVOICE, invoiceNo, SourceParty.SELLER, s.orderNo(), null,
                         s.receivedQuantity(), s.receivableAmount(), s.currency(), day),
                 new ReconDocument(batchNo, DocumentType.PAYMENT, "PAY-" + s.receivableId(), SourceParty.BUYER, null,

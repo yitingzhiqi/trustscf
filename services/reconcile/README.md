@@ -16,6 +16,9 @@ rule and verdicts: [docs/reconcile/matching-rules.md](../../docs/reconcile/match
 |---|---|
 | `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` | database `trustscf_reconcile`, account `trustscf_reconcile` (`deploy/compose/mysql/init/02-service-accounts.sh`, password `MYSQL_RECONCILE_PASSWORD`) |
 | `TRUSTSCF_RECONCILE_LEDGER_BASE_URL` | ledger service base URL; required, startup fails without it. Only arbitration calls it |
+| `SPRING_KAFKA_BOOTSTRAP_SERVERS` | Kafka with scf-core's order events (T111) |
+| `TRUSTSCF_ENV` | topic prefix and consumer group (default `dev`: reads `dev.trustscf.scf.order-events` as group `dev.reconcile`) |
+| `TRUSTSCF_RECONCILE_SCF_EVENTS_ENABLED` | `false` turns the event consumer off (default `true`) |
 
 ## HTTP API
 
@@ -39,3 +42,14 @@ header: every write is idempotent by its natural key (ADR-0013).
 | `RECON.LEDGER_UNAVAILABLE` | 503 | Arbitration could not ask the ledger; retry later |
 
 Gateway: external callers reach this service as `/api/reconcile/**` through gateway-edge (ADR-0010).
+
+## From scf-core's events (T111)
+
+ORDER and RECEIPT documents of orders that carry a batch number arrive by themselves: the consumer
+`ScfOrderEventListener` maps `ORDER_PLACED` and `GOODS_RECEIVED` with `OrderEventDocuments` (shared with
+scf-core, which anchored the same documents) and stores them like a submission. Invoices and payments are
+still pushed by their parties through the API above. Redelivered events find their document already
+stored; a record that is not valid JSON or breaks the document rules is logged and skipped; a database
+error is retried with backoff (1 s doubling to 1 min) and holds the partition until it succeeds. See the
+ADR-0013 addendum.
+

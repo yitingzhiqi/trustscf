@@ -16,6 +16,9 @@ the ledger service afterwards, so a ledger outage never fails a business request
 |---|---|
 | `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` | database `trustscf_scf_core`, account `trustscf_scf_core` (`deploy/compose/mysql/init/02-service-accounts.sh`, password `MYSQL_SCF_CORE_PASSWORD`) |
 | `TRUSTSCF_SCF_LEDGER_BASE_URL` | ledger service base URL; required, startup fails without it |
+| `SPRING_KAFKA_BOOTSTRAP_SERVERS` | Kafka for the business events (T111). Not a readiness dependency: events wait in `event_outbox` |
+| `TRUSTSCF_ENV` | topic prefix (default `dev`): `dev.trustscf.scf.order-events`, `dev.trustscf.scf.receivable-state-changed` |
+| `TRUSTSCF_SCF_EVENTS_*` | publishing settings, see `ScfProperties.Events` (defaults: poll 1 s, send timeout 15 s, 2 s doubling to 5 min). scf-core creates a missing topic with the broker's default partition count and never changes the count of an existing one |
 | `TRUSTSCF_SCF_OUTBOX_*` | delivery settings, see `ScfProperties.Outbox` (defaults: poll 1 s, 2 s doubling to 5 min, no attempt limit, 60 s lease) |
 | `TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN` | Dedicated operator secret of at least 32 bytes. An empty value disables confirmation. Keep it with human operators and supply it over a private HTTPS connection or SSH tunnel. |
 | `trustscf.scf.financing.confirmation-ttl` | Time to confirm a prepared disbursement (default 5 minutes) |
@@ -52,7 +55,7 @@ nothing; the same key for another command or payload is `409 SCF.REQUEST_ID_CONF
 
 | Method and path | Does | Success |
 |---|---|---|
-| `POST /api/scf/orders` | Place an order: `{"buyerId","supplierId","sku","quantity","unitPrice","currency"?="CNY","paymentTermDays"?=90}` | 201 order (200 on replay) |
+| `POST /api/scf/orders` | Place an order: `{"buyerId","supplierId","sku","quantity","unitPrice","currency"?="CNY","paymentTermDays"?=90,"batchNo"?}`. `batchNo` is the shipment's IoT batch and reconciliation batch, `[A-Za-z0-9][A-Za-z0-9_-]{0,39}` (T111) | 201 order (200 on replay) |
 | `GET /api/scf/orders/{id}` | Read an order | 200 |
 | `POST /api/scf/orders/{id}/shipment` | PLACED → SHIPPED | 200 order |
 | `POST /api/scf/orders/{id}/receipt` | Goods received `{"receivedQuantity"}`: SHIPPED → RECEIVED, creates the goods receipt and the receivable (CREATED, amount = received × unit price, due = today + payment term) | 200 receipt with receivable |
@@ -117,3 +120,24 @@ anchors under `FIN-<id>:DISBURSED` and `FIN-<id>:SETTLED`. The dispatcher sends 
 SHA-256 to `POST /api/ledger/anchors`, retrying each event independently by key and hash. The outbox
 retains the canonical event in `anchor_payload` for digest verification. ADR-0006 specifies the
 canonical format.
+
+## Business events (T111)
+
+Every order and receivable change also becomes a Kafka event, written to `event_outbox` in the same
+transaction and published afterwards by a background job (same lease protocol as the ledger outbox), so a
+Kafka outage never fails a request. Payloads and topic names live in `services/scf-core-api`.
+
+| Topic (`<env>.` in front) | Key | Events |
+|---|---|---|
+| `trustscf.scf.order-events` | order number | `ORDER_PLACED`, `ORDER_SHIPPED`, `GOODS_RECEIVED` (with the receipt and its receivable), `ORDER_CANCELLED`; each repeats the whole order |
+| `trustscf.scf.receivable-state-changed` | receivable number | every receivable state change, `fromStatus` null on creation; carries the order number and batch |
+
+Delivery is at least once and in order per key: a row waits while an earlier row of the same key is still
+pending. Every event has an `eventId` (in the JSON and as the `eventId` header); consumers deduplicate by it
+or, like reconcile, by content.
+
+For an order with a `batchNo`, scf-core is the source party of two reconciliation documents and anchors
+them in the same transaction (ADR-0013 addendum): the ORDER on placement and the RECEIPT `GR-<receipt id>`
+on receipt, under `recon:<batch>:<type>:<docNo>`. reconcile builds the same documents from the events with
+the shared `OrderEventDocuments`, so their hashes match what is on chain.
+

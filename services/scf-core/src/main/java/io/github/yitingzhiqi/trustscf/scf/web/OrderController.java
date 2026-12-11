@@ -5,6 +5,7 @@ import io.github.yitingzhiqi.trustscf.scf.access.Caller;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.common.core.error.CommonErrorCode;
 import io.github.yitingzhiqi.trustscf.scf.command.CommandExecutor;
+import io.github.yitingzhiqi.trustscf.scf.events.BatchNumbers;
 import io.github.yitingzhiqi.trustscf.scf.order.OrderService;
 import io.github.yitingzhiqi.trustscf.scf.receivable.ReceivableService;
 import io.github.yitingzhiqi.trustscf.scf.web.ScfViews.OrderView;
@@ -49,7 +50,9 @@ class OrderController {
             @Min(1) @Max(1_000_000) int quantity,
             @NotNull @DecimalMin(value = "0.01") @Digits(integer = 12, fraction = 2) BigDecimal unitPrice,
             @Pattern(regexp = "[A-Z]{3}") String currency,
-            @Min(0) @Max(365) Integer paymentTermDays) {
+            @Min(0) @Max(365) Integer paymentTermDays,
+            // T111: the shipment's IoT batch; orders with one are reconciled from scf-core's events.
+            @Pattern(regexp = BatchNumbers.PATTERN) String batchNo) {
     }
 
     record ReceiveBody(@Min(1) int receivedQuantity) {
@@ -71,7 +74,7 @@ class OrderController {
         access.placeOrder(caller, body.buyerId());
         var result = orders.place(requestId, new OrderService.PlaceOrder(body.buyerId(), body.supplierId(), body.sku(),
                 body.quantity(), body.unitPrice(), body.currency() == null ? "CNY" : body.currency(),
-                body.paymentTermDays() == null ? 90 : body.paymentTermDays()));
+                body.paymentTermDays() == null ? 90 : body.paymentTermDays(), body.batchNo()));
         return respond(result, result.replayed() ? HttpStatus.OK : HttpStatus.CREATED, orderView(result));
     }
 

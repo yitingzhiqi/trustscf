@@ -46,3 +46,29 @@
 - `ReconcilerTest`：每种差异类型一例，以及输入顺序打乱后结果完全相同。
 - `ReconcileIT`（MySQL 8.4，Testcontainers）：重复提交与重复运行幂等、8 线程并发运行只产生一次结果、篡改/冲突版本/未存证/全部一致四种裁定、ledger 故障 503。
 - 云端端到端：真实 ledger（`TRUSTSCF_LEDGER_CHAIN_MODE=IN_MEMORY`）+ reconcile + `make recon-datagen`，结果见 PR 描述。
+
+## 补充：订单与收货由 scf-core 事件生成（T111，2026-12-11）
+
+决策 1 当时把“订单收货自动同步”留到以后。T111 落地，用户选方案 A（2026-12-11）：
+
+| 决策点 | 方案 | 区别 |
+|---|---|---|
+| 哪些凭据从事件来 | A. 只有订单、收货（选） | scf-core 本来就是这两份单据的出处；发票、付款不是它的单据，仍由卖方、资金方推送 |
+| | B. 应收当发票、融资结清当付款，也从事件生成 | 演示可全自动；但融资金额 ≠ 发票金额，会报假的 `PAYMENT_AMOUNT_MISMATCH`，概念也混了 |
+| 怎么送到 reconcile | A. scf-core 发 Kafka 业务事件，reconcile 订阅（选） | 与架构文档一致；scf-core 不认识 reconcile，以后风控 Agent 等也能订阅 |
+| | B. scf-core 直接调 reconcile API | 少一个中间件；但 scf-core 要知道每个下游，下游挂了还要自己重试 |
+| 谁来事前存证 | A. scf-core，在业务事务里写存证 outbox（选） | 符合决策 4“来源方存证”：存证时 reconcile 还没拿到数据，之后改 reconcile 库能被裁定出来 |
+| | B. reconcile 收到事件时存证 | 实现少；但存的是 reconcile 收到的版本，决策 4 说过它不该自己存证 |
+
+实现要点：
+
+1. **事件契约放 `services/scf-core-api`**：主题名（`<env>.trustscf.scf.order-events`、`<env>.trustscf.scf.receivable-state-changed`）、事件 JSON（`OrderEvent`、`ReceivableStateChangedEvent`，带 `schemaVersion` 与 `eventId`），以及“事件 → 凭据”的映射 `OrderEventDocuments`。scf-core 用它算存证哈希，reconcile 用它生成凭据，两边是同一段代码，所以哈希一定相同（与“规则放哪”选 A 同理）。
+2. **映射**：`ORDER_PLACED` → ORDER（单号 = 订单号，来源方 BUYER，数量、金额为下单值）；`GOODS_RECEIVED` → RECEIPT（单号 `GR-<收货 id>`，来源方 BUYER，因为在 scf-core 里是买方登记收货）；`issuedOn` 取事件时间的 UTC 日期；没有批次号的订单不产生凭据。
+3. **批次号**：订单可带 `batchNo`，即 IoT 的 `batchId`，也是对账批次。字母表取两边交集 `[A-Za-z0-9][A-Za-z0-9_-]{0,39}`（IoT 不允许点，reconcile 最长 40、不允许冒号）。
+4. **投递**：scf-core 在业务事务里同时写 `event_outbox`（事件）和 `ledger_outbox`（凭据存证，键 `recon:<批次>:<类型>:<单号>`），后台分别发 Kafka 与 ledger。Kafka 发送用幂等生产者、`acks=all`，同一主题同一键前一条没发出去时后一条等待，保证同一订单的事件有序。至少一次投递：崩溃后可能重发。事件发布跑在自己的线程上，不用 Spring 默认只有一个线程的 `@Scheduled` 调度器：否则 Kafka 故障时每次发送都要阻塞到超时，会拖住 ledger outbox 的投递（Codex 评审指出）。
+5. **主题与分区**：scf-core 启动时只创建缺失的主题，用 broker 默认分区数，不声明分区数。原因是 P1 演示实测发现：若声明 3 个分区而主题已有 1 个，KafkaAdmin 会自动加分区，键会换分区（同一订单的事件可能乱序），已订阅的消费者在下次元数据刷新（默认 5 分钟）前也看不到新分区。分区数由运维在建主题时定，之后不改。reconcile 的消费组是 `<env>.reconcile`（不能用 `@KafkaListener` 的 id 当组名）。
+6. **消费幂等**：reconcile 不另建“已处理事件表”，直接靠决策 2 的 `(批次, 类型, 单号, 哈希)` 唯一：同一事件再来一次，算出的凭据相同，返回“已存在”。解析失败或不合规的消息记日志后跳过（不重试），数据库故障则指数退避一直重试，分区停在原地等待。
+
+后果：同一订单号的 ORDER/RECEIPT 只应来自事件；如果来源方又手工推一份内容不同的，会出现 `CONFLICTING_VERSIONS`，裁定时以 scf-core 存证为准。发布过的事件行目前不清理（与 `ledger_outbox` 一样，留作以后的运维任务）。
+
+验证：`OrderEventDocumentsTest`、`BusinessEventsTest`、`EventDispatcherTest`（单测）；`ScfEventsIT`（MySQL + Kafka：事件按序进 Kafka、存证哈希等于映射出的凭据哈希、Kafka 暂停时业务请求照常成功且恢复后补发、非法批次号 400）；`ReconcileEventsIT`（事件生成的凭据裁定为 `AUTHENTIC`、重复投递不新增、坏消息跳过不阻塞后续）；P1 演示 C1 步骤。

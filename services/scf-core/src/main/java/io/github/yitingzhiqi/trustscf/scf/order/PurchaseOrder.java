@@ -14,6 +14,8 @@ public class PurchaseOrder {
     @TableId(type = IdType.INPUT)
     private Long id;
     private String orderNo;
+    /** Shipment batch (T111), or null. */
+    private String batchNo;
     private String buyerId;
     private String supplierId;
     private String sku;
@@ -43,6 +45,14 @@ public class PurchaseOrder {
 
     public void setOrderNo(String orderNo) {
         this.orderNo = orderNo;
+    }
+
+    public String getBatchNo() {
+        return batchNo;
+    }
+
+    public void setBatchNo(String batchNo) {
+        this.batchNo = batchNo;
     }
 
     public String getBuyerId() {

@@ -168,7 +168,7 @@ class FinancingServiceTest {
     }
 
     private FinancingService serviceAt(Instant now, String token) {
-        var props = new ScfProperties(null, null, new ScfProperties.Financing(Duration.ofMinutes(5)));
+        var props = new ScfProperties(null, null, new ScfProperties.Financing(Duration.ofMinutes(5)), null);
         return new FinancingService(financings, receivables, outbox, CommandsRunInline.create(),
                 Clock.fixed(now, ZoneOffset.UTC), props, token);
     }
