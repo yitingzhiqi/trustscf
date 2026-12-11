@@ -117,6 +117,7 @@ final class ProxyController {
             response.setIntHeader(ATTEMPTS, result.attempts());
             response.setHeader(SERVED_MODEL, served.qualifiedName());
             if (outcome.error() != null) {
+                response.setHeader(CACHE, cacheStatus);
                 throw outcome.error();
             }
             ProxyService.Reply reply = outcome.reply();

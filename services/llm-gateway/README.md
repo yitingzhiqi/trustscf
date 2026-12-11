@@ -204,8 +204,10 @@ counts towards the request rate limit and charges zero tokens. The request INFO 
 still includes token usage available in the stored response.
 
 `X-Gateway-Cache` and the INFO field `cache` report `hit`, `miss`, `skip`, `bypass`,
-`disabled` or `unavailable`. Gateway rejections omit the response header. Oversized
-entries report `too_large` in the log and `miss` in the response header. Redis errors
+`disabled` or `unavailable`. Responses carry this header once cache handling
+begins, including upstream errors reported by the gateway (502, 503 or 504).
+Validation failures (400, 401 or 413) and rate-limit rejections (429) omit it.
+Oversized cache entries report `too_large` in the log and `miss` in the response header. Redis errors
 fail open and emit a `cache_unavailable` WARN with `phase` and the exception class.
 Invalid entries are removed. An eligible upstream response can refill the cache
 while the current request still reports `unavailable`.

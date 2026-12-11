@@ -23,6 +23,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.util.unit.DataSize;
+import tools.jackson.databind.node.ObjectNode;
 
 class ProxyCacheTest {
 
@@ -138,6 +139,25 @@ class ProxyCacheTest {
                 var response = gateway.send(EMBED, CALLER, BODY);
                 assertThat(response.getStatus()).isEqualTo(status);
                 assertThat(response.getHeader(HEADER)).isEqualTo("miss");
+            }
+            assertThat(gateway.primary.requests()).hasSize(2);
+        }
+    }
+
+    @Test
+    void gatewayResponseToUpstreamFailureReportsCacheMissWithoutStoring() throws Exception {
+        String oversized = "{\"data\":\"" + "x".repeat(4096) + "\"}";
+        var body = (ObjectNode) FakeUpstream.JSON.readTree(BODY);
+        String key = CacheKeys.key(settings.keyPrefix(), "/embeddings", CALLER, body);
+        try (var gateway = gateway(request -> FakeUpstream.Reply.json(200, oversized));
+                var logs = new Logs(ProxyController.class)) {
+            for (int i = 0; i < 2; i++) {
+                var response = gateway.send(EMBED, CALLER, BODY);
+                assertThat(response.getStatus()).isEqualTo(502);
+                assertThat(errorCode(response)).isEqualTo("upstream_body_too_large");
+                assertThat(response.getHeader(HEADER)).isEqualTo("miss");
+                assertThat(logs.fields()).containsEntry("cache", response.getHeader(HEADER));
+                assertThat(memory.lookup(key)).isNull();
             }
             assertThat(gateway.primary.requests()).hasSize(2);
         }
