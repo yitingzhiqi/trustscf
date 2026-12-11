@@ -20,6 +20,16 @@ trustscf:
     read-timeout: ${TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT:120s}
     max-request-body: ${TRUSTSCF_LLM_GATEWAY_MAX_REQUEST_BODY:2MB}
     max-response-body: ${TRUSTSCF_LLM_GATEWAY_MAX_RESPONSE_BODY:16MB}
+    routes-enabled: ${TRUSTSCF_LLM_GATEWAY_ROUTES_ENABLED:true}
+    routes:
+      - model: qwen/*
+        fallbacks: [deepseek/deepseek-flash]
+    circuit-breaker:
+      sliding-window-size: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_SLIDING_WINDOW_SIZE:20}
+      minimum-number-of-calls: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_MINIMUM_NUMBER_OF_CALLS:10}
+      failure-rate-threshold: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD:50}
+      wait-duration-in-open-state: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_WAIT_DURATION_IN_OPEN_STATE:30s}
+      permitted-number-of-calls-in-half-open-state: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_PERMITTED_NUMBER_OF_CALLS_IN_HALF_OPEN_STATE:3}
     qwen:
       base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
       rerank-base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_RERANK_BASE_URL:https://dashscope.aliyuncs.com/compatible-api/v1}

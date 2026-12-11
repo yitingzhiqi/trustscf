@@ -1,48 +1,160 @@
 package io.github.yitingzhiqi.trustscf.llmgateway;
 
-import java.net.SocketTimeoutException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import jakarta.annotation.PreDestroy;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @Service
 final class ProxyService {
 
+    private static final Logger log = LoggerFactory.getLogger(ProxyService.class);
+
     private final GatewayProperties properties;
+    private final HttpClient transport;
     private final RestClient client;
     private final int responseLimit;
+    private final ChatRoutes routes;
+    private final CircuitBreakerRegistry breakers;
+    private final String retryAfter;
 
     ProxyService(GatewayProperties properties) {
         this.properties = properties;
+        this.routes = new ChatRoutes(properties);
+        var settings = properties.circuitBreaker();
+        var config = CircuitBreakerConfig.custom()
+                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
+                .slidingWindowSize(settings.slidingWindowSize())
+                .minimumNumberOfCalls(settings.minimumNumberOfCalls())
+                .failureRateThreshold(settings.failureRateThreshold())
+                .waitDurationInOpenState(settings.waitDurationInOpenState())
+                .permittedNumberOfCallsInHalfOpenState(settings.permittedNumberOfCallsInHalfOpenState())
+                // Disable the slow-call criterion while retaining failure-rate accounting.
+                .slowCallDurationThreshold(Duration.ofNanos(Long.MAX_VALUE))
+                .recordResult(result -> result instanceof Attempt attempt && attempt.fallbackReason() != null)
+                .build();
+        this.breakers = CircuitBreakerRegistry.of(config);
+        this.breakers.getEventPublisher().onEntryAdded(event -> event.getAddedEntry().getEventPublisher()
+                .onStateTransition(change -> log.atWarn().addKeyValue("breaker", change.getCircuitBreakerName())
+                        .addKeyValue("from", change.getStateTransition().getFromState())
+                        .addKeyValue("to", change.getStateTransition().getToState())
+                        .log("LLM gateway circuit breaker transitioned")));
+        Duration wait = settings.waitDurationInOpenState();
+        this.retryAfter = Long.toString(wait.toSeconds() + (wait.getNano() == 0 ? 0 : 1));
         long maxResponseBytes = properties.maxResponseBody().toBytes();
         if (maxResponseBytes < 1 || maxResponseBytes >= Integer.MAX_VALUE) {
             throw new IllegalArgumentException(
                     "trustscf.llm-gateway.max-response-body must be between 1 and 2147483646 bytes");
         }
         this.responseLimit = (int) maxResponseBytes;
-        var factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(properties.connectTimeout());
+        // HttpURLConnection's streaming mode loses the response body on HTTP 401.
+        this.transport = HttpClient.newBuilder().connectTimeout(properties.connectTimeout()).build();
+        var factory = new JdkClientHttpRequestFactory(transport);
         factory.setReadTimeout(properties.readTimeout());
         this.client = RestClient.builder().requestFactory(factory).build();
     }
 
-    Reply forward(String provider, String endpoint, byte[] body) {
-        GatewayProperties.Provider upstream = switch (provider) {
+    @PreDestroy
+    void closeTransport() {
+        transport.shutdownNow();
+    }
+
+    Result route(String endpoint, String caller, ModelTarget requested, ObjectNode body, JsonMapper json) {
+        var targets = routes.targets(endpoint, caller, requested).iterator();
+        var reasons = new ArrayList<String>();
+        Attempt lastSent = null;
+        Attempt lastMissingKey = null;
+        int attempts = 0;
+        while (true) {
+            Attempt current = attempt(endpoint, targets.next(), requested, body, json);
+            if (current.sent()) {
+                attempts++;
+                lastSent = current;
+            } else if (current.error().code().equals("provider_unavailable")) {
+                lastMissingKey = current;
+            }
+            if (current.fallbackReason() == null) {
+                return new Result(current, attempts, List.copyOf(reasons));
+            }
+            if (!targets.hasNext()) {
+                Attempt selected = lastSent != null ? lastSent : lastMissingKey;
+                return new Result(selected != null ? selected : current, attempts, List.copyOf(reasons));
+            }
+            reasons.add(current.fallbackReason());
+        }
+    }
+
+    private Attempt attempt(String endpoint, ModelTarget target, ModelTarget requested, ObjectNode body,
+            JsonMapper json) {
+        GatewayProperties.Provider upstream = switch (target.provider()) {
             case "qwen" -> properties.qwen();
             case "deepseek" -> properties.deepseek();
             case "openai" -> properties.openai();
             default -> throw new IllegalArgumentException("Unsupported provider");
         };
         if (!StringUtils.hasText(upstream.apiKey())) {
-            throw new GatewayError(503, "server_error", "provider_unavailable", "Provider key is not configured");
+            var error = new GatewayError(503, "server_error", "provider_unavailable", "Provider key is not configured");
+            return new Attempt(target, null, error, error.code(), false);
+        }
+        String endpointName = ChatRoutes.CHAT.equals(endpoint) ? "chat" : endpoint.substring(1);
+        CircuitBreaker breaker = breakers.circuitBreaker(target.provider() + ":" + endpointName);
+        if (!breaker.tryAcquirePermission()) {
+            var error = new GatewayError(503, "server_error", "circuit_open", "Upstream circuit is open", retryAfter);
+            return new Attempt(target, null, error, error.code(), false);
         }
 
+        long start = System.nanoTime();
+        Attempt result;
+        try {
+            byte[] request = json.writeValueAsBytes(ChatRoutes.rewrite(body, requested, target));
+            Reply reply = forward(upstream, endpoint, request);
+            String reason = null;
+            if (reply.status() == 429) {
+                reason = "upstream_429";
+            } else if (reply.status() >= 500 && reply.status() < 600) {
+                reason = "upstream_5xx";
+            }
+            result = new Attempt(target, reply, null, reason, true);
+        } catch (GatewayError error) {
+            String reason = switch (error.code()) {
+                case "upstream_timeout", "upstream_io" -> error.code();
+                default -> null;
+            };
+            result = new Attempt(target, null, error, reason, true);
+        } catch (RuntimeException error) {
+            breaker.releasePermission();
+            throw error;
+        }
+
+        if (result.fallbackReason() != null || (result.reply() != null && result.reply().status() / 100 == 2)) {
+            breaker.onResult(System.nanoTime() - start, TimeUnit.NANOSECONDS, result);
+        } else {
+            // Ignored results do not fill the window or consume a half-open probe.
+            breaker.releasePermission();
+        }
+        return result;
+    }
+
+    private Reply forward(GatewayProperties.Provider upstream, String endpoint, byte[] body) {
         String baseUrl = endpoint.equals("/reranks") ? upstream.rerankBaseUrl() : upstream.baseUrl();
         URI uri = UriComponentsBuilder.fromUriString(baseUrl).pathSegment(endpoint.substring(1).split("/"))
                 .build(true).toUri();
@@ -66,7 +178,7 @@ final class ProxyService {
                         }
                     });
         } catch (ResourceAccessException error) {
-            if (error.getCause() instanceof SocketTimeoutException) {
+            if (error.getCause() instanceof HttpTimeoutException) {
                 throw new GatewayError(504, "server_error", "upstream_timeout", "Upstream timed out");
             }
             throw new GatewayError(502, "server_error", "upstream_io", "Upstream connection or read failed");
@@ -74,5 +186,11 @@ final class ProxyService {
     }
 
     record Reply(int status, String contentType, String retryAfter, byte[] body) {
+    }
+
+    record Attempt(ModelTarget target, Reply reply, GatewayError error, String fallbackReason, boolean sent) {
+    }
+
+    record Result(Attempt outcome, int attempts, List<String> fallbackReasons) {
     }
 }

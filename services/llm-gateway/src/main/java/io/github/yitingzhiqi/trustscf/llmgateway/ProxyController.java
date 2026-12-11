@@ -3,11 +3,9 @@ package io.github.yitingzhiqi.trustscf.llmgateway;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.Locale;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.spi.LoggingEventBuilder;
@@ -25,8 +23,8 @@ import tools.jackson.databind.node.ObjectNode;
 final class ProxyController {
 
     private static final String CALLER_HEADER = "X-Caller-Id";
-    private static final Pattern CALLER_ID = Pattern.compile("[A-Za-z0-9:._-]{1,64}");
-    private static final Set<String> PROVIDERS = Set.of("qwen", "deepseek", "openai");
+    private static final String SERVED_MODEL = "X-Gateway-Served-Model";
+    private static final String ATTEMPTS = "X-Gateway-Attempts";
     private static final Logger log = LoggerFactory.getLogger(ProxyController.class);
 
     private final ProxyService proxy;
@@ -44,7 +42,7 @@ final class ProxyController {
 
     @PostMapping("/v1/chat/completions")
     void chat(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        handle("/chat/completions", request, response);
+        handle(ChatRoutes.CHAT, request, response);
     }
 
     @PostMapping("/v1/embeddings")
@@ -64,19 +62,28 @@ final class ProxyController {
         String model = null;
         int status = 500;
         JsonNode usage = null;
+        ProxyService.Result result = null;
+        ModelTarget served = null;
+        response.setIntHeader(ATTEMPTS, 0);
         try {
             caller = callerId(request);
             ObjectNode body = readBody(request);
-            ModelRoute route = modelRoute(body);
-            validateRoute(endpoint, route.provider());
+            ModelTarget route = modelRoute(body);
+            validateRoute(endpoint, route);
             provider = route.provider();
             model = route.model();
             if (body.path("stream").isBoolean() && body.path("stream").booleanValue()) {
                 throw GatewayError.invalid("stream_unsupported", "Streaming is not supported");
             }
-            body.put("model", model);
-
-            ProxyService.Reply reply = proxy.forward(provider, endpoint, json.writeValueAsBytes(body));
+            result = proxy.route(endpoint, caller, route, body, json);
+            var outcome = result.outcome();
+            served = outcome.target();
+            response.setIntHeader(ATTEMPTS, result.attempts());
+            response.setHeader(SERVED_MODEL, served.qualifiedName());
+            if (outcome.error() != null) {
+                throw outcome.error();
+            }
+            ProxyService.Reply reply = outcome.reply();
             status = reply.status();
             usage = usage(reply.body());
             response.setStatus(status);
@@ -91,12 +98,19 @@ final class ProxyController {
             status = error.status();
             response.setStatus(status);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            if (error.retryAfter() != null) {
+                response.setHeader(HttpHeaders.RETRY_AFTER, error.retryAfter());
+            }
             json.writeValue(response.getOutputStream(), Map.of("error",
                     Map.of("message", error.getMessage(), "type", error.type(), "code", error.code())));
         } finally {
             LoggingEventBuilder event = log.atInfo().addKeyValue("callerId", caller)
                     .addKeyValue("endpoint", "/v1" + endpoint).addKeyValue("provider", provider)
                     .addKeyValue("model", model).addKeyValue("status", status)
+                    .addKeyValue("servedProvider", served == null ? null : served.provider())
+                    .addKeyValue("servedModel", served == null ? null : served.model())
+                    .addKeyValue("attempts", result == null ? 0 : result.attempts())
+                    .addKeyValue("fallbackReasons", result == null ? List.of() : result.fallbackReasons())
                     .addKeyValue("latencyMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             token(event, usage, "prompt_tokens", "promptTokens");
             token(event, usage, "completion_tokens", "completionTokens");
@@ -109,7 +123,7 @@ final class ProxyController {
         var headers = request.getHeaders(CALLER_HEADER);
         if (headers.hasMoreElements()) {
             String id = headers.nextElement();
-            if (!headers.hasMoreElements() && CALLER_ID.matcher(id).matches()) {
+            if (!headers.hasMoreElements() && ChatRoutes.CALLER_ID.matcher(id).matches()) {
                 return id;
             }
         }
@@ -140,27 +154,23 @@ final class ProxyController {
         return new GatewayError(413, "invalid_request_error", "body_too_large", "Request body exceeds the limit");
     }
 
-    private static ModelRoute modelRoute(ObjectNode body) {
+    private static ModelTarget modelRoute(ObjectNode body) {
         JsonNode value = body.path("model");
-        String name = value.isString() ? value.stringValue() : "";
-        int separator = name.indexOf('/');
-        if (separator <= 0 || name.substring(separator + 1).isBlank()) {
+        ModelTarget target = ModelTarget.parse(value.isString() ? value.stringValue() : null);
+        if (target == null) {
             throw GatewayError.invalid("invalid_model", "Model must use provider/model format");
         }
-        return new ModelRoute(name.substring(0, separator).toLowerCase(Locale.ROOT), name.substring(separator + 1));
+        return target;
     }
 
-    private record ModelRoute(String provider, String model) {
-    }
-
-    private static void validateRoute(String endpoint, String provider) {
-        if (provider.equals("claude")) {
+    private static void validateRoute(String endpoint, ModelTarget target) {
+        if (target.provider().equals("claude")) {
             throw GatewayError.invalid("provider_unsupported", "Claude is not supported by the gateway yet (T401)");
         }
-        if (!PROVIDERS.contains(provider)) {
+        if (!target.supported()) {
             throw GatewayError.invalid("unknown_provider", "Unknown provider");
         }
-        if (!endpoint.equals("/chat/completions") && !provider.equals("qwen")) {
+        if (!ChatRoutes.CHAT.equals(endpoint) && !target.provider().equals("qwen")) {
             throw GatewayError.invalid("provider_unsupported", "Provider does not support this endpoint");
         }
     }

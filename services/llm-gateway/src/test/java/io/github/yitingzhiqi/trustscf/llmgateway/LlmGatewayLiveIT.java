@@ -7,7 +7,12 @@ import io.github.yitingzhiqi.trustscf.common.ai.EmbeddingRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientProperties;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClients;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankRequest;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -19,6 +24,11 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 @EnabledIfEnvironmentVariable(named = "TRUSTSCF_DASHSCOPE_API_KEY", matches = ".*\\S.*")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class LlmGatewayLiveIT {
+
+    static final String CHAT_FIXTURE = """
+            {"model":"qwen/qwen-plus","messages":[{"role":"user","content":"Reply with the digit for 1+1."}],
+             "max_tokens":16,"temperature":0,"enable_thinking":false}
+            """;
 
     @LocalServerPort
     int port;
@@ -61,5 +71,36 @@ class LlmGatewayLiveIT {
     private static void report(String operation, Duration gateway, Duration direct) {
         System.out.printf("[T401 live] qwen %s gateway=%dms direct=%dms%n",
                 operation, gateway.toMillis(), direct.toMillis());
+    }
+
+    @Test
+    void measuresFiveQwenGatewayCalls() throws Exception {
+        long[] elapsed = new long[5];
+        try (var http = HttpClient.newHttpClient()) {
+            for (int sample = 0; sample < elapsed.length; sample++) {
+                long start = System.nanoTime();
+                var response = http.send(chatRequest(port), HttpResponse.BodyHandlers.ofString());
+                elapsed[sample] = Duration.ofNanos(System.nanoTime() - start).toMillis();
+                assertChat(response, "qwen/qwen-plus", "1");
+            }
+        }
+        Arrays.sort(elapsed);
+        System.out.printf("[T402 live] qwen gateway median=%dms (n=%d)%n", elapsed[2], elapsed.length);
+    }
+
+    static HttpRequest chatRequest(int port) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/chat/completions"))
+                .timeout(Duration.ofSeconds(45))
+                .header("Content-Type", "application/json")
+                .header("X-Caller-Id", "t402-live")
+                .POST(HttpRequest.BodyPublishers.ofString(CHAT_FIXTURE)).build();
+    }
+
+    static void assertChat(HttpResponse<String> response, String model, String attempts) {
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("X-Gateway-Served-Model")).contains(model);
+        assertThat(response.headers().firstValue("X-Gateway-Attempts")).contains(attempts);
+        var answer = FakeUpstream.JSON.readTree(response.body()).path("choices").path(0).path("message").path("content");
+        assertThat(answer.asString().contains("2")).as("live fixture answer matched").isTrue();
     }
 }
