@@ -31,6 +31,7 @@ usage: sudo trustscf-deps <command> [service]
   deps-config  validate compose.yml
   backup       back up MySQL and SeaweedFS to /opt/trustscf/backup
   mysql-accounts  create or update the per-service MySQL accounts
+  clickhouse-accounts  create or update the read-only ClickHouse accounts (iot_query_ro)
 EOF
 }
 
@@ -81,7 +82,7 @@ case "$cmd" in
     [[ $# -eq 0 ]] || die "env takes no arguments"
     need_checkout
     "$DEPLOY_DIR/deploy/remote/gen-env.sh" ;;
-  up-base|up-data|up-search|down|ps|deps-config|mysql-accounts)
+  up-base|up-data|up-search|down|ps|deps-config|mysql-accounts|clickhouse-accounts)
     [[ $# -eq 0 ]] || die "$cmd takes no arguments"
     need_checkout
     make --no-print-directory -C "$DEPLOY_DIR" "$cmd" ;;
