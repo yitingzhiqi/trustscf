@@ -193,6 +193,17 @@ class AccessControlTest {
     }
 
     @Test
+    void aPartyIdWithAColonCanActOnItsOwnRecords() throws Exception {
+        var order = orders.find(1L);
+        order.setBuyerId("BUYER:001");
+        int status = mvc.perform(request(HttpMethod.POST, "/api/scf/orders/1/receipt").contentType("application/json")
+                        .content("{\"receivedQuantity\":1}").header("Idempotency-Key", "k")
+                        .header("X-Caller-Id", "BUYER:001").header("X-Caller-Roles", "BUYER"))
+                .andReturn().getResponse().getStatus();
+        assertThat(status).isEqualTo(409); // reached the service (mocked to answer 409)
+    }
+
+    @Test
     void unknownRolesAreIgnoredNotTrusted() throws Exception {
         int status = mvc.perform(request(HttpMethod.POST, "/api/scf/receivables/2/financings/3/approval")
                         .header("Idempotency-Key", "k").header("X-Caller-Id", "F1")

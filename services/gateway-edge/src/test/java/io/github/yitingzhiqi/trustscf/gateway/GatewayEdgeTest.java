@@ -164,6 +164,10 @@ class GatewayEdgeTest {
         assertThat(client.getAs(withRoles, "/api/scf/x", "X-Caller-Roles", "ADMIN").body())
                 .contains("\"caller\":\"funder-1\"", "\"roles\":\"BUYER,FUNDER\"");
 
+        // Any scf-core party id is a valid caller id, colons included.
+        var colon = TestTokens.sign(TestTokens.KEY, b -> b.subject("BUYER:001").claim("roles", List.of("BUYER")));
+        assertThat(client.getAs(colon, "/api/scf/x").body()).contains("\"caller\":\"BUYER:001\"");
+
         // No roles claim: a client-sent header is dropped, not passed through.
         assertThat(client.getAs(TestTokens.valid("partner-a"), "/api/scf/x", "X-Caller-Roles", "FUNDER").body())
                 .contains("\"caller\":\"partner-a\"", "\"roles\":\"\"");

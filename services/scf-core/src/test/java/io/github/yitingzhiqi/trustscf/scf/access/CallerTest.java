@@ -19,6 +19,12 @@ class CallerTest {
     }
 
     @Test
+    void everyPartyIdIsAValidCallerId() {
+        assertThat(Caller.of("BUYER:001", "BUYER").is(Role.BUYER, "BUYER:001")).isTrue();
+        assertThat(Caller.of("x".repeat(64), "SUPPLIER").id()).hasSize(64);
+    }
+
+    @Test
     void noRolesHeaderMeansNoRoles() {
         assertThat(Caller.of("B1", null).roles()).isEmpty();
         assertThat(Caller.of("B1", "").roles()).isEmpty();

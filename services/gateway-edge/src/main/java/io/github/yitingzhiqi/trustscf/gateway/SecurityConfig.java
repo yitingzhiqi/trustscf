@@ -31,8 +31,12 @@ import org.springframework.security.web.server.context.NoOpServerSecurityContext
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
 
-    /** The caller id ends up in a Redis key, a header and logs: keep it short and plain. */
-    static final Pattern CALLER_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
+    /**
+     * The caller id ends up in a Redis key, a header and logs: keep it short and plain. It must be
+     * able to name every scf-core party id ({@code [A-Za-z0-9][A-Za-z0-9:._-]*}, at most 64), because
+     * scf-core authorizes by comparing the two (T112), hence the colon.
+     */
+    static final Pattern CALLER_ID = Pattern.compile("[A-Za-z0-9:._-]{1,64}");
 
     /** Optional {@code roles} claim: a short list of upper-case role names, forwarded as-is. */
     static final String ROLES_CLAIM = "roles";

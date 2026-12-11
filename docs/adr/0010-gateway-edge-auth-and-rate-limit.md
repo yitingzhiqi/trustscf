@@ -40,7 +40,7 @@
 ## 决策
 
 - 用 **Spring Cloud Gateway Server WebFlux**，路由在 Java 里按配置 `trustscf.gateway.routes` 生成：`/api/scf/**` → scf-core，`/api/reconcile/**` → reconcile，`/api/ledger/**` → ledger，路径原样转发；上游地址来自环境变量（`SCF_CORE_URI` 等，默认是 compose/Kubernetes 的服务名）。P1 不接 Nacos 服务发现，换成 `lb://` 只需改配置并加 discovery 依赖，届时另行批准。
-- 鉴权用 **JWT，P1 用 HS256**。必须有 `exp`、`iss`、`aud`、`sub`，`sub` 即调用方 id，只允许 `[A-Za-z0-9._-]{1,64}`（它会进 Redis 键、请求头和日志）。时钟偏差容忍 30 秒。只认 `Authorization: Bearer` 头，不认查询参数里的令牌（URL 会进访问日志和浏览器历史）。拒绝 `alg: none` 与其他算法。密钥 `GATEWAY_JWT_SECRET`（Base64，≥ 256 位）只放环境变量，缺失或过短网关拒绝启动。
+- 鉴权用 **JWT，P1 用 HS256**。必须有 `exp`、`iss`、`aud`、`sub`，`sub` 即调用方 id，只允许 `[A-Za-z0-9:._-]{1,64}`（它会进 Redis 键、请求头和日志；冒号是 T112 加的，见下方补充）。时钟偏差容忍 30 秒。只认 `Authorization: Bearer` 头，不认查询参数里的令牌（URL 会进访问日志和浏览器历史）。拒绝 `alg: none` 与其他算法。密钥 `GATEWAY_JWT_SECRET`（Base64，≥ 256 位）只放环境变量，缺失或过短网关拒绝启动。
   - 以后有 IdP 时切换到 RS256 + JWKS：只换 `ReactiveJwtDecoder` 的构建方式（`issuer-uri` 或 `jwk-set-uri`），路由、限流、下游不变。
   - P1 的令牌由运维用 `services/gateway-edge/scripts/dev-token.sh` 签发（短有效期，默认 15 分钟），这不是 IdP，只用于开发和演示。
 - 授权（P1 粗粒度）：`/api/**` 需要合法令牌；`/api/*/internal/**`（服务间接口）一律 403，不转发；`/livez`、`/readyz`、`/actuator/health/**`、`/actuator/info` 开放；其他路径一律拒绝。细粒度授权见下方「补充：角色声明（T112）」。
@@ -58,6 +58,7 @@
 - 网关只保证角色是签发方给的、格式安全，不判断角色能做什么：转发前删掉客户端自带的 `X-Caller-Roles`，有角色时写入去重、排序、逗号分隔的值。
 - 授权在各服务里做：scf-core 的角色表与「角色 + 单据上的当事方 id」规则见 `services/scf-core/README.md`。服务不认识的角色名忽略，不报错（令牌可能带给别的服务的角色）。
 - 角色名约定：`BUYER`、`SUPPLIER`、`FUNDER`、`RISK_AGENT`（P3 风控 Agent，只读）。新增角色先在使用它的服务里定义含义，再由签发方发放。
+- 调用方 id 字母表加入冒号：scf-core 授权时把 `X-Caller-Id` 与单据上的当事方 id 逐字比较，当事方 id 允许 `[A-Za-z0-9][A-Za-z0-9:._-]*`（最长 64），调用方 id 必须能表示每一个合法当事方，否则带冒号的当事方永远无法操作自己的单据（Codex 在 PR 43 指出）。冒号对 Redis 限流键无歧义：键的前缀固定，`sub` 只出现在末尾。
 - 开发令牌：`ROLES=BUYER services/gateway-edge/scripts/dev-token.sh BUYER-0001`。
 - 代价：改角色要重新签发令牌（有效期短，影响小）；HS256 密钥泄露的后果从「冒充任意调用方」扩大到「冒充任意调用方并自封任意角色」，密钥保管要求不变。
 

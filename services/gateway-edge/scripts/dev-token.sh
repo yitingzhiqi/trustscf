@@ -16,8 +16,8 @@ ttl="${2:-900}"
 iss="${GATEWAY_JWT_ISSUER:-trustscf-dev}"
 aud="${GATEWAY_JWT_AUDIENCE:-trustscf-api}"
 
-if [[ ! "$sub" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
-  echo "caller id must match [A-Za-z0-9._-]{1,64}" >&2
+if [[ ! "$sub" =~ ^[A-Za-z0-9:._-]{1,64}$ ]]; then
+  echo "caller id must match [A-Za-z0-9:._-]{1,64}" >&2
   exit 2
 fi
 

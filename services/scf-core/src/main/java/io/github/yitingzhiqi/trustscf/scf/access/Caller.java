@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  * roles scf-core knows from the {@code roles} claim ({@code X-Caller-Roles}). scf-core is not
  * reachable from the internet (ADR-005), so these headers are trusted as they are.
  *
- * @param id    the caller id, same alphabet as the gateway accepts for {@code sub}
+ * @param id    the caller id, compared verbatim with the party ids on orders and receivables
  * @param roles the known roles, possibly empty
  */
 public record Caller(String id, Set<Role> roles) {
@@ -19,7 +19,8 @@ public record Caller(String id, Set<Role> roles) {
     public static final String ID_HEADER = "X-Caller-Id";
     public static final String ROLES_HEADER = "X-Caller-Roles";
 
-    private static final Pattern ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
+    /** Same alphabet as the gateway's {@code sub}; covers every party id ({@code OrderController.PARTY_ID}). */
+    private static final Pattern ID = Pattern.compile("[A-Za-z0-9:._-]{1,64}");
 
     public Caller {
         roles = roles.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(roles));
