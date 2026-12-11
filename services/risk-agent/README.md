@@ -4,9 +4,12 @@
 
 ```bash
 curl -s localhost:8080/api/risk-agent/runs -H 'Content-Type: application/json' \
+  -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER' \
   -d '{"question":"应收 712345678901234567 能融资吗？"}'
-curl -s localhost:8080/api/risk-agent/tools   # 模型能用哪些工具、各自的级别
+curl -s localhost:8080/api/risk-agent/tools -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER'   # 模型能用哪些工具、各自的级别
 ```
+
+两个接口都只认 `FUNDER`（T303 起）：Agent 以 `RISK_AGENT` 身份能读所有当事方的单据，买方、供应商若能直接问它，就绕过了 scf-core 的读权限。
 
 回答里 `steps` 列出每一次工具调用：轮次、工具名、参数、是否失败、结果的 SHA-256、耗时。结果原文不返回（向数据所属服务查）。
 
@@ -21,6 +24,29 @@ curl -s localhost:8080/api/risk-agent/tools   # 模型能用哪些工具、各�
 | `trustscf.risk-agent.max-turns` / `max-tokens` | 8 / 1024 | 每次运行最多调模型几次（含最后回答）；每次的输出上限 |
 | `trustscf.risk-agent.allowed-tools` | 下表九个 | 白名单。写错名字或列入写工具，服务启动失败 |
 | `TRUSTSCF_DASHSCOPE_API_KEY` 等 | | 见 `services/common-ai/README.md` |
+| `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | 空（必填） | 库 `trustscf_risk_agent`、账号 `trustscf_risk_agent`（T303），Flyway 建表 |
+| `trustscf.risk-agent.review.proposal-ttl` | 30m | 建议多久内可确认；过期须重新评估 |
+
+## 融资评估与人工确认（T303）
+
+Agent 只给建议，审批与拒绝只能由资金方（`FUNDER`）确认后执行（ADR-0008 T303 补充）。三个接口都只认 `FUNDER`，身份来自网关写入的 `X-Caller-Id`、`X-Caller-Roles`：
+
+```bash
+# 1. 评估一笔待审批（REQUESTED）的融资，得到 PENDING 建议；同一 Idempotency-Key 重复请求返回同一条，不再调模型
+curl -s localhost:8080/api/risk-agent/financing-reviews -H 'Content-Type: application/json' \
+  -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER' -H 'Idempotency-Key: rv-1' \
+  -d '{"receivableId":"42","financingId":"7"}'
+# 2. 查看
+curl -s localhost:8080/api/risk-agent/proposals/1 -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER'
+# 3. 确认：APPROVE 或 REJECT；与建议不同（或建议是 MANUAL_REVIEW）时必须写 reason
+curl -s localhost:8080/api/risk-agent/proposals/1/decision -H 'Content-Type: application/json' \
+  -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER' -d '{"decision":"APPROVE"}'
+```
+
+- 建议是 JSON：`recommendation`（APPROVE / REJECT / MANUAL_REVIEW）、`riskLevel`、`summary`、`reasons`、`evidence`（工具、字段、值、`verified`）。依据要能在本次运行里该工具的成功结果中找到字段名和值才算 `verified`；建议批准或拒绝却没有依据、或有任何一条未核实的，改成 `MANUAL_REVIEW` 并写明 `downgrade`。
+- 确认时 risk-agent 先用自己的只读身份重读融资：状态、金额、更新时间和评估时不一样就 409 `PROPOSAL_STALE`。都对上才以确认人的身份调 scf-core 的 `/approval` 或 `/rejection`，`Idempotency-Key` 固定为 `risk-proposal-<id>`。
+- 状态：`PENDING` → `DECIDING`（已抢到，正在调 scf-core）→ `CONFIRMED`；另有 `STALE`、`EXPIRED`。scf-core 超时或 5xx 时停在 `DECIDING`，同一个人用同一决定重试即可；scf-core 403 时退回 `PENDING`。
+- 只支持审批与拒绝。放款仍走 scf-core 现有的“准备放款 + 运营内网确认”两步。
 
 ## 工具（T302）
 
@@ -40,14 +66,14 @@ curl -s localhost:8080/api/risk-agent/tools   # 模型能用哪些工具、各�
 2. 失败时抛 `AgentToolException("给模型看的简短原因")`；别的异常模型只会看到 `internal error`。
 3. 把名字加进 `allowed-tools`。
 
-写操作（审批、放款）不做成工具：T303 起 Agent 只给建议，由人确认后经 scf-core 现有接口执行。
+写操作（审批、放款）不做成工具：Agent 只给建议，由资金方在上面的确认接口确认后，risk-agent 才以确认人身份调 scf-core（T303）。`ToolIsolationTest` 检查工具类拿不到确认相关的类。
 
 ## 测试
 
-`make verify` 用本地假模型、假下游跑。真实千问（两个场景：单工具、融资评估串 8 次工具调用）：
+`make verify` 用本地假模型、假下游跑（建议存储换成内存版）。`make test-integration` 另跑 `FinancingReviewIT`（真实 MySQL 8.4：快照经 DATETIME(6)/DECIMAL 往返后仍能比对、三个资金方并发确认只有一个发到 scf-core）。真实千问（单工具、融资评估串多次工具调用、按建议格式作答）：
 
 ```bash
-./mvnw -pl services/risk-agent verify -Dit.test=RiskAgentLiveIT -Dtest=NoSuch -Dsurefire.failIfNoSpecifiedTests=false -Dtrustscf.ai.live=true
+./mvnw -pl services/risk-agent verify -Dit.test='RiskAgentLiveIT,FinancingReviewLiveIT' -Dtest=NoSuch -Dsurefire.failIfNoSpecifiedTests=false -Dtrustscf.ai.live=true
 ```
 
 `src/test/.../learning/HandRolledToolLoop.java` 是约 100 行的手写工具循环，可和 Spring AI 版对照着读。

@@ -20,7 +20,8 @@ import org.springframework.util.ReflectionUtils;
  * <ol>
  *   <li>every {@code @Tool} method of every {@link RiskTool} bean must declare a {@link ToolAccess} level;</li>
  *   <li>only the names in {@code trustscf.risk-agent.allowed-tools} are kept, and each must exist;</li>
- *   <li>a {@link AccessLevel#WRITE} tool is refused even when allow-listed, until T303 puts a person in between.</li>
+ *   <li>a {@link AccessLevel#WRITE} tool is refused even when allow-listed: writes go through a person's
+ *       confirmation instead (T303, {@code review.FinancingReviewService}).</li>
  * </ol>
  *
  * Any violation stops the service from starting, so a misconfiguration can never widen what the model may do.

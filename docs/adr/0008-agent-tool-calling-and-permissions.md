@@ -60,12 +60,24 @@ P3 的风控 Agent（risk-agent）要让模型调用工具：查应收、融资�
 - **每个下游都带 `X-Caller-Id`**；base URL 缺一个服务就起不来。knowledge 自己要调模型，读超时 60 秒；iot-ingest 10 秒；其他 5 秒。
 - `max-turns` 从 6 调到 8：一次融资评估典型是 4 轮（应收与融资 → 订单 → 温度、核验、对账、制度并发一轮 → 回答），留出模型查错 id 后重试的余量。
 
+### T303 补充（2026-12-11）：风控建议与人工确认
+
+- **谁去调 scf-core（用户 2026-12-11 选 A）**：备选 B 是 Agent 只出建议、资金方自己拿令牌调 scf-core，risk-agent 永远不写；代码最少，但确认与建议之间没有程序上的关联，确认时也不知道数据是否已变。用户选 A：建议存为“待确认动作”，资金方在 risk-agent 上确认，risk-agent 复核后以确认人身份调 scf-core 的审批或拒绝接口。
+- **模型仍然拿不到写工具**：确认走独立的 HTTP 接口（`POST /api/risk-agent/proposals/{id}/decision`），只有人能调；`ScfDecisionClient` 不是工具，工具类也不能依赖它（`ToolIsolationTest`）。白名单里列写工具照旧启动失败。
+- **身份**：评估、查看、确认三个接口只认 `FUNDER`；网关从本任务起路由 `/api/risk-agent/**`，所以 T301 的 `/runs`、`/tools` 也改为只认 `FUNDER`（Codex 评审指出：Agent 以 `RISK_AGENT` 身份能读所有当事方的单据，买方经它提问就绕过了 scf-core 的读权限）（网关写入的 `X-Caller-Roles`）。复核读取用 risk-agent 自己的 `RISK_AGENT` 只读身份；执行时转发确认人的 `X-Caller-Id` 与 `X-Caller-Roles`，由 scf-core 按 T112 的规则授权，risk-agent 不会以自己的名义写。风险：risk-agent 成了可以替人转发身份的服务，和其他内部服务一样依赖“只有网关能进来”的前提（ADR-0010），记入风险。
+- **建议格式与防编造**：评估时在固定系统提示词后追加一段任务说明，要求最后只输出一个 JSON（结论、风险等级、摘要、理由、依据）。`AdviceParser` 逐条核对依据：本次运行里该工具有成功结果，且结果里同时有字段名和值（数字按数值比较，英文和数字按整词匹配）才算 `verified`。建议批准或拒绝而没有依据或有未核实依据的，降为 `MANUAL_REVIEW` 并写明原因；读不出 JSON、超长、到轮数上限也降级。核对证明“值确实来自这个工具”，不证明推理正确。
+- **建议绑定数据快照**：存下评估时融资的状态、金额、更新时间。确认时重读，任何一项变了就是 `STALE`，必须重新评估；建议 30 分钟（可配）后过期。这样人确认的永远是“针对当前数据的建议”。
+- **人可以不采纳**：决定与建议不同，或建议本身是 `MANUAL_REVIEW` 时，必须写理由，记为覆盖（`overridesAdvice`）。
+- **并发与幂等**：状态 `PENDING → DECIDING → CONFIRMED` 都是带当前状态的条件更新，两个资金方同时确认只有一个抢到，另一个 409。调用方 id 与幂等键两列用 `utf8mb4_bin`，大小写不同即不同键。快照不符只能把 `PENDING` 改为 `STALE`，不会夺走别人正在执行（`DECIDING`）的决定。调 scf-core 的 `Idempotency-Key` 固定为 `risk-proposal-<id>`：scf-core 超时或 5xx 时停在 `DECIDING`，同一人同一决定重试会被 scf-core 当作重放，不会审批两次；重试时不再做快照比对（那时融资可能已经是 APPROVED）。scf-core 403 退回 `PENDING`，409 记为 `STALE`。评估接口按（调用方，`Idempotency-Key`）唯一，重复请求返回同一条建议、不再调模型；两个首次请求同时到达时可能都跑一次模型，后插入的输给唯一键，返回前者。
+- **存储提前到 T303**：risk-agent 从本任务起有自己的库 `trustscf_risk_agent`（表 `ra_proposal`），T304 的审计表加在同一个库。
+- 只覆盖审批与拒绝；放款仍是 scf-core 的“准备 + 运营内网确认”两步，不经 Agent。
+
 ## 后果
 
 - 好处：业务代码只写普通 Java 方法加注解；协议、Schema 由 Spring AI 维护；我们控制轮数、日志、报错和权限，测试能在本地假服务器上逐字节检查两家协议。
 - 代价：common-ai 多了约 300 行；`@Tool` 注解让业务模块编译期依赖 `spring-ai-model`（经 common-ai 传递引入，不新增依赖）。
 - 同一轮内多个工具调用按顺序执行，不并行。T302 工具多了以后如果延迟成问题再评估。
-- 运行不落库（T304 做），所以 `POST /api/risk-agent/runs` 暂无幂等键：所有工具只读，重复请求只多花 token、不改状态。T304 落库时按请求 id 去重。
+- `POST /api/risk-agent/runs` 的运行不落库（T304 做），暂无幂等键：所有工具只读，重复请求只多花 token、不改状态。T304 落库时按请求 id 去重。
 - 重新评估时机：P4 接 llm-gateway；需要流式输出；或需要以 MCP 对外暴露工具（架构文档提到 MCP，T301 不做）。
 
 ## 验证
@@ -74,4 +86,5 @@ P3 的风控 Agent（risk-agent）要让模型调用工具：查应收、融资�
 - `ToolRegistryTest`、`ScfCoreToolsTest`、`RiskAgentApiTest`（risk-agent）：写工具进白名单、工具无级别都起不来；请求 scf-core 带调用方头；scf-core 404/403/5xx/不可达变成简短消息；模型不可用返回 503。
 - `RiskAgentLiveIT`（真实千问，需 `-Dtrustscf.ai.live=true`）：2026-12-11 云端实测 qwen-plus 选对了工具和参数，2 轮、约 9.8 秒、约 1.1k 输入 token，回答引用了工具结果中的状态和金额。
 - T302：`ScfCoreToolsTest`、`IotToolsTest`、`ReconcileToolsTest`、`KnowledgeToolsTest`、`DownstreamConfigurationTest`；iot-ingest 的 `BatchWindowControllerTest` 与 `BatchWindowRepositoryIT`（真实 ClickHouse，Testcontainers）验证查询参数化、`FINAL` 去重、恶意批次号只是值、只读账号读不到别的表也写不进；`RiskAgentLiveIT.modelChainsTheToolsForAFinancingReview` 真实千问串起 8 次工具调用。
+- T303：`AdviceParserTest`（依据核对、降级、整词匹配）、`FinancingReviewApiTest`（评估幂等、只认 FUNDER、确认转发身份与幂等键、覆盖需理由、快照变化即 STALE、过期、scf-core 503 后同人同决定重试、403 退回、409 记 STALE）、`ToolIsolationTest`、`FinancingReviewIT`（真实 MySQL：快照往返、三人并发确认只发一次）、`FinancingReviewLiveIT`（真实千问 2026-12-11：第一次把整个超温窗口数组当依据值，整条回答读不出；已改为数组或对象值只记为未核实，并在说明里要求只写单个值，之后能读出：建议 MANUAL_REVIEW（制度要求超温须风控复核），8 条依据 7 条核实，模型仍有 1 条用数组作值、记为未核实）。
 - `HandRolledToolLoop`（测试目录）：约 100 行手写循环，对同一组假应答发出与 Spring AI 版相同的对话结构，作学习对照。

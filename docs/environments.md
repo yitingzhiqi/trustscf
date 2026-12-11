@@ -166,7 +166,7 @@ Host trustscf-dev
 - MySQL：初始化时为每个服务建库（`trustscf_scf_core`、`trustscf_reconcile`、`trustscf_ledger`、`trustscf_knowledge`（T203）、`trustscf_risk_agent`、`trustscf_llm_gateway`）。
 - 每服务一个账号（ADR-005，T102 起）：`deploy/compose/mysql/init/02-service-accounts.sh` 为每个服务建一个只对自己库有 `SELECT/INSERT/UPDATE/DELETE/CREATE/ALTER/INDEX/REFERENCES` 权限的账号，密码来自 `.env`（目前有 `trustscf_ledger` ← `MYSQL_LEDGER_PASSWORD`、`trustscf_scf_core` ← `MYSQL_SCF_CORE_PASSWORD`（T105）、`trustscf_reconcile` ← `MYSQL_RECONCILE_PASSWORD`（T107）、`trustscf_knowledge` ← `MYSQL_KNOWLEDGE_PASSWORD`（T203））。旧的共用账号 `trustscf_app`（可访问全部 `trustscf_*` 库）保留给还没拆账号的服务，全部拆完后删除。
 - 已有数据的实例补建账号（`docker-entrypoint-initdb.d` 只在空数据目录时运行），由人用管理员账号操作一次：
-  1. 在 `/opt/trustscf/deploy/.env` 末尾追加 `MYSQL_LEDGER_PASSWORD=<openssl rand -hex 16 的输出>`（不要贴进聊天；`MYSQL_SCF_CORE_PASSWORD`、`MYSQL_RECONCILE_PASSWORD`、`MYSQL_KNOWLEDGE_PASSWORD` 同样各生成一个）；
+  1. 在 `/opt/trustscf/deploy/.env` 末尾追加 `MYSQL_LEDGER_PASSWORD=<openssl rand -hex 16 的输出>`（不要贴进聊天；`MYSQL_SCF_CORE_PASSWORD`、`MYSQL_RECONCILE_PASSWORD`、`MYSQL_KNOWLEDGE_PASSWORD`、`MYSQL_RISK_AGENT_PASSWORD` 同样各生成一个）；
   2. 合并后 `sudo trustscf-deps sync`，并把新版 `deploy/remote/trustscf-deps` 重新安装到 `/usr/local/sbin`（脚本新增了 `mysql-accounts` 命令）；
   3. `sudo trustscf-deps up-base`（compose 发现 MySQL 环境变量变化会重建容器，数据卷保留），再 `sudo trustscf-deps mysql-accounts`。
 - 开发与 CI 用不同库名、主题前缀、索引前缀。

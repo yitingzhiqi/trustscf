@@ -40,6 +40,10 @@ trustscf:
       ledger:
         path: /api/ledger/**
         uri: ${LEDGER_URI:http://ledger:8080}
+      # Funders ask for reviews and confirm proposals here (T303); risk-agent checks the FUNDER role itself.
+      risk-agent:
+        path: /api/risk-agent/**
+        uri: ${RISK_AGENT_URI:http://risk-agent:8080}
 
 management:
   # Same conventions as common-web (ADR-005), which this reactive service cannot use directly.
