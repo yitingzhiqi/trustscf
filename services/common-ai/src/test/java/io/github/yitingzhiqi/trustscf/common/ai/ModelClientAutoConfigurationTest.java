@@ -69,6 +69,54 @@ class ModelClientAutoConfigurationTest {
     }
 
     @Test
+    void deepSeekIsNotWiredWithoutItsKey() {
+        runner.run(ctx -> {
+            DefaultModelClient client = (DefaultModelClient) ctx.getBean(ModelClient.class);
+            assertThat(client.configuredChatProviders()).doesNotContain(ModelProvider.DEEPSEEK);
+            assertThatThrownBy(() -> client.chat(ChatRequest.of("hi").withProvider(ModelProvider.DEEPSEEK)))
+                    .isInstanceOfSatisfying(ModelClientException.class,
+                            e -> assertThat(e.kind()).isEqualTo(ModelClientException.Kind.NOT_CONFIGURED));
+        });
+    }
+
+    @Test
+    void bindsDeepSeekSettingsAndDisablesThinkingOnEveryRequest() {
+        try (FakeProvider deepseek = new FakeProvider()) {
+            deepseek.then(Reply.ok(FakeProvider.openAiChat("ok", "stop", 1, 1)))
+                    .then(Reply.ok(FakeProvider.openAiToolCalls(1, 1,
+                            new String[] {"getReceivable", "{\"id\":42}"})))
+                    .then(Reply.ok(FakeProvider.openAiChat("confirmed", "stop", 1, 1)));
+            runner.withPropertyValues(
+                            "TRUSTSCF_DEEPSEEK_API_KEY=deepseek-from-env",
+                            "trustscf.ai.max-retries=0",
+                            "trustscf.ai.deepseek.base-url=" + deepseek.url(""),
+                            "trustscf.ai.deepseek.chat-model=deepseek-test")
+                    .run(ctx -> {
+                        ModelClientProperties.DeepSeek settings =
+                                ctx.getBean(ModelClientProperties.class).getDeepseek();
+                        assertThat(settings.getBaseUrl()).isEqualTo(deepseek.url(""));
+                        assertThat(settings.getChatModel()).isEqualTo("deepseek-test");
+                        ModelClient client = ctx.getBean(ModelClient.class);
+                        ChatRequest request = ChatRequest.of("hi").withProvider(ModelProvider.DEEPSEEK)
+                                .withMaxTokens(48).withTemperature(0.2);
+                        assertThat(client.chat(request).text()).isEqualTo("ok");
+                        ToolChatResult result = client.chatWithTools(new ToolChatRequest(request,
+                                AgentTools.fromAnnotated(new ToolCallingTest.ReceivableTools()), 3));
+                        assertThat(result.steps()).hasSize(1);
+                        assertThat(result.text()).isEqualTo("confirmed");
+                    });
+            assertThat(deepseek.requests()).hasSize(3).allSatisfy(req -> {
+                assertThat(req.path()).isEqualTo("/chat/completions");
+                assertThat(req.header("Authorization")).isEqualTo("Bearer deepseek-from-env");
+                assertThat(req.body().at("/thinking/type").asString()).isEqualTo("disabled");
+                assertThat(req.body().get("model").asString()).isEqualTo("deepseek-test");
+                assertThat(req.body().get("max_tokens").asInt()).isEqualTo(48);
+                assertThat(req.body().get("temperature").asDouble()).isEqualTo(0.2);
+            });
+        }
+    }
+
+    @Test
     void explicitPropertyWinsOverEnvironmentVariable() {
         try (FakeProvider qwen = new FakeProvider()) {
             qwen.then(Reply.ok(FakeProvider.openAiChat("ok", "stop", 1, 1)));

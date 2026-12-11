@@ -35,6 +35,12 @@ public final class ModelClients {
     /** As {@link #create(ModelClientProperties, String, String)}, plus an OpenAI key (blank leaves OpenAI unwired). */
     public static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey,
             String openAiApiKey) {
+        return create(props, qwenApiKey, claudeApiKey, openAiApiKey, null);
+    }
+
+    /** Adds a DeepSeek chat backend when its key is present. */
+    public static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey,
+            String openAiApiKey, String deepSeekApiKey) {
         List<ChatBackend> chat = new ArrayList<>();
         EmbeddingBackend embedding = null;
         RerankBackend rerank = null;
@@ -50,6 +56,9 @@ public final class ModelClients {
         }
         if (hasText(openAiApiKey)) {
             chat.add(openAiChat(props, openAiApiKey));
+        }
+        if (hasText(deepSeekApiKey)) {
+            chat.add(deepSeekChat(props, deepSeekApiKey));
         }
         if (!EmbeddingRequest.SUPPORTED_DIMENSIONS.contains(props.getQwen().getEmbeddingDimensions())) {
             throw new IllegalArgumentException("trustscf.ai.qwen.embedding-dimensions must be one of "
@@ -138,6 +147,26 @@ public final class ModelClients {
                         // Reasoning models only accept the default temperature, so send one only when asked.
                         .temperature(temperature)
                         .reasoningEffort(effort));
+    }
+
+    private static ChatBackend deepSeekChat(ModelClientProperties props, String apiKey) {
+        ModelClientProperties.DeepSeek deepseek = props.getDeepseek();
+        OpenAiChatModel model = OpenAiChatModel.builder()
+                .options(OpenAiChatOptions.builder()
+                        .baseUrl(deepseek.getBaseUrl())
+                        .apiKey(apiKey)
+                        .model(deepseek.getChatModel())
+                        .timeout(props.getTimeout())
+                        .maxRetries(props.getMaxRetries())
+                        .build())
+                .build();
+        return new ChatBackend(ModelProvider.DEEPSEEK, model, deepseek.getChatModel(),
+                (maxTokens, temperature) -> OpenAiChatOptions.builder()
+                        .model(deepseek.getChatModel())
+                        .maxTokens(maxTokens)
+                        .temperature(temperature)
+                        // The tool loop does not replay the reasoning_content required by DeepSeek thinking mode.
+                        .extraBody(Map.of("thinking", Map.of("type", "disabled"))));
     }
 
     static boolean hasText(String s) {

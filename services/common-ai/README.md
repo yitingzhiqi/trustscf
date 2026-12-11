@@ -19,14 +19,17 @@ run.text(); run.outcome(); run.steps(); // ANSWERED / TURN_LIMIT；每一步的�
 |---|---|---|
 | `TRUSTSCF_DASHSCOPE_API_KEY` | 空 | 百炼 Key（北京地域）；空则千问对话、向量化和重排都不可用 |
 | `TRUSTSCF_ANTHROPIC_API_KEY` | 空 | Claude Key；空则 Claude 不可用 |
-| `TRUSTSCF_OPENAI_API_KEY` | 空 | OpenAI Key；只给 T207 评测裁判用（`ModelProvider.OPENAI`），空则不可用 |
+| `TRUSTSCF_OPENAI_API_KEY` | 空 | OpenAI Key，供 T207 裁判与 T306 Agent 评测使用，空则不可用 |
+| `TRUSTSCF_DEEPSEEK_API_KEY` | 空 | DeepSeek Key，供 T306 Agent 对比使用，空则不可用 |
 | `trustscf.ai.default-chat-provider` | `QWEN` | 请求未指定厂商时用哪家 |
 | `trustscf.ai.timeout` / `max-retries` / `max-tokens` | 60s / 2 / 1024 | |
 | `trustscf.ai.qwen.chat-model` / `embedding-model` / `embedding-dimensions` | `qwen-plus` / `text-embedding-v4` / 1024 | |
 | `trustscf.ai.qwen.rerank-model` / `rerank-base-url` / `rerank-timeout` | `qwen3-rerank` / `https://dashscope.aliyuncs.com/compatible-api/v1` / 10s | 重排（ADR-0007）：JDK HttpClient 直连，不重试，调用方失败时自己退回 |
 | `trustscf.ai.claude.chat-model` | `claude-haiku-5-5` | |
 | `trustscf.ai.openai.chat-model` / `reasoning-effort` / `base-url` | `gpt-5.5` / `medium` / `https://api.openai.com/v1` | 推理模型：发 `max_completion_tokens`（含推理 token），不发温度，除非请求显式给 |
+| `trustscf.ai.deepseek.chat-model` / `base-url` | `deepseek-flash` / `https://api.deepseek.com` | OpenAI 兼容对话和工具调用。每个请求显式关闭思考，现有工具循环不回传 `reasoning_content` |
 
 Key 只放 `.env` 或环境变量，不写进 YAML、Nacos 或提交。缺 Key 服务照常启动，调用时抛 `ModelClientException`（`kind=NOT_CONFIGURED`）。
 
 测试：`make verify` 跑单测（本地假服务器，不花钱，也不受环境里真实 Key 的影响）。真实调用要显式打开：`./mvnw -pl services/common-ai verify -Dit.test=ModelClientLiveIT -Dtrustscf.ai.live=true`，只测设了 Key 的厂商，打印延迟。
+DeepSeek 的真实工具调用由 `./mvnw -B -pl services/common-ai -am verify -Dit.test=DeepSeekLiveIT -Dfailsafe.failIfNoSpecifiedTests=false -Dtrustscf.ai.live=true` 验证。

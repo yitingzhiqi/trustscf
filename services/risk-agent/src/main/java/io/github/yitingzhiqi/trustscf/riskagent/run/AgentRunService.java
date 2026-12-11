@@ -4,6 +4,7 @@ import io.github.yitingzhiqi.trustscf.common.ai.ChatMessage;
 import io.github.yitingzhiqi.trustscf.common.ai.ChatRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClient;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException;
+import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolChatRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
@@ -62,6 +63,10 @@ public class AgentRunService {
     }
 
     public AuditRun runQuestion(String question, String requestedBy, String requestId) {
+        return runQuestion(question, requestedBy, requestId, properties.provider());
+    }
+
+    public AuditRun runQuestion(String question, String requestedBy, String requestId, ModelProvider provider) {
         AuditRun run = newRun(question, AuditRun.Kind.QUESTION, requestedBy);
         try {
             audit.start(run, requestId, leaseFrom(run.startedAt()));
@@ -80,15 +85,20 @@ public class AgentRunService {
             run = AuditRun.running(existing.runId(), existing.kind(), requestedBy, run.question(),
                     existing.attempts() + 1, started);
         }
-        execute(run, null);
+        execute(run, null, provider);
         return findOwned(run.runId(), requestedBy);
     }
 
     /** Financing reviews have their own idempotency key on the proposal. The advice parser needs the live trace. */
     public AgentRun runFinancingReview(String question, String taskInstructions, String requestedBy) {
+        return runFinancingReview(question, taskInstructions, requestedBy, properties.provider());
+    }
+
+    public AgentRun runFinancingReview(String question, String taskInstructions, String requestedBy,
+            ModelProvider provider) {
         AuditRun run = newRun(question, AuditRun.Kind.FINANCING_REVIEW, requestedBy);
         audit.start(run, null, leaseFrom(run.startedAt()));
-        return new AgentRun(run.runId(), execute(run, taskInstructions));
+        return new AgentRun(run.runId(), execute(run, taskInstructions, provider));
     }
 
     public AuditRun findOwned(String runId, String requestedBy) {
@@ -101,13 +111,13 @@ public class AgentRunService {
     }
 
     /** Task instructions come from service code. User text goes only into the user message. */
-    private ToolChatResult execute(AuditRun run, String taskInstructions) {
+    private ToolChatResult execute(AuditRun run, String taskInstructions, ModelProvider provider) {
         MDC.put(MDC_KEY, run.runId());
         try {
             log.info("risk agent run started runId={} attempt={} summarySha256={} anchorStatus={}",
                     run.runId(), run.attempts(), run.summarySha256(), run.anchorStatus());
             String system = taskInstructions == null ? SYSTEM_PROMPT : SYSTEM_PROMPT + "\n" + taskInstructions;
-            ChatRequest chat = new ChatRequest(properties.provider(), system,
+            ChatRequest chat = new ChatRequest(provider, system,
                     List.of(ChatMessage.user(run.question())), properties.maxTokens(), null);
             ToolChatResult result;
             try {

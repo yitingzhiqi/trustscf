@@ -25,7 +25,7 @@ public abstract class NoDatabase {
     @TestBean
     RunAuditStore audit;
 
-    static RunAuditStore audit() {
+    protected static RunAuditStore audit() {
         RunAuditStore fake = mock(RunAuditStore.class);
         Map<String, AuditRun> completed = new ConcurrentHashMap<>();
         when(fake.complete(any())).thenAnswer(call -> {

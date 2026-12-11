@@ -33,7 +33,7 @@ curl -s "localhost:8080/api/risk-agent/runs/$run_id/verification" \
 | `TRUSTSCF_RISK_AGENT_RECONCILE_BASE_URL` / `_LEDGER_BASE_URL` / `_KNOWLEDGE_BASE_URL` | 空（必填） | 对账、链上核验、制度问答；都带 `X-Caller-Id`，knowledge 读超时 60s |
 | `TRUSTSCF_RISK_AGENT_IOT_INGEST_BASE_URL` | 空（必填） | iot-ingest，批次温度窗口查询；Agent 不直连 ClickHouse |
 | `trustscf.risk-agent.iot.max-windows` / `max-verified-windows` | 2016 / 50 | 一个批次最多读多少个 10 分钟窗口；一次核验最多比对多少个窗口 |
-| `TRUSTSCF_RISK_AGENT_PROVIDER` | 空 = `trustscf.ai.default-chat-provider`（千问） | `QWEN` / `CLAUDE` / `OPENAI` |
+| `TRUSTSCF_RISK_AGENT_PROVIDER` | 空 = `trustscf.ai.default-chat-provider`（千问） | `QWEN` / `CLAUDE` / `OPENAI` / `DEEPSEEK` |
 | `trustscf.risk-agent.max-turns` / `max-tokens` | 8 / 1024 | 每次运行最多调模型几次（含最后回答）；每次的输出上限 |
 | `trustscf.risk-agent.allowed-tools` | 下表九个 | 白名单。写错名字或列入写工具，服务启动失败 |
 | `TRUSTSCF_DASHSCOPE_API_KEY` 等 | | 见 `services/common-ai/README.md` |
@@ -107,3 +107,23 @@ curl -s localhost:8080/api/risk-agent/proposals/1/decision -H 'Content-Type: app
   -Dit.test=PromptInjectionLiveIT -Dtrustscf.ai.live=true   # 结果写到 target/injection-live-report.txt
 ```
 
+## 风控 Agent 评测（T306，ADR-0021）
+
+`make agent-eval` 使用真实模型、内存审计和本地 HTTP 合成夹具。需要 JDK 25 和所选候选与裁判的 Key。默认千问，跑全部 20 条任务各一次，关闭裁判。命令只选中 `AgentEvalIT`，常规验证和集成测试会跳过该评测。
+
+```sh
+make agent-eval
+make agent-eval ARGS="--tasks R-01,BOUNDARY --out target/agent-eval-debug"
+make agent-eval ARGS="--models qwen,deepseek,openai --repeat 3 --judge openai --alt-judge qwen"
+```
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `--models` | `qwen` | 逗号分隔，支持 `qwen,deepseek,openai,claude` |
+| `--tasks` | 全部 | 逗号分隔的任务 ID 或类别 |
+| `--repeat` | `1` | 每家模型对每题的尝试次数 |
+| `--concurrency` | `2` | 同时运行的任务数，含每条任务的裁判调用 |
+| `--judge` / `--alt-judge` | 无 | 候选与主裁判同家时，必须指定一家不同的备用裁判 |
+| `--out` | `target/agent-eval` | 输出目录，相对路径以仓库根目录为准 |
+
+`results.json` 包含每次运行的工具调用、参数、回答、建议和检查结果。 `summary.json` 与 `report.md` 汇总模型指标、重复全过的任务、裁判分歧和失败类型。规则通过率低或单次模型调用失败仍会产生报告，缺 Key、任务集格式错误和裁判配置冲突会让命令退出。

@@ -6,7 +6,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * {@code trustscf.ai.*}. API keys are never written in YAML or Nacos (ADR-0014): leave
  * {@code api-key} empty and set {@code TRUSTSCF_DASHSCOPE_API_KEY} / {@code TRUSTSCF_ANTHROPIC_API_KEY} /
- * {@code TRUSTSCF_OPENAI_API_KEY}
+ * {@code TRUSTSCF_OPENAI_API_KEY} / {@code TRUSTSCF_DEEPSEEK_API_KEY}
  * in the host's {@code .env} (or the cloud session's environment). A provider without a key is
  * simply not wired, and calls to it fail with {@link ModelClientException.Kind#NOT_CONFIGURED}.
  */
@@ -30,6 +30,8 @@ public class ModelClientProperties {
     private final Claude claude = new Claude();
 
     private final OpenAi openai = new OpenAi();
+
+    private final DeepSeek deepseek = new DeepSeek();
 
     public static class Qwen {
         private String apiKey;
@@ -99,6 +101,19 @@ public class ModelClientProperties {
         public void setReasoningEffort(String reasoningEffort) { this.reasoningEffort = reasoningEffort; }
     }
 
+    public static class DeepSeek {
+        private String apiKey;
+        private String baseUrl = "https://api.deepseek.com";
+        private String chatModel = "deepseek-flash";
+
+        public String getApiKey() { return apiKey; }
+        public void setApiKey(String apiKey) { this.apiKey = apiKey; }
+        public String getBaseUrl() { return baseUrl; }
+        public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
+        public String getChatModel() { return chatModel; }
+        public void setChatModel(String chatModel) { this.chatModel = chatModel; }
+    }
+
     public ModelProvider getDefaultChatProvider() { return defaultChatProvider; }
     public void setDefaultChatProvider(ModelProvider defaultChatProvider) { this.defaultChatProvider = defaultChatProvider; }
     public Duration getTimeout() { return timeout; }
@@ -110,4 +125,5 @@ public class ModelClientProperties {
     public Qwen getQwen() { return qwen; }
     public Claude getClaude() { return claude; }
     public OpenAi getOpenai() { return openai; }
+    public DeepSeek getDeepseek() { return deepseek; }
 }
