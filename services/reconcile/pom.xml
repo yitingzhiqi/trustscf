@@ -21,6 +21,15 @@
     </dependency>
     <dependency>
       <groupId>io.github.yitingzhiqi.trustscf</groupId>
+      <artifactId>scf-core-api</artifactId>
+    </dependency>
+    <!-- T111: ORDER and RECEIPT documents arrive as scf-core order events. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-kafka</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.yitingzhiqi.trustscf</groupId>
       <artifactId>common-web</artifactId>
     </dependency>
     <!-- Plain JdbcClient, as in the ledger service: a handful of fixed statements, no entity mapping needed. -->
@@ -65,6 +74,11 @@
     <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>testcontainers-mysql</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-kafka</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

@@ -26,8 +26,9 @@ import tools.jackson.databind.JsonNode;
  * <ol>
  *   <li>scf-core: order, shipment, receipt (creates the receivable), confirmation (确权), financing
  *       application, approval, disbursement with operator confirmation, settlement</li>
- *   <li>reconcile: the four documents of that order, each anchored first; a clean run; then a tampered
- *       invoice, the discrepancy it causes and the arbitration against the chain</li>
+ *   <li>reconcile: the order and receipt arrive from scf-core's events (T111, anchored by scf-core); the
+ *       seller's invoice and the payment are anchored and pushed by their parties; a clean run; then a
+ *       tampered invoice, the discrepancy it causes and the arbitration against the chain</li>
  *   <li>ledger: every transaction of the story with its hash</li>
  * </ol>
  *
@@ -79,7 +80,9 @@ public final class P1Demo {
     void run() {
         out.println("Run id " + config.runId() + ", batch " + config.batchNo());
         StoryDocs.ScfOutcome scf = financeTheShipment();
-        waitForLedger("RCV-" + scf.receivableId(), scf.financingNo());
+        waitForLedger("RCV-" + scf.receivableId(), scf.financingNo(), List.of(
+                "recon:" + config.batchNo() + ":ORDER:" + scf.orderNo(),
+                "recon:" + config.batchNo() + ":RECEIPT:GR-" + scf.receiptId()));
         reconcile(scf);
         printLedger(scf.receivableId(), scf.financingNo());
     }
@@ -95,12 +98,13 @@ public final class P1Demo {
         order.put("unitPrice", "86.50");
         order.put("currency", "CNY");
         order.put("paymentTermDays", 90);
+        order.put("batchNo", config.batchNo()); // T111: the IoT batch of this shipment
         var placed = api.post(BUYER, scf("/api/scf/orders"), key("order"), order, null, CREATED).body();
         String orderId = placed.path("id").asString();
         String orderNo = placed.path("orderNo").asString();
         step("B1", "buyer places order", orderNo + " " + placed.path("quantity").asInt() + " boxes x "
-                + money(placed.path("unitPrice")) + " " + placed.path("currency").asString() + ", "
-                + placed.path("status").asString());
+                + money(placed.path("unitPrice")) + " " + placed.path("currency").asString() + ", batch "
+                + placed.path("batchNo").asString() + ", " + placed.path("status").asString());
 
         var again = api.post(BUYER, scf("/api/scf/orders"), key("order"), order, null, CREATED);
         step("B1'", "same request sent again", "Idempotent-Replayed=" + again.replayed() + ", still "
@@ -166,8 +170,11 @@ public final class P1Demo {
                 receivableAmount, financingNo);
     }
 
-    /** The outbox delivers asynchronously; wait until the receivable is SETTLED on chain and both anchors landed. */
-    void waitForLedger(String receivableNo, String financingNo) {
+    /**
+     * The outbox delivers asynchronously; wait until the receivable is SETTLED on chain, both financing anchors
+     * landed, and so did the anchors scf-core queued for its own reconciliation documents (T111).
+     */
+    void waitForLedger(String receivableNo, String financingNo, List<String> documentKeys) {
         Instant deadline = Instant.now().plus(config.ledgerWait());
         boolean done = poll(deadline, () -> {
             JsonNode history = api.get(ledger("/api/ledger/history/" + receivableNo), Set.of(200, 404)).body();
@@ -177,26 +184,32 @@ public final class P1Demo {
             for (JsonNode m : succeeded()) {
                 keys.add(m.path("businessKey").asString());
             }
-            return settled && keys.contains(financingNo + ":DISBURSED") && keys.contains(financingNo + ":SETTLED");
+            return settled && keys.contains(financingNo + ":DISBURSED") && keys.contains(financingNo + ":SETTLED")
+                    && keys.containsAll(documentKeys);
         });
         if (!done) {
             throw new Api.DemoException("Ledger did not receive every scf-core change within " + config.ledgerWait()
                     + "; check the outbox (services/scf-core/README.md, To the ledger)");
         }
         step("B10", "outbox delivered to the ledger", receivableNo + " SETTLED on chain, " + financingNo
-                + ":DISBURSED and :SETTLED anchored");
+                + ":DISBURSED and :SETTLED anchored, order and receipt documents anchored by scf-core");
     }
 
     // ------------------------------------------------------------------ reconcile
     void reconcile(StoryDocs.ScfOutcome scf) {
         section("C. Four-way reconciliation (reconcile; originals anchored first, ADR-0013)");
+        for (JsonNode d : awaitEventDocuments(scf)) {
+            step("C1", "scf-core event -> " + d.path("docType").asString(), "recon:" + config.batchNo() + ":"
+                    + d.path("docType").asString() + ":" + d.path("docNo").asString() + " from "
+                    + d.path("sourceParty").asString() + " (anchored by scf-core)");
+        }
         LocalDate day = LocalDate.now(ZoneOffset.UTC);
-        List<ReconDocument> docs = StoryDocs.documents(config.batchNo(), scf, day);
+        List<ReconDocument> docs = StoryDocs.partyDocuments(config.batchNo(), scf, day);
         for (ReconDocument d : docs) {
             var anchored = api.post(ledger("/api/ledger/anchors"), null,
                     Map.of("businessKey", d.businessKey(), "hash", DocumentHashing.hash(d).toHex()), null, ACCEPTED)
                     .body();
-            step("C1", d.sourceParty() + " anchors " + d.docType(), d.businessKey() + " "
+            step("C1'", d.sourceParty() + " anchors and pushes " + d.docType(), d.businessKey() + " "
                     + anchored.path("status").asString() + " tx " + shortHash(anchored.path("txHash").asString("")));
         }
         submit(docs);
@@ -208,9 +221,9 @@ public final class P1Demo {
         }
 
         section("C'. Tampering: the seller edits the anchored invoice afterwards (+10%)");
-        ReconDocument tampered = StoryDocs.tamperedInvoice(docs.get(2));
+        ReconDocument tampered = StoryDocs.tamperedInvoice(docs.get(0));
         submit(List.of(tampered));
-        step("C3", "seller resubmits " + tampered.docNo(), "amount " + docs.get(2).amount().toPlainString() + " -> "
+        step("C3", "seller resubmits " + tampered.docNo(), "amount " + docs.get(0).amount().toPlainString() + " -> "
                 + tampered.amount().toPlainString() + " (not anchored)");
         JsonNode run = runReconcile();
         List<String> types = new ArrayList<>();
@@ -237,6 +250,31 @@ public final class P1Demo {
         if (!"TAMPERED".equals(arbitration.path("verdict").asString())) {
             throw new Api.DemoException("Expected verdict TAMPERED, got " + arbitration.path("verdict"));
         }
+    }
+
+    /**
+     * reconcile consumes scf-core's order events on its own (T111); wait until the order and the receipt of
+     * this story are stored in the batch.
+     */
+    private List<JsonNode> awaitEventDocuments(StoryDocs.ScfOutcome scf) {
+        Set<String> wanted = Set.of("ORDER:" + scf.orderNo(), "RECEIPT:GR-" + scf.receiptId());
+        List<JsonNode> found = new ArrayList<>();
+        boolean done = poll(Instant.now().plus(config.ledgerWait()), () -> {
+            found.clear();
+            JsonNode stored = api.get(reconcileUri("/api/reconcile/batches/" + encode(config.batchNo()) + "/documents"),
+                    OK).body();
+            for (JsonNode d : stored) {
+                if (wanted.contains(d.path("docType").asString() + ":" + d.path("docNo").asString())) {
+                    found.add(d);
+                }
+            }
+            return found.size() == wanted.size();
+        });
+        if (!done) {
+            throw new Api.DemoException("reconcile did not receive the order and receipt from scf-core's events within "
+                    + config.ledgerWait() + "; check Kafka and the event outbox (services/scf-core/README.md)");
+        }
+        return found;
     }
 
     private void submit(List<ReconDocument> docs) {

@@ -28,6 +28,7 @@
     <module>ledger-api</module>
     <module>ledger</module>
     <module>reconcile-api</module>
+    <module>scf-core-api</module>
     <module>demo-service</module>
     <module>iot-ingest-api</module>
     <module>iot-ingest</module>
@@ -72,6 +73,11 @@
       <dependency>
         <groupId>io.github.yitingzhiqi.trustscf</groupId>
         <artifactId>reconcile-api</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.yitingzhiqi.trustscf</groupId>
+        <artifactId>scf-core-api</artifactId>
         <version>${project.version}</version>
       </dependency>
       <!--

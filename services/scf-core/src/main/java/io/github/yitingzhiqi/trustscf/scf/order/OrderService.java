@@ -6,6 +6,7 @@ import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.scf.ScfErrorCode;
 import io.github.yitingzhiqi.trustscf.scf.command.CommandExecutor;
 import io.github.yitingzhiqi.trustscf.scf.command.CommandLog;
+import io.github.yitingzhiqi.trustscf.scf.event.BusinessEvents;
 import io.github.yitingzhiqi.trustscf.scf.receivable.Receivable;
 import io.github.yitingzhiqi.trustscf.scf.receivable.ReceivableService;
 import java.math.BigDecimal;
@@ -13,6 +14,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
@@ -27,7 +29,7 @@ public class OrderService {
 
     /** Parameters of a new order. Amounts are exact decimals. */
     public record PlaceOrder(String buyerId, String supplierId, String sku, int quantity, BigDecimal unitPrice,
-            String currency, int paymentTermDays) {
+            String currency, int paymentTermDays, String batchNo) {
     }
 
     /**
@@ -40,14 +42,16 @@ public class OrderService {
     private final GoodsReceiptMapper receipts;
     private final ReceivableService receivables;
     private final CommandExecutor commands;
+    private final BusinessEvents events;
     private final Clock clock;
 
     OrderService(PurchaseOrderMapper orders, GoodsReceiptMapper receipts, ReceivableService receivables,
-            CommandExecutor commands, Clock clock) {
+            CommandExecutor commands, BusinessEvents events, Clock clock) {
         this.orders = orders;
         this.receipts = receipts;
         this.receivables = receivables;
         this.commands = commands;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -57,13 +61,20 @@ public class OrderService {
         }
         // The id is assigned before the transaction so the command log can name it up front.
         long id = IdWorker.getId();
-        String fingerprint = CommandLog.fingerprint(PLACE, cmd.buyerId(), cmd.supplierId(), cmd.sku(), cmd.quantity(),
-                cmd.unitPrice().stripTrailingZeros().toPlainString(), cmd.currency(), cmd.paymentTermDays());
+        Object[] parts = {cmd.buyerId(), cmd.supplierId(), cmd.sku(), cmd.quantity(),
+                cmd.unitPrice().stripTrailingZeros().toPlainString(), cmd.currency(), cmd.paymentTermDays()};
+        if (cmd.batchNo() != null) {
+            // Only when present, so requests logged before T111 keep their fingerprint.
+            parts = Arrays.copyOf(parts, parts.length + 1);
+            parts[parts.length - 1] = "batch=" + cmd.batchNo();
+        }
+        String fingerprint = CommandLog.fingerprint(PLACE, parts);
         return commands.execute(requestId, PLACE, id, fingerprint, () -> {
             Instant now = clock.instant();
             var order = new PurchaseOrder();
             order.setId(id);
             order.setOrderNo("PO-" + id);
+            order.setBatchNo(cmd.batchNo());
             order.setBuyerId(cmd.buyerId());
             order.setSupplierId(cmd.supplierId());
             order.setSku(cmd.sku());
@@ -76,6 +87,7 @@ public class OrderService {
             order.setCreatedAt(now);
             order.setUpdatedAt(now);
             orders.insert(order);
+            events.orderPlaced(order, now);
         });
     }
 
@@ -84,6 +96,7 @@ public class OrderService {
             PurchaseOrder order = find(id);
             order.setShippedAt(clock.instant());
             move(order, OrderStatus.SHIPPED);
+            events.orderShipped(order, order.getUpdatedAt());
         });
     }
 
@@ -120,12 +133,16 @@ public class OrderService {
             receivable.setCurrency(order.getCurrency());
             receivable.setDueDate(LocalDate.ofInstant(now, ZoneOffset.UTC).plusDays(order.getPaymentTermDays()));
             receivables.create(receivable);
+            events.goodsReceived(order, receipt, receivable, now);
         });
     }
 
     public CommandExecutor.Result cancel(String requestId, long id) {
-        return commands.execute(requestId, CANCEL, id, CommandLog.fingerprint(CANCEL, id),
-                () -> move(find(id), OrderStatus.CANCELLED));
+        return commands.execute(requestId, CANCEL, id, CommandLog.fingerprint(CANCEL, id), () -> {
+            PurchaseOrder order = find(id);
+            move(order, OrderStatus.CANCELLED);
+            events.orderCancelled(order, order.getUpdatedAt());
+        });
     }
 
     public PurchaseOrder find(long id) {

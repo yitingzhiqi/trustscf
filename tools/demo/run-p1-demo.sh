@@ -124,13 +124,20 @@ say "1. Throwaway dependencies (MySQL, Redis, Kafka, EMQX, SeaweedFS, ClickHouse
 "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create \
   --if-not-exists --topic "$IOT_ENV.trustscf.iot.telemetry" --partitions 1 --replication-factor 1 >/dev/null 2>&1 \
   || die "could not create the Kafka topic"
+# scf-core's business events (T111). Created up front: this broker does not auto-create topics, and a
+# consumer that subscribed before its topic existed would only notice it at its next metadata refresh.
+for t in order-events receivable-state-changed; do
+  "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create \
+    --if-not-exists --topic "$IOT_ENV.trustscf.scf.$t" --partitions 1 --replication-factor 1 >/dev/null 2>&1 \
+    || die "could not create the Kafka topic $IOT_ENV.trustscf.scf.$t"
+done
 ch() { # credentials through a curl config on stdin, never the command line (/proc/<pid>/cmdline)
   printf 'user = "trustscf:%s"\n' "$DEMO_CLICKHOUSE_PASSWORD" | \
     curl -fsS -K - "http://127.0.0.1:18123/?database=trustscf" --data-binary "$1"
 }
 ch "$(cat "$ROOT/flink-jobs/src/main/resources/clickhouse/iot_telemetry_raw.sql")"
 ch "$(cat "$ROOT/flink-jobs/src/main/resources/clickhouse/iot_batch_anchor.sql")"
-info "all healthy; topic $IOT_ENV.trustscf.iot.telemetry and ClickHouse tables created"
+info "all healthy; Kafka topics ($IOT_ENV.trustscf.iot.telemetry, $IOT_ENV.trustscf.scf.*) and ClickHouse tables created"
 
 # ---------------------------------------------------------------------------------------------- services
 start_service() { # name port extra-env...
@@ -226,10 +233,10 @@ info "stopped the Flink job, iot-ingest and EMQX"
 say "3. Services: scf-core and reconcile"
 # shellcheck disable=SC2046
 start_service scf-core $PORT_SCF $(mysql_env trustscf_scf_core "$DEMO_MYSQL_SCF_CORE_PASSWORD") \
-  TRUSTSCF_SCF_LEDGER_BASE_URL=$LEDGER_URL TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN="$TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN"
+  TRUSTSCF_ENV=$IOT_ENV SPRING_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092 TRUSTSCF_SCF_LEDGER_BASE_URL=$LEDGER_URL TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN="$TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN"
 # shellcheck disable=SC2046
 start_service reconcile $PORT_RECONCILE $(mysql_env trustscf_reconcile "$DEMO_MYSQL_RECONCILE_PASSWORD") \
-  TRUSTSCF_RECONCILE_LEDGER_BASE_URL=$LEDGER_URL
+  TRUSTSCF_ENV=$IOT_ENV SPRING_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092 TRUSTSCF_RECONCILE_LEDGER_BASE_URL=$LEDGER_URL
 wait_ready scf-core $PORT_SCF
 wait_ready reconcile $PORT_RECONCILE
 

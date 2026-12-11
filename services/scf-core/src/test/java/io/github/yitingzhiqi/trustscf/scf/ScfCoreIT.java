@@ -54,6 +54,8 @@ import org.testcontainers.mysql.MySQLContainer;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "trustscf.scf.outbox.enabled=false",
+        // Business events wait in event_outbox; ScfEventsIT publishes them to a real Kafka (T111).
+        "trustscf.scf.events.enabled=false",
         "trustscf.scf.outbox.initial-backoff=2s",
         "trustscf.scf.outbox.max-backoff=8s",
         "trustscf.scf.outbox.lease=30s",
@@ -523,7 +525,8 @@ class ScfCoreIT {
                 "--spring.datasource.username=" + mysql.getUsername(),
                 "--spring.datasource.password=" + mysql.getPassword(),
                 "--trustscf.scf.ledger.base-url=" + LEDGER.baseUrl(),
-                "--trustscf.scf.outbox.poll-interval=100ms")) {
+                "--trustscf.scf.outbox.poll-interval=100ms",
+                "--trustscf.scf.events.enabled=false")) {
             long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
             assertThat(restarted.isRunning()).isTrue();
             while (LEDGER.accepted().size() < 2 && System.nanoTime() < deadline) {

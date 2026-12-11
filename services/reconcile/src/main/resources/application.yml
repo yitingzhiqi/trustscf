@@ -6,9 +6,23 @@ spring:
   # @ServiceConnection under `make dev-run S=reconcile`. Nothing is hard-coded.
   flyway:
     locations: classpath:db/migration
+  # scf-core order events (T111). SPRING_KAFKA_BOOTSTRAP_SERVERS comes from the environment, or from
+  # Testcontainers @ServiceConnection under `make dev-run S=reconcile`.
+  kafka:
+    consumer:
+      # One group per environment, so dev and CI sharing a broker never split each other's partitions.
+      group-id: ${trustscf.reconcile.scf-events.env}.reconcile
+      # A new group starts from the oldest retained event: documents of orders placed before reconcile
+      # first ran are not lost. Reprocessing is harmless (stored by content).
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 trustscf:
   reconcile:
+    scf-events:
+      # Topic prefix: reads dev.trustscf.scf.order-events, ci.trustscf.scf.order-events, ...
+      env: ${TRUSTSCF_ENV:dev}
     ledger:
       # Base URL of the ledger service, e.g. http://ledger:8080 (TRUSTSCF_RECONCILE_LEDGER_BASE_URL). Required.
       base-url: ${TRUSTSCF_RECONCILE_LEDGER_BASE_URL:}

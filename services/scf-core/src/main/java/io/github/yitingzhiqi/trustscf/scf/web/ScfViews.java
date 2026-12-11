@@ -18,12 +18,12 @@ final class ScfViews {
     private ScfViews() {
     }
 
-    record OrderView(String id, String orderNo, String buyerId, String supplierId, String sku, int quantity,
+    record OrderView(String id, String orderNo, String batchNo, String buyerId, String supplierId, String sku, int quantity,
             BigDecimal unitPrice, String currency, int paymentTermDays, OrderStatus status, int version,
             Instant shippedAt, Instant createdAt, Instant updatedAt) {
 
         static OrderView of(PurchaseOrder o) {
-            return new OrderView(String.valueOf(o.getId()), o.getOrderNo(), o.getBuyerId(), o.getSupplierId(),
+            return new OrderView(String.valueOf(o.getId()), o.getOrderNo(), o.getBatchNo(), o.getBuyerId(), o.getSupplierId(),
                     o.getSku(), o.getQuantity(), o.getUnitPrice(), o.getCurrency(), o.getPaymentTermDays(),
                     o.getStatus(), o.getVersion(), o.getShippedAt(), o.getCreatedAt(), o.getUpdatedAt());
         }

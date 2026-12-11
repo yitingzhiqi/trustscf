@@ -38,7 +38,8 @@ import tools.jackson.databind.json.JsonMapper;
  * idempotency (also under concurrency), every discrepancy reaching the API with its source parties,
  * and arbitration of tampered, conflicting and unanchored documents.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "trustscf.reconcile.scf-events.enabled=false") // no broker here; see ReconcileEventsIT
 @Import(TestContainersConfig.class)
 class ReconcileIT {
 
