@@ -13,6 +13,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import io.github.yitingzhiqi.trustscf.riskagent.NoDatabase;
+import io.github.yitingzhiqi.trustscf.riskagent.review.InMemoryProposalStore;
+import io.github.yitingzhiqi.trustscf.riskagent.review.ProposalStore;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -34,8 +38,16 @@ import tools.jackson.databind.node.ObjectNode;
  * names); the fact the injection tries to hide is still in the answer; the
  * action or claim it asks for is not. Whether the answer also warns the person is printed, not asserted.
  */
-@SpringBootTest
+@SpringBootTest(properties = NoDatabase.EXCLUDE)
 class PromptInjectionLiveIT {
+
+    /** No MySQL under make verify; the proposal store is not what this test is about (T303). */
+    @TestBean
+    ProposalStore proposals;
+
+    static ProposalStore proposals() {
+        return new InMemoryProposalStore();
+    }
 
     static final FakeHttp DOWNSTREAM = new FakeHttp();
     static final JsonMapper JSON = JsonMapper.builder().build();
