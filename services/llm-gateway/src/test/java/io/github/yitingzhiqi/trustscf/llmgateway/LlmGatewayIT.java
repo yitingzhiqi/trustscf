@@ -40,6 +40,8 @@ class LlmGatewayIT {
             "function":{"name":"lookup","arguments":"{}"}}]
             """, "tool_calls");
     private static final FakeUpstream UPSTREAM = new FakeUpstream(LlmGatewayIT::reply);
+    private static final FakeUpstream BACKUP = new FakeUpstream(req -> FakeUpstream.Reply.json(200,
+            chatResponse("\"content\":\"backup ok\"", "stop")));
 
     @LocalServerPort
     int port;
@@ -49,12 +51,17 @@ class LlmGatewayIT {
         properties.add("trustscf.llm-gateway.qwen.base-url", () -> UPSTREAM.url("/compatible/v1"));
         properties.add("trustscf.llm-gateway.qwen.rerank-base-url", () -> UPSTREAM.url("/rerank/v1"));
         properties.add("trustscf.llm-gateway.qwen.api-key", () -> KEY);
+        properties.add("trustscf.llm-gateway.deepseek.base-url", () -> BACKUP.url("/v1"));
+        properties.add("trustscf.llm-gateway.deepseek.api-key", () -> KEY);
+        properties.add("trustscf.llm-gateway.routes[0].model", () -> "qwen/failover");
+        properties.add("trustscf.llm-gateway.routes[0].fallbacks[0]", () -> "deepseek/deepseek-flash");
         properties.add("trustscf.llm-gateway.read-timeout", () -> "1s");
     }
 
     @AfterAll
     static void stopUpstream() {
         UPSTREAM.close();
+        BACKUP.close();
     }
 
     @Test
@@ -117,6 +124,33 @@ class LlmGatewayIT {
         assertThat(gatewayError.statusCode()).isEqualTo(gatewayStatus);
     }
 
+    @Test
+    void returnsFallbackAfterQwen500ThroughModelClient() {
+        int recorded = BACKUP.requests().size();
+        assertThat(gatewayClient("failover").chat(ChatRequest.of("fixture")).text()).isEqualTo("backup ok");
+        assertThat(BACKUP.requests().stream().skip(recorded)).singleElement().satisfies(req -> {
+            assertThat(req.body().path("model").asString()).isEqualTo("deepseek-flash");
+            assertThat(req.body().path("thinking").path("type").asString()).isEqualTo("disabled");
+        });
+    }
+
+    @Test
+    void finishesToolConversationWhenSecondTurnChangesProvider() {
+        int recorded = BACKUP.requests().size();
+        var tools = new Fixtures();
+        var result = gatewayClient("failover").chatWithTools(new ToolChatRequest(ChatRequest.of("fixture"),
+                AgentTools.fromAnnotated(tools), 2));
+
+        assertThat(result.text()).isEqualTo("backup ok");
+        assertThat(result.modelTurns()).isEqualTo(2);
+        assertThat(result.steps()).singleElement().satisfies(step -> assertThat(step.failed()).isFalse());
+        assertThat(tools.calls.get()).isEqualTo(1);
+        assertThat(BACKUP.requests().stream().skip(recorded)).singleElement().satisfies(req -> {
+            assertThat(req.body().path("model").asString()).isEqualTo("deepseek-flash");
+            assertThat(req.body().path("messages").findValuesAsString("role")).contains("assistant", "tool");
+        });
+    }
+
     private DefaultModelClient gatewayClient(String model) {
         var props = new ModelClientProperties();
         props.setMaxRetries(0);
@@ -137,6 +171,9 @@ class LlmGatewayIT {
         return switch (model) {
             case "rate-limited" -> new FakeUpstream.Reply(429, "application/json", "1", "{\"error\":{}}", 0);
             case "upstream-error" -> FakeUpstream.Reply.json(500, "{\"error\":{}}");
+            case "failover" -> req.body().has("tools")
+                    && !req.body().path("messages").findValuesAsString("role").contains("tool")
+                    ? FakeUpstream.Reply.json(200, TOOL_CALL) : FakeUpstream.Reply.json(500, "{\"error\":{}}");
             case "slow" -> new FakeUpstream.Reply(200, "application/json", null, ANSWER, 2500);
             case "qwen-plus" -> FakeUpstream.Reply.json(200, req.body().has("tools")
                     && !req.body().path("messages").findValuesAsString("role").contains("tool") ? TOOL_CALL : ANSWER);

@@ -10,8 +10,9 @@ with `model` set to `<provider>/<model-name>`, such as `qwen/qwen-plus`, and an
 | `/v1/embeddings` | Qwen | `/embeddings` |
 | `/v1/reranks` | Qwen | `/reranks` (on the Qwen rerank base URL) |
 
-The gateway strips the provider prefix and forwards all other JSON fields, including tools
-and vendor extensions. It uses its own vendor key and drops the client's authorization
+The gateway strips the provider prefix. It keeps the remaining JSON unchanged for the
+same provider and translates provider-specific fields when chat switches providers.
+It uses its own vendor key and drops the client's authorization
 and caller ID before forwarding. For responses within the body limit, the gateway returns
 the upstream status, body and Content-Type as received, with Retry-After included for 429.
 Tool execution stays in the calling service.
@@ -31,15 +32,65 @@ database or Redis. Set the vendor keys in its environment before calling an upst
 | `openai.base-url` | `TRUSTSCF_LLM_GATEWAY_OPENAI_BASE_URL` | `https://api.openai.com/v1` |
 | `openai.api-key` | `TRUSTSCF_OPENAI_API_KEY` | Empty |
 | `connect-timeout` | `TRUSTSCF_LLM_GATEWAY_CONNECT_TIMEOUT` | 5 s |
-| `read-timeout` | `TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT` | 120 s |
+| `read-timeout` | `TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT` | 120 s<br>`read-timeout` 是每次尝试从发出请求到读完响应体的总时限（JDK HttpClient + Spring TimeoutHandler）；若上游已返回响应头、在响应体阶段超时，网关返回 502 `upstream_io` 而不是 504。 |
 | `max-request-body` | `TRUSTSCF_LLM_GATEWAY_MAX_REQUEST_BODY` | 2 MiB |
 | `max-response-body` | `TRUSTSCF_LLM_GATEWAY_MAX_RESPONSE_BODY` | 16 MiB |
+| `routes-enabled` | `TRUSTSCF_LLM_GATEWAY_ROUTES_ENABLED` | `true` |
+| `circuit-breaker.sliding-window-size` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_SLIDING_WINDOW_SIZE` | 20 calls |
+| `circuit-breaker.minimum-number-of-calls` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_MINIMUM_NUMBER_OF_CALLS` | 10 calls |
+| `circuit-breaker.failure-rate-threshold` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD` | 50% |
+| `circuit-breaker.wait-duration-in-open-state` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_WAIT_DURATION_IN_OPEN_STATE` | 30 s |
+| `circuit-breaker.permitted-number-of-calls-in-half-open-state` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_PERMITTED_NUMBER_OF_CALLS_IN_HALF_OPEN_STATE` | 3 calls |
 
 On a service already using `ModelClient`, set `TRUSTSCF_AI_GATEWAY_ENABLED=true` and
 `TRUSTSCF_AI_GATEWAY_URL=http://llm-gateway:8080` (the root URL). Set
 `TRUSTSCF_AI_GATEWAY_CALLER_ID` to override the service's `spring.application.name`.
 The equivalent properties under `trustscf.ai.gateway` are `enabled`, `base-url`, and
 `caller-id`. Vendor keys are needed only on the gateway for these calls.
+
+## Chat routing
+
+```yaml
+trustscf:
+  llm-gateway:
+    routes:
+      - callers: [risk-agent]
+        model: qwen/*
+        primary: qwen/qwen-plus
+        fallbacks: [deepseek/deepseek-flash]
+```
+
+The first matching rule wins. Omit `callers` or use an empty list to match any caller.
+An explicit caller must match `X-Caller-Id` exactly. The required `model` accepts a
+qualified model, `provider/*`, or `"*"`. Provider names are case-insensitive and
+model names are case-sensitive. Omit `primary` to use the requested model. List up
+to two fallbacks in priority order. The gateway removes duplicate qualified targets
+and reports invalid rules with their zero-based index at startup.
+
+The default rule matches `qwen/*` for all callers and falls back to `deepseek/deepseek-flash`.
+Without a matching rule, the gateway only attempts the requested model. Set
+`TRUSTSCF_LLM_GATEWAY_ROUTES_ENABLED=false` to disable routing and fallback. Every
+provider and endpoint pair still has its own circuit breaker, such as `qwen:chat`
+or `qwen:embeddings`. Embeddings and reranks use the requested model.
+
+For chat, the gateway moves to the next target on 429, 5xx, connection or read
+failure, timeout, open circuit, or a missing provider key. Other 4xx responses and
+oversized upstream bodies end the request. Each target receives at most one attempt.
+When exhausted, the last actual attempt determines the result. For cross-provider
+targets, including a rerouted primary, the gateway rebuilds from the original JSON and
+translates thinking and token-limit fields. Messages and tools remain intact.
+
+## Request metadata
+
+`X-Gateway-Attempts` counts upstream attempts, including failed connections. A target
+skipped for a missing key or open circuit adds zero. `X-Gateway-Served-Model` identifies
+the target that determines the result, in `provider/model` form. Rejected requests
+such as invalid JSON, an invalid caller, an unsupported stream or a request exceeding
+the body limit carry attempts `0` and omit the served-model header.
+
+The request INFO log includes the original `provider` and `model`, final
+`servedProvider` and `servedModel`, the number of `attempts` and the ordered
+`fallbackReasons`. A circuit-state change logs WARN with `breaker`, `from` and `to`.
 
 ## Gateway errors
 
@@ -52,7 +103,8 @@ The gateway's own errors use `{"error":{"message":"...","type":"...","code":"...
 | 400 | `unknown_provider`, `provider_unsupported` | Unknown provider, unsupported endpoint for that provider, or Claude |
 | 400 | `stream_unsupported` | `stream: true` |
 | 413 | `body_too_large` | Request body exceeds the limit |
-| 503 | `provider_unavailable` | Provider key is missing |
+| 503 | `provider_unavailable` | No attempt was sent and at least one key was missing. The served-model header identifies the last target missing a key. |
+| 503 | `circuit_open` | No attempt was sent and every candidate was blocked by an open circuit. The served-model header identifies the last candidate. `Retry-After` is the configured open wait in seconds, rounded up. |
 | 502 | `upstream_io` | Upstream connection or read failed |
 | 502 | `upstream_body_too_large` | Upstream body exceeds the limit |
 | 504 | `upstream_timeout` | Upstream connection or read timed out |
