@@ -57,6 +57,25 @@ public final class DefaultModelClient implements ModelClient {
     }
 
     @Override
+    public ToolChatResult chatWithTools(ToolChatRequest request) {
+        ChatRequest chatRequest = request.chat();
+        ModelProvider provider = chatRequest.provider() != null ? chatRequest.provider() : defaultChatProvider;
+        ChatBackend backend = chat.get(provider);
+        if (backend == null) {
+            throw notConfigured(provider);
+        }
+        int maxTokens = chatRequest.maxTokens() != null ? chatRequest.maxTokens() : defaultMaxTokens;
+        Timed<ToolChatResult> timed = timed(provider, () -> backend.callWithTools(request, maxTokens));
+        ToolChatResult r = timed.value();
+        log.info("model tool-chat provider={} model={} latencyMs={} turns={} toolCalls={} failedToolCalls={} "
+                + "outcome={} inputTokens={} outputTokens={}", provider, r.model(), timed.latency().toMillis(),
+                r.modelTurns(), r.steps().size(), r.steps().stream().filter(ToolStep::failed).count(), r.outcome(),
+                r.usage().inputTokens(), r.usage().outputTokens());
+        return new ToolChatResult(r.text(), r.outcome(), r.provider(), r.model(), r.finishReason(), r.modelTurns(),
+                r.steps(), r.usage(), timed.latency());
+    }
+
+    @Override
     public EmbeddingResult embed(EmbeddingRequest request) {
         if (embedding == null) {
             throw notConfigured(ModelProvider.QWEN);

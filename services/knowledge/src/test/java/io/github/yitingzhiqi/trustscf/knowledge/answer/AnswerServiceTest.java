@@ -20,6 +20,8 @@ import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankResult;
 import io.github.yitingzhiqi.trustscf.common.ai.TokenUsage;
+import io.github.yitingzhiqi.trustscf.common.ai.ToolChatRequest;
+import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.knowledge.KnowledgeErrorCode;
 import io.github.yitingzhiqi.trustscf.knowledge.anchor.DocumentVerifier;
@@ -554,6 +556,11 @@ class AnswerServiceTest {
 
         @Override
         public EmbeddingResult embed(EmbeddingRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ToolChatResult chatWithTools(ToolChatRequest request) {
             throw new UnsupportedOperationException();
         }
 

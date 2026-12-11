@@ -36,6 +36,7 @@
     <module>scf-core</module>
     <module>reconcile</module>
     <module>knowledge</module>
+    <module>risk-agent</module>
   </modules>
 
   <dependencyManagement>

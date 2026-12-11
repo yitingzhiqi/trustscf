@@ -15,6 +15,13 @@ public interface ModelClient {
 
     EmbeddingResult embed(EmbeddingRequest request);
 
+    /**
+     * Lets the model call tools before it answers (ADR-0008). Each tool call is logged by common-ai (name,
+     * latency, outcome, hashes of arguments and result) and returned in {@link ToolChatResult#steps()}.
+     * A tool that throws does not end the run: the model sees an error text instead.
+     */
+    ToolChatResult chatWithTools(ToolChatRequest request);
+
     /** Orders candidate texts by relevance to a query (Qwen {@code qwen3-rerank}, ADR-0007). */
     RerankResult rerank(RerankRequest request);
 }

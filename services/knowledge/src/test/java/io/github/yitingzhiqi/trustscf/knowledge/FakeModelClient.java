@@ -10,6 +10,8 @@ import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankResult;
 import io.github.yitingzhiqi.trustscf.common.ai.TokenUsage;
+import io.github.yitingzhiqi.trustscf.common.ai.ToolChatRequest;
+import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -176,5 +178,10 @@ public final class FakeModelClient implements ModelClient {
             v[i] *= scale;
         }
         return v;
+    }
+
+    @Override
+    public ToolChatResult chatWithTools(ToolChatRequest request) {
+        throw new UnsupportedOperationException();
     }
 }

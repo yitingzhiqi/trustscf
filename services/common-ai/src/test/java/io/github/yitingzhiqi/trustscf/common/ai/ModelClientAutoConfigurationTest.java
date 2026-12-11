@@ -105,6 +105,11 @@ class ModelClientAutoConfigurationTest {
             public RerankResult rerank(RerankRequest request) {
                 throw new UnsupportedOperationException();
             }
+
+            @Override
+            public ToolChatResult chatWithTools(ToolChatRequest request) {
+                throw new UnsupportedOperationException();
+            }
         };
         runner.withBean(ModelClient.class, () -> custom)
                 .run(ctx -> assertThat(ctx.getBean(ModelClient.class)).isSameAs(custom));
