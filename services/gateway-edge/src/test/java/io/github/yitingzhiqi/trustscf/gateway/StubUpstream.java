@@ -23,6 +23,7 @@ final class StubUpstream implements AutoCloseable {
                             + "\",\"authorization\":\"" + h.get("Authorization", "")
                             + "\",\"cookie\":\"" + h.get("Cookie", "")
                             + "\",\"caller\":\"" + h.get("X-Caller-Id", "")
+                            + "\",\"roles\":\"" + h.get("X-Caller-Roles", "")
                             + "\",\"requestId\":\"" + h.get("X-Request-Id", "") + "\"}";
                     return response.header("Content-Type", "application/json").sendString(Mono.just(body));
                 })

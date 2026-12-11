@@ -25,13 +25,19 @@ import org.springframework.security.web.server.context.NoOpServerSecurityContext
 /**
  * Authentication at the edge (ADR-010): every {@code /api/**} call needs a bearer JWT signed with
  * HS256, issued for this platform ({@code iss}, {@code aud}), not expired, with a well-formed
- * subject (the caller id). Health probes stay open; everything else is denied.
+ * subject (the caller id) and, if present, well-formed {@code roles}. Health probes stay open;
+ * everything else is denied.
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
 
     /** The caller id ends up in a Redis key, a header and logs: keep it short and plain. */
     static final Pattern CALLER_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
+
+    /** Optional {@code roles} claim: a short list of upper-case role names, forwarded as-is. */
+    static final String ROLES_CLAIM = "roles";
+    static final Pattern ROLE = Pattern.compile("[A-Z][A-Z0-9_]{0,31}");
+    static final int MAX_ROLES = 8;
 
     private static final int MIN_KEY_BYTES = 32;
 
@@ -97,6 +103,23 @@ class SecurityConfig {
                 expiresRequired,
                 new JwtIssuerValidator(jwt.issuer()),
                 audience,
-                subject);
+                subject,
+                SecurityConfig::validRoles);
+    }
+
+    /**
+     * The gateway does not decide what a role may do (each service does, ADR-0010), but it only
+     * forwards role names that are safe in a header: absent, or a list of at most
+     * {@value #MAX_ROLES} names matching {@link #ROLE}. Anything else rejects the whole token.
+     */
+    private static OAuth2TokenValidatorResult validRoles(Jwt token) {
+        if (!token.hasClaim(ROLES_CLAIM)) {
+            return OAuth2TokenValidatorResult.success();
+        }
+        boolean ok = token.getClaim(ROLES_CLAIM) instanceof java.util.List<?> roles
+                && roles.size() <= MAX_ROLES
+                && roles.stream().allMatch(r -> r instanceof String s && ROLE.matcher(s).matches());
+        return ok ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "roles is malformed", null));
     }
 }

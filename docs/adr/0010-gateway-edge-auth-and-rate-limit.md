@@ -43,12 +43,23 @@
 - 鉴权用 **JWT，P1 用 HS256**。必须有 `exp`、`iss`、`aud`、`sub`，`sub` 即调用方 id，只允许 `[A-Za-z0-9._-]{1,64}`（它会进 Redis 键、请求头和日志）。时钟偏差容忍 30 秒。只认 `Authorization: Bearer` 头，不认查询参数里的令牌（URL 会进访问日志和浏览器历史）。拒绝 `alg: none` 与其他算法。密钥 `GATEWAY_JWT_SECRET`（Base64，≥ 256 位）只放环境变量，缺失或过短网关拒绝启动。
   - 以后有 IdP 时切换到 RS256 + JWKS：只换 `ReactiveJwtDecoder` 的构建方式（`issuer-uri` 或 `jwk-set-uri`），路由、限流、下游不变。
   - P1 的令牌由运维用 `services/gateway-edge/scripts/dev-token.sh` 签发（短有效期，默认 15 分钟），这不是 IdP，只用于开发和演示。
-- 授权（P1 粗粒度）：`/api/**` 需要合法令牌；`/api/*/internal/**`（服务间接口）一律 403，不转发；`/livez`、`/readyz`、`/actuator/health/**`、`/actuator/info` 开放；其他路径一律拒绝。按角色或 scope 的细粒度授权留给有前端或多租户需求时再加。
+- 授权（P1 粗粒度）：`/api/**` 需要合法令牌；`/api/*/internal/**`（服务间接口）一律 403，不转发；`/livez`、`/readyz`、`/actuator/health/**`、`/actuator/info` 开放；其他路径一律拒绝。细粒度授权见下方「补充：角色声明（T112）」。
 - 限流：`RedisRateLimiter` 令牌桶，键为 `<前缀>:caller:<sub>`，Spring Cloud Gateway 会再加上路由 id，所以**每个调用方对每个上游服务各有一个桶**。默认每秒补 20 个、桶容量 40，可用 `GATEWAY_RATE_LIMIT_PER_SECOND`、`GATEWAY_RATE_LIMIT_BURST` 调整；键前缀 `GATEWAY_RATE_LIMIT_KEY_PREFIX` 用于开发与 CI 共用 Redis 时区分（AGENTS.md 5.1）。超限返回 429，带 `X-RateLimit-*` 头和统一错误格式（`COMMON.TOO_MANY_REQUESTS`、`requestId`），请求不到达上游。未认证的请求在限流之前就被拒绝，不消耗任何桶。
 - Redis 故障时**放行**：Redis 超时设为 500 ms，避免拖慢所有请求；Redis 健康检查不参与网关的 health/readiness，免得 Redis 故障把唯一入口摘掉。Redis 由自己的监控告警。
-- 下游信任边界：网关转发前删除 `Authorization`、`Cookie`，删除客户端自带的 `X-Caller-Id`，再写入验证过的 `sub`。下游服务不对公网开放（ADR-005），信任 `X-Caller-Id`。
+- 下游信任边界：网关转发前删除 `Authorization`、`Cookie`，删除客户端自带的 `X-Caller-Id` 与 `X-Caller-Roles`，再写入验证过的 `sub` 与 `roles`。下游服务不对公网开放（ADR-005），信任这两个头。
 - 日志：网关自己的访问日志只记白名单字段（方法、不含查询串的路径、状态码、路由、调用方、请求 id、耗时），不记任何头、查询串和请求体。Spring Cloud Gateway 的 `ObservedRequestHttpHeadersFilter` 在 DEBUG 级别会打印所有转发头（T108 测试中发现），在 `application.yml` 把它固定为 INFO，开 `org.springframework.cloud.gateway=DEBUG` 也不会泄露；reactor-netty 的 wiretap 不得在非一次性环境开启。common-core 的 JSON 脱敏是第二道防线。
 - 错误：401/403/404/429 之外的网关错误也用平台统一格式（RFC 9457 + `code` + `requestId`）；上游连不上返回 503 `COMMON.DEPENDENCY_UNAVAILABLE`，不回显上游地址。401 不说明令牌为什么无效。
+
+## 补充：角色声明（T112，2026-12-11）
+
+背景：P1 复盘 R4，持有任何有效令牌的调用方都能替买方确权。用户在三种角色来源中选了「JWT 带角色、网关转发」（另两种是 scf-core 本地配置表、scf-core 角色库表）：角色和身份一起由签发方决定，换成 IdP 后不需要改下游。
+
+- 令牌可带可选声明 `roles`：字符串数组，最多 8 个，每个必须匹配 `[A-Z][A-Z0-9_]{0,31}`。格式不对（不是数组、小写、含逗号或空格、超过 8 个）整个令牌 401，不说明原因。没有 `roles` 是合法的，表示没有角色。
+- 网关只保证角色是签发方给的、格式安全，不判断角色能做什么：转发前删掉客户端自带的 `X-Caller-Roles`，有角色时写入去重、排序、逗号分隔的值。
+- 授权在各服务里做：scf-core 的角色表与「角色 + 单据上的当事方 id」规则见 `services/scf-core/README.md`。服务不认识的角色名忽略，不报错（令牌可能带给别的服务的角色）。
+- 角色名约定：`BUYER`、`SUPPLIER`、`FUNDER`、`RISK_AGENT`（P3 风控 Agent，只读）。新增角色先在使用它的服务里定义含义，再由签发方发放。
+- 开发令牌：`ROLES=BUYER services/gateway-edge/scripts/dev-token.sh BUYER-0001`。
+- 代价：改角色要重新签发令牌（有效期短，影响小）；HS256 密钥泄露的后果从「冒充任意调用方」扩大到「冒充任意调用方并自封任意角色」，密钥保管要求不变。
 
 ## 后果
 
@@ -59,6 +70,6 @@
 
 ## 验证
 
-- `make verify`（`GatewayEdgeTest`、`SecurityConfigTest`，不连 Redis，限流用内存替身）：三条路由、路径原样转发；无令牌 / 签名错误 / 过期 / 无 `exp` / 签发方错误 / 受众错误 / 无 `sub` / `sub` 含换行 / `alg: none` / 查询参数传令牌全部 401 且上游未被调用；内部接口 403；未知前缀 404；上游不可达 503 且不暴露地址；`Authorization`、`Cookie` 不转发、伪造的 `X-Caller-Id` 被覆盖；DEBUG 级别下日志中没有令牌、签名、Cookie、自定义密钥头；缺失、过短、非 Base64 的密钥让启动失败。
+- `make verify`（`GatewayEdgeTest`、`SecurityConfigTest`，不连 Redis，限流用内存替身）：三条路由、路径原样转发；无令牌 / 签名错误 / 过期 / 无 `exp` / 签发方错误 / 受众错误 / 无 `sub` / `sub` 含换行 / `alg: none` / 查询参数传令牌全部 401 且上游未被调用；内部接口 403；未知前缀 404；上游不可达 503 且不暴露地址；`Authorization`、`Cookie` 不转发、伪造的 `X-Caller-Id` 被覆盖；`roles` 去重排序后以 `X-Caller-Roles` 转发、客户端伪造的 `X-Caller-Roles` 被删除、`roles` 格式错误（非数组、含逗号、小写、超过 8 个）401（T112）；DEBUG 级别下日志中没有令牌、签名、Cookie、自定义密钥头；缺失、过短、非 Base64 的密钥让启动失败。
 - `make test-integration`（`GatewayEdgeRedisIT`，Testcontainers Redis 8.4.9）：突发容量 3 时第 4 次返回 429 且带 `X-RateLimit-Remaining: 0`，上游未被调用；Redis 里出现按路由和调用方区分的桶；换一个调用方不受影响；1 秒后令牌补回；未认证请求不产生任何 Redis 键；停掉 Redis 后请求在 3 秒内放行，鉴权仍然生效。
 - 2026-12-09 在云端临时容器（JDK 25.0.5、Docker）全部通过；`make dev-run S=gateway-edge` 手动验证了无令牌 401、带令牌转发、未知前缀 404。

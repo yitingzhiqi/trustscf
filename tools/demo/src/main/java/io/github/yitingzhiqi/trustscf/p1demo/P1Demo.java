@@ -39,6 +39,11 @@ public final class P1Demo {
     private static final Set<Integer> OK = Set.of(200);
     private static final Set<Integer> CREATED = Set.of(200, 201);
     private static final Set<Integer> ACCEPTED = Set.of(200, 202);
+    private static final Set<Integer> FORBIDDEN = Set.of(403);
+    // What gateway-edge would forward for each party's JWT (T112, ADR-0010).
+    private static final Api.Caller BUYER = new Api.Caller("BUYER-0001", "BUYER");
+    private static final Api.Caller SUPPLIER = new Api.Caller("SUPPLIER-0001", "SUPPLIER");
+    private static final Api.Caller FUNDER = new Api.Caller("FUNDER-0001", "FUNDER");
 
     private final DemoConfig config;
     private final Api api;
@@ -83,28 +88,28 @@ public final class P1Demo {
     StoryDocs.ScfOutcome financeTheShipment() {
         section("B. Receivable and financing (scf-core; every state change goes to the chain via the outbox)");
         Map<String, Object> order = new LinkedHashMap<>();
-        order.put("buyerId", "BUYER-0001");
-        order.put("supplierId", "SUPPLIER-0001");
+        order.put("buyerId", BUYER.id());
+        order.put("supplierId", SUPPLIER.id());
         order.put("sku", "FRUIT-CHERRY-5KG");
         order.put("quantity", 1200);
         order.put("unitPrice", "86.50");
         order.put("currency", "CNY");
         order.put("paymentTermDays", 90);
-        var placed = api.post(scf("/api/scf/orders"), key("order"), order, null, CREATED).body();
+        var placed = api.post(BUYER, scf("/api/scf/orders"), key("order"), order, null, CREATED).body();
         String orderId = placed.path("id").asString();
         String orderNo = placed.path("orderNo").asString();
         step("B1", "buyer places order", orderNo + " " + placed.path("quantity").asInt() + " boxes x "
                 + money(placed.path("unitPrice")) + " " + placed.path("currency").asString() + ", "
                 + placed.path("status").asString());
 
-        var again = api.post(scf("/api/scf/orders"), key("order"), order, null, CREATED);
+        var again = api.post(BUYER, scf("/api/scf/orders"), key("order"), order, null, CREATED);
         step("B1'", "same request sent again", "Idempotent-Replayed=" + again.replayed() + ", still "
                 + again.body().path("orderNo").asString() + " (no second order)");
 
-        var shipped = api.post(scf("/api/scf/orders/" + orderId + "/shipment"), key("ship"), null, null, OK).body();
+        var shipped = api.post(SUPPLIER, scf("/api/scf/orders/" + orderId + "/shipment"), key("ship"), null, null, OK).body();
         step("B2", "supplier ships the batch " + config.batchNo(), orderNo + " " + shipped.path("status").asString());
 
-        var receipt = api.post(scf("/api/scf/orders/" + orderId + "/receipt"), key("receive"),
+        var receipt = api.post(BUYER, scf("/api/scf/orders/" + orderId + "/receipt"), key("receive"),
                 Map.of("receivedQuantity", placed.path("quantity").asInt()), null, OK).body();
         JsonNode receivable = receipt.path("receivable");
         String receivableId = receivable.path("id").asString();
@@ -114,25 +119,30 @@ public final class P1Demo {
                 + receivable.path("currency").asString() + " due " + receivable.path("dueDate").asString() + ", "
                 + receivable.path("status").asString());
 
-        var confirmed = api.post(scf("/api/scf/receivables/" + receivableId + "/confirmation"), key("confirm"), null,
+        var impersonated = api.post(SUPPLIER, scf("/api/scf/receivables/" + receivableId + "/confirmation"),
+                key("confirm-as-supplier"), null, null, FORBIDDEN).body();
+        step("B3'", "supplier tries to confirm on the buyer's behalf", "HTTP 403 "
+                + impersonated.path("code").asString() + " (only the debtor may confirm)");
+
+        var confirmed = api.post(BUYER, scf("/api/scf/receivables/" + receivableId + "/confirmation"), key("confirm"), null,
                 null, OK).body();
         step("B4", "buyer confirms the debt (确权)", receivable.path("receivableNo").asString() + " "
                 + confirmed.path("status").asString());
 
         String financings = "/api/scf/receivables/" + receivableId + "/financings";
         BigDecimal financed = receivableAmount.multiply(new BigDecimal("0.80")).setScale(2, RoundingMode.DOWN);
-        var applied = api.post(scf(financings), key("apply"), Map.of("applicationRef", config.runId() + "-APP-1",
+        var applied = api.post(SUPPLIER, scf(financings), key("apply"), Map.of("applicationRef", config.runId() + "-APP-1",
                 "amount", financed.toPlainString()), null, CREATED).body();
         String financingId = applied.path("id").asString();
         String financingNo = applied.path("financingNo").asString();
         step("B5", "supplier applies for financing (80%)", financingNo + " " + financed.toPlainString() + ", "
                 + applied.path("status").asString());
 
-        var approved = api.post(scf(financings + "/" + financingId + "/approval"), key("approve"), null, null, OK)
+        var approved = api.post(FUNDER, scf(financings + "/" + financingId + "/approval"), key("approve"), null, null, OK)
                 .body();
         step("B6", "financier approves", financingNo + " " + approved.path("status").asString());
 
-        var prepared = api.post(scf(financings + "/" + financingId + "/disbursement-preparation"), key("prepare"),
+        var prepared = api.post(FUNDER, scf(financings + "/" + financingId + "/disbursement-preparation"), key("prepare"),
                 null, null, CREATED).body();
         step("B7", "financier prepares the disbursement", "confirmation " + prepared.path("id").asString()
                 + " expires " + prepared.path("expiresAt").asString());
@@ -143,9 +153,9 @@ public final class P1Demo {
         step("B8", "operator confirms the payout (human in the loop)", financingNo + " "
                 + disbursed.path("status").asString());
 
-        var settled = api.post(scf(financings + "/" + financingId + "/settlement"), key("settle"), null, null, OK)
+        var settled = api.post(FUNDER, scf(financings + "/" + financingId + "/settlement"), key("settle"), null, null, OK)
                 .body();
-        var closed = api.get(scf("/api/scf/receivables/" + receivableId), OK).body();
+        var closed = api.get(FUNDER, scf("/api/scf/receivables/" + receivableId), OK).body();
         step("B9", "buyer pays at maturity, financing settled", financingNo + " "
                 + settled.path("status").asString() + ", " + receivable.path("receivableNo").asString() + " "
                 + closed.path("status").asString());

@@ -26,15 +26,29 @@ public final class Api {
     }
 
     /**
+     * The identity gateway-edge forwards after verifying a JWT ({@code X-Caller-Id}, {@code X-Caller-Roles},
+     * ADR-0010). The demo calls services directly, so it sends what the gateway would.
+     */
+    public record Caller(String id, String roles) {
+    }
+
+    /**
      * POST a command.
      *
      * @param idempotencyKey sent as {@code Idempotency-Key}; null for APIs that dedupe on the body instead
      * @param bearer         operator credential for internal endpoints; null everywhere else. Never printed.
      */
     public Reply post(URI uri, String idempotencyKey, Object body, String bearer, Set<Integer> expected) {
+        return post(null, uri, idempotencyKey, body, bearer, expected);
+    }
+
+    /** POST a command as {@code caller} (null: no identity headers). */
+    public Reply post(Caller caller, URI uri, String idempotencyKey, Object body, String bearer,
+            Set<Integer> expected) {
         var builder = HttpRequest.newBuilder(uri).timeout(TIMEOUT).header("Content-Type", "application/json")
                 .POST(body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+        identify(builder, caller);
         if (idempotencyKey != null) {
             builder.header("Idempotency-Key", idempotencyKey);
         }
@@ -45,7 +59,19 @@ public final class Api {
     }
 
     public Reply get(URI uri, Set<Integer> expected) {
-        return send(HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build(), expected);
+        return get(null, uri, expected);
+    }
+
+    public Reply get(Caller caller, URI uri, Set<Integer> expected) {
+        var builder = HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET();
+        identify(builder, caller);
+        return send(builder.build(), expected);
+    }
+
+    private static void identify(HttpRequest.Builder builder, Caller caller) {
+        if (caller != null) {
+            builder.header("X-Caller-Id", caller.id()).header("X-Caller-Roles", caller.roles());
+        }
     }
 
     private Reply send(HttpRequest request, Set<Integer> expected) {

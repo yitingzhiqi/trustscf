@@ -1,5 +1,7 @@
 package io.github.yitingzhiqi.trustscf.scf.web;
 
+import io.github.yitingzhiqi.trustscf.scf.access.AccessPolicy;
+import io.github.yitingzhiqi.trustscf.scf.access.Caller;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.common.core.error.CommonErrorCode;
 import io.github.yitingzhiqi.trustscf.scf.command.CommandExecutor;
@@ -55,15 +57,18 @@ class OrderController {
 
     private final OrderService orders;
     private final ReceivableService receivables;
+    private final AccessPolicy access;
 
-    OrderController(OrderService orders, ReceivableService receivables) {
+    OrderController(OrderService orders, ReceivableService receivables, AccessPolicy access) {
         this.orders = orders;
         this.receivables = receivables;
+        this.access = access;
     }
 
     @PostMapping
-    ResponseEntity<OrderView> place(@RequestHeader(REQUEST_ID) String requestId,
+    ResponseEntity<OrderView> place(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
             @Valid @RequestBody PlaceOrderBody body) {
+        access.placeOrder(caller, body.buyerId());
         var result = orders.place(requestId, new OrderService.PlaceOrder(body.buyerId(), body.supplierId(), body.sku(),
                 body.quantity(), body.unitPrice(), body.currency() == null ? "CNY" : body.currency(),
                 body.paymentTermDays() == null ? 90 : body.paymentTermDays()));
@@ -71,32 +76,38 @@ class OrderController {
     }
 
     @GetMapping("/{id}")
-    OrderView get(@PathVariable long id) {
+    OrderView get(Caller caller, @PathVariable long id) {
+        access.readOrder(caller, id);
         return OrderView.of(orders.find(id));
     }
 
     @PostMapping("/{id}/shipment")
-    ResponseEntity<OrderView> ship(@RequestHeader(REQUEST_ID) String requestId, @PathVariable long id) {
+    ResponseEntity<OrderView> ship(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
+            @PathVariable long id) {
+        access.shipOrder(caller, id);
         var result = orders.ship(requestId, id);
         return respond(result, HttpStatus.OK, orderView(result));
     }
 
     /** Goods received: creates the goods receipt and the supplier's receivable (state CREATED). */
     @PostMapping("/{id}/receipt")
-    ResponseEntity<ReceiptView> receive(@RequestHeader(REQUEST_ID) String requestId, @PathVariable long id,
-            @Valid @RequestBody ReceiveBody body) {
+    ResponseEntity<ReceiptView> receive(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
+            @PathVariable long id, @Valid @RequestBody ReceiveBody body) {
+        access.receiveOrder(caller, id);
         var result = orders.receive(requestId, id, body.receivedQuantity());
         return respond(result, HttpStatus.OK, receiptView(result.id()));
     }
 
     @GetMapping("/{id}/receipt")
-    ReceiptView receipt(@PathVariable long id) {
-        orders.find(id);
+    ReceiptView receipt(Caller caller, @PathVariable long id) {
+        access.readOrder(caller, id);
         return receiptView(id);
     }
 
     @PostMapping("/{id}/cancellation")
-    ResponseEntity<OrderView> cancel(@RequestHeader(REQUEST_ID) String requestId, @PathVariable long id) {
+    ResponseEntity<OrderView> cancel(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
+            @PathVariable long id) {
+        access.cancelOrder(caller, id);
         var result = orders.cancel(requestId, id);
         return respond(result, HttpStatus.OK, orderView(result));
     }
