@@ -159,6 +159,7 @@ Host trustscf-dev
   | `logs [服务名]` | 查看日志，服务名只允许小写字母、数字、连字符 |
   | `backup` | 立即备份，产物归 trustscf 所有，可 scp 拉回 |
   | `mysql-accounts` | 在运行中的 MySQL 上创建或更新每服务账号（幂等，T102） |
+  | `clickhouse-accounts` | 在运行中的 ClickHouse 上创建或更新只读账号 `iot_query_ro`（幂等，T307；新命令，已装的旧版脚本要重新安装才有） |
 
 - `/opt/trustscf` 本身归 root（755），只有 `data`、`backup` 子目录归 trustscf；脚本每次运行前检查检出目录及其所有上级目录都归 root 且组和其他人不可写，否则拒绝执行（防止改名替换检出目录后以 root 跑自己的 Makefile）。
 - 脚本只运行 `/opt/trustscf/deploy` 里的配置。这是 root 所有的 main 分支检出，trustscf 不能修改；每次 `sync` 都丢弃本地改动。要改 compose 或 Makefile，必须先合并 PR，再 `sync`。参数逐一校验，多余参数直接拒绝。
@@ -169,6 +170,7 @@ Host trustscf-dev
   1. 在 `/opt/trustscf/deploy/.env` 末尾追加 `MYSQL_LEDGER_PASSWORD=<openssl rand -hex 16 的输出>`（不要贴进聊天；`MYSQL_SCF_CORE_PASSWORD`、`MYSQL_RECONCILE_PASSWORD`、`MYSQL_KNOWLEDGE_PASSWORD`、`MYSQL_RISK_AGENT_PASSWORD` 同样各生成一个）；
   2. 合并后 `sudo trustscf-deps sync`，并把新版 `deploy/remote/trustscf-deps` 重新安装到 `/usr/local/sbin`（脚本新增了 `mysql-accounts` 命令）；
   3. `sudo trustscf-deps up-base`（compose 发现 MySQL 环境变量变化会重建容器，数据卷保留），再 `sudo trustscf-deps mysql-accounts`。
+- ClickHouse 只读账号（T302 定、T307 落地）：`deploy/compose/clickhouse/init/02-query-accounts.sh` 建 `iot_query_ro`，只有 `trustscf.iot_batch_anchor` 的 SELECT，另设 `readonly = 2`；密码来自 `.env` 的 `TRUSTSCF_IOT_QUERY_CLICKHOUSE_PASSWORD`（为空则跳过）。ClickHouse 首次启动时自动执行；已有数据的实例用 `sudo trustscf-deps clickhouse-accounts`。目前 ClickHouse 没有在任何服务器常驻，2026-12-11 用户决定先不在服务器建，P5 部署时再建（`make demo-p3` 每次在临时实例里验证权限）。
 - 开发与 CI 用不同库名、主题前缀、索引前缀。
 
 ## 6. 备份、到期与成本

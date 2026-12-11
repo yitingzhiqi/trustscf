@@ -15,13 +15,13 @@ import java.util.List;
  * scf-core. The invoice (seller) and the payment are not scf-core's documents: their parties anchor and push
  * them (ADR-0013). This driver plays those two parties, so the numbers match the business flow exactly.
  */
-final class StoryDocs {
+public final class StoryDocs {
 
     private StoryDocs() {
     }
 
     /** What the scf-core steps produced; enough to issue the order, receipt, invoice and payment. */
-    record ScfOutcome(String orderNo, int orderedQuantity, BigDecimal unitPrice, String currency, String receiptId,
+    public record ScfOutcome(String orderNo, int orderedQuantity, BigDecimal unitPrice, String currency, String receiptId,
             int receivedQuantity, String receivableId, BigDecimal receivableAmount, String financingNo) {
     }
 
@@ -29,7 +29,7 @@ final class StoryDocs {
      * Invoice (seller) and payment (buyer pays the invoice at maturity, which repays the financing), in that
      * order.
      */
-    static List<ReconDocument> partyDocuments(String batchNo, ScfOutcome s, LocalDate day) {
+    public static List<ReconDocument> partyDocuments(String batchNo, ScfOutcome s, LocalDate day) {
         String invoiceNo = "INV-" + s.receivableId();
         return List.of(
                 new ReconDocument(batchNo, DocumentType.INVOICE, invoiceNo, SourceParty.SELLER, s.orderNo(), null,

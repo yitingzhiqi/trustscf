@@ -7,7 +7,7 @@
 ENV_FILE ?= .env
 COMPOSE ?= docker compose --env-file $(ENV_FILE) -f deploy/compose/compose.yml
 
-.PHONY: env up-base up-data up-search require-milvus-password down ps logs deps-config backup mysql-accounts
+.PHONY: env up-base up-data up-search require-milvus-password down ps logs deps-config backup mysql-accounts clickhouse-accounts
 
 env: ## Create .env with random secrets (remote host, once)
 	deploy/remote/gen-env.sh
@@ -40,6 +40,9 @@ deps-config: ## Validate compose.yml (ENV_FILE=.env by default; CI uses ENV_FILE
 
 mysql-accounts: ## Create or update the per-service MySQL accounts on the running MySQL (idempotent)
 	$(COMPOSE) --profile base exec -T mysql bash /docker-entrypoint-initdb.d/02-service-accounts.sh
+
+clickhouse-accounts: ## Create or update the read-only ClickHouse accounts (iot_query_ro) on the running ClickHouse (idempotent)
+	$(COMPOSE) --profile data exec -T clickhouse bash /docker-entrypoint-initdb.d/02-query-accounts.sh
 
 backup: ## Back up MySQL and SeaweedFS data to /opt/trustscf/backup now
 	deploy/remote/backup.sh

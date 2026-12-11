@@ -20,6 +20,17 @@ public final class Api {
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
 
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final Duration timeout;
+
+    /** Every call may take up to 30 seconds. */
+    public Api() {
+        this(TIMEOUT);
+    }
+
+    /** @param timeout per request; the risk agent (P3) calls a model several times in one request */
+    public Api(Duration timeout) {
+        this.timeout = timeout;
+    }
 
     /** One answer: status, the {@code Idempotent-Replayed} header and the parsed body (empty object if none). */
     public record Reply(int status, boolean replayed, JsonNode body) {
@@ -45,7 +56,7 @@ public final class Api {
     /** POST a command as {@code caller} (null: no identity headers). */
     public Reply post(Caller caller, URI uri, String idempotencyKey, Object body, String bearer,
             Set<Integer> expected) {
-        var builder = HttpRequest.newBuilder(uri).timeout(TIMEOUT).header("Content-Type", "application/json")
+        var builder = HttpRequest.newBuilder(uri).timeout(timeout).header("Content-Type", "application/json")
                 .POST(body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
         identify(builder, caller);
@@ -63,7 +74,7 @@ public final class Api {
     }
 
     public Reply get(Caller caller, URI uri, Set<Integer> expected) {
-        var builder = HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET();
+        var builder = HttpRequest.newBuilder(uri).timeout(timeout).GET();
         identify(builder, caller);
         return send(builder.build(), expected);
     }

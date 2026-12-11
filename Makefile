@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval agent-eval
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval agent-eval
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -58,6 +58,15 @@ demo-p2: ## Run the P2 document Q&A demo with throwaway dependencies (KEEP=1 lea
 
 demo-p2-down: ## Stop what KEEP=1 make demo-p2 left running and delete its containers
 	MVN=$(MVN) tools/demo/run-p2-demo.sh down
+
+# P3 end-to-end demo (T307): everything of P1 and P2 plus risk-agent; the agent reviews three financings, a
+# funder decides, a planted instruction and an edited audit record are caught. Cloud session or a remote host
+# with ~10 GB free, never a laptop. Needs JAVA21_HOME and TRUSTSCF_DASHSCOPE_API_KEY. See docs/demo/p3.md.
+demo-p3: ## Run the P3 risk agent demo with throwaway dependencies (KEEP=1 leaves it running; see docs/demo/p3.md)
+	MVN=$(MVN) JAVA21_HOME=$(JAVA21_HOME) tools/demo/run-p3-demo.sh
+
+demo-p3-down: ## Stop what KEEP=1 make demo-p3 left running and delete its containers
+	MVN=$(MVN) tools/demo/run-p3-demo.sh down
 
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)
