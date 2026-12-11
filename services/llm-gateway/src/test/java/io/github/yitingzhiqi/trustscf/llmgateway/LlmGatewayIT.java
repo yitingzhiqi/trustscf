@@ -13,6 +13,10 @@ import io.github.yitingzhiqi.trustscf.common.ai.ModelClientProperties;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClients;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolChatRequest;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -79,6 +83,22 @@ class LlmGatewayIT {
                 .containsExactly("qwen-plus", "qwen-plus", "qwen-plus", "text-embedding-v4", "qwen3-rerank");
     }
 
+    @Test
+    void returnsOpenAiErrorForMalformedMultipartRequests() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(gatewayUrl() + "/v1/chat/completions"))
+                .timeout(Duration.ofSeconds(5))
+                .header("X-Caller-Id", "integration")
+                .header("Content-Type", "multipart/form-data")
+                .POST(HttpRequest.BodyPublishers.ofString("fixture"))
+                .build();
+        try (var http = HttpClient.newHttpClient()) {
+            var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(response.statusCode()).isEqualTo(400);
+            assertThat(FakeUpstream.JSON.readTree(response.body()).path("error").path("code").asString())
+                    .isEqualTo("invalid_json");
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"rate-limited,RATE_LIMITED,429", "upstream-error,UNAVAILABLE,500", "slow,UNAVAILABLE,504"})
     void translatesUpstreamErrorsLikeADirectCall(String model, Kind expected, int gatewayStatus) {
@@ -103,9 +123,13 @@ class LlmGatewayIT {
         props.setTimeout(Duration.ofSeconds(5));
         props.getQwen().setChatModel(model);
         props.getGateway().setEnabled(true);
-        props.getGateway().setBaseUrl("http://127.0.0.1:" + port);
+        props.getGateway().setBaseUrl(gatewayUrl());
         props.getGateway().setCallerId("integration");
         return ModelClients.create(props, null, null);
+    }
+
+    private String gatewayUrl() {
+        return "http://127.0.0.1:" + port;
     }
 
     private static FakeUpstream.Reply reply(FakeUpstream.Request req) {
