@@ -222,7 +222,7 @@ class ProxyRateLimitTest {
                     true, List.of(providersRoute), circuit);
             service = new ProxyService(properties);
             mvc = MockMvcBuilders.standaloneSetup(new ProxyController(service, FakeUpstream.JSON, properties,
-                    new CallerRateLimits(settings, memory, clock))).build();
+                    new CallerRateLimits(settings, memory, clock), MemoryResponseCache.disabled())).build();
         }
 
         @Override

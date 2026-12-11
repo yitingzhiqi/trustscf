@@ -181,3 +181,43 @@ The gateway's own errors use `{"error":{"message":"...","type":"...","code":"...
 | 502 | `upstream_io` | Upstream connection or read failed |
 | 502 | `upstream_body_too_large` | Upstream body exceeds the limit |
 | 504 | `upstream_timeout` | Upstream connection or read timed out |
+
+## 缓存
+
+The Redis response cache is shared across gateway replicas. Embeddings and reranks
+are eligible. Chat completions are eligible when `temperature` is numeric zero and
+`n` is absent or numeric one. Either `Cache-Control: no-cache` or `no-store` bypasses
+both reads and writes. Validation and caller rate limits run before cache lookup.
+
+Keys have the form `<key-prefix>:cache:<chat|embeddings|reranks>:<caller-id>:<sha256hex>`.
+The digest covers `v1\n` followed by compact JSON from the client request, before
+routing rewrites the model. Object keys are sorted recursively and arrays keep their
+order. Strings are compared after decoding escapes. Numbers use plain decimal
+notation with trailing zeros removed. Redis stores only the hash and caller
+namespace in the key. The value contains the status, content type, served model,
+base64 response bytes and creation time.
+
+Only direct 2xx responses within the size limit are written, after token accounting.
+Each entry expires automatically. Hits return the stored bytes and content type,
+set `X-Gateway-Served-Model` from the entry and report `X-Gateway-Attempts: 0`. A hit
+counts towards the request rate limit and charges zero tokens. The request INFO log
+still includes token usage available in the stored response.
+
+`X-Gateway-Cache` and the INFO field `cache` report `hit`, `miss`, `skip`, `bypass`,
+`disabled` or `unavailable`. Gateway rejections omit the response header. Oversized
+entries report `too_large` in the log and `miss` in the response header. Redis errors
+fail open and emit a `cache_unavailable` WARN with `phase` and the exception class.
+Invalid entries are removed. An eligible upstream response can refill the cache
+while the current request still reports `unavailable`.
+
+| Environment variable | Default |
+|---|---|
+| `TRUSTSCF_LLM_GATEWAY_CACHE_ENABLED` | `true` |
+| `TRUSTSCF_LLM_GATEWAY_CACHE_KEY_PREFIX` | `trustscf:llm-gateway` |
+| `TRUSTSCF_LLM_GATEWAY_CACHE_CHAT_TTL` | `24h` |
+| `TRUSTSCF_LLM_GATEWAY_CACHE_EMBEDDING_TTL` | `7d` |
+| `TRUSTSCF_LLM_GATEWAY_CACHE_MAX_ENTRY_SIZE` | `1MB` |
+
+Both TTLs must be positive. The entry size limit must be positive and at most
+`max-response-body`. The cache uses the existing Redis timeout and can be disabled
+independently of caller rate limiting.

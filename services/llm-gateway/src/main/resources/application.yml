@@ -44,6 +44,12 @@ trustscf:
       defaults:
         requests-per-minute: ${TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_RPM:60}
         tokens-per-day: ${TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_TOKENS_PER_DAY:2000000}
+    cache:
+      enabled: ${TRUSTSCF_LLM_GATEWAY_CACHE_ENABLED:true}
+      key-prefix: ${TRUSTSCF_LLM_GATEWAY_CACHE_KEY_PREFIX:trustscf:llm-gateway}
+      chat-ttl: ${TRUSTSCF_LLM_GATEWAY_CACHE_CHAT_TTL:24h}
+      embedding-ttl: ${TRUSTSCF_LLM_GATEWAY_CACHE_EMBEDDING_TTL:7d}
+      max-entry-size: ${TRUSTSCF_LLM_GATEWAY_CACHE_MAX_ENTRY_SIZE:1MB}
     qwen:
       base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
       rerank-base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_RERANK_BASE_URL:https://dashscope.aliyuncs.com/compatible-api/v1}
