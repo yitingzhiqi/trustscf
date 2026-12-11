@@ -1,0 +1,20 @@
+# 角色配置：谁规划、谁开发、谁评审、谁合并。
+# 规则按「角色」写在 AGENTS.md 第 11 节和 docs/workflow.md 第 2 节，不按工具名写死；
+# 切换分工只改本文件（走 PR，合并后对之后领取的任务生效，进行中的任务按领取时的配置做完）。
+# 取值：claude-code 或 codex。同一工具可以兼任多个角色，但 developer 与 reviewer 不能是同一个。
+#
+# 历史：
+#   2026-12-07 起  developer=claude-code（兼 planner、merger），reviewer=codex（含补测）
+#   2026-12-09     T106 试用 developer=codex、reviewer=claude-code，试用后换回
+#   2026-12-11 起  当前配置（用户决定：Claude 只动脑不动手，Codex 只执行不决策）
+
+planner: claude-code      # 拆任务、写 GitHub Issue、定接口与数据流等取舍
+developer: codex          # 领 Issue、实现、跑测试（含集成测试）、开 PR
+reviewer: claude-code     # 只看 PR diff 与测试报告，留评审意见、打评审标签
+merger: claude-code       # 评审通过后合并（人另有交代时以人为准）
+
+# 评审者是否自己写补测（docs/workflow.md 2.4）。false：评审者只在评论里写缺什么测试，由开发者补。
+reviewer_adds_tests: false
+
+# 开发者修失败测试或评审意见的最多轮数；用完还不过，就停下来在 PR 里写清卡在哪。
+max_fix_rounds: 2
