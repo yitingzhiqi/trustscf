@@ -146,6 +146,41 @@ class ToolCallingTest {
     }
 
     @Test
+    void resultFilterRewritesWhatTheModelAndTheStepSee() {
+        qwen.then(Reply.ok(FakeProvider.openAiToolCalls(30, 10,
+                        new String[] {"getReceivable", "{\"id\":42}"}, new String[] {"broken", "{}"})))
+                .then(Reply.ok(FakeProvider.openAiChat("好的。", "stop", 60, 20)));
+        AgentTools filtered = AgentTools.fromAnnotated(tools)
+                .withResultFilter((tool, result) -> "{\"filtered\":\"" + tool + "\",\"chars\":" + result.length() + "}");
+
+        ToolChatResult r = client.chatWithTools(new ToolChatRequest(ChatRequest.of("应收 42？"), filtered, 5));
+
+        ToolStep get = r.steps().getFirst();
+        assertThat(get.failed()).isFalse();
+        assertThat(get.result()).startsWith("{\"filtered\":\"getReceivable\"").doesNotContain("CONFIRMED");
+        // A tool that throws never reaches the filter: the model gets the usual error text.
+        assertThat(r.steps().get(1).result()).isEqualTo(ToolStepRecorder.INTERNAL_ERROR);
+        String secondTurn = qwen.requests().get(1).body().toString();
+        assertThat(secondTurn).contains("filtered").doesNotContain("CONFIRMED");
+        assertThat(filtered.names()).isEqualTo(AgentTools.fromAnnotated(tools).names());
+    }
+
+    @Test
+    void aFilterThatThrowsFailsTheCallWithoutLeakingTheResult() {
+        qwen.then(Reply.ok(FakeProvider.openAiToolCalls(30, 10, new String[] {"getReceivable", "{\"id\":42}"})))
+                .then(Reply.ok(FakeProvider.openAiChat("查询失败。", "stop", 60, 20)));
+        AgentTools filtered = AgentTools.fromAnnotated(tools).withResultFilter((tool, result) -> {
+            throw new IllegalStateException("filter broke on " + result);
+        });
+
+        ToolChatResult r = client.chatWithTools(new ToolChatRequest(ChatRequest.of("应收 42？"), filtered, 5));
+
+        assertThat(r.steps().getFirst().failed()).isTrue();
+        assertThat(r.steps().getFirst().result()).isEqualTo(ToolStepRecorder.INTERNAL_ERROR);
+        assertThat(qwen.requests().get(1).body().toString()).doesNotContain("CONFIRMED");
+    }
+
+    @Test
     void turnLimitStopsAModelThatKeepsAskingForTools() {
         qwen.always(Reply.ok(FakeProvider.openAiToolCalls(30, 10, new String[] {"getReceivable", "{\"id\":42}"})));
 

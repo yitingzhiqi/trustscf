@@ -5,11 +5,15 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 
 /**
  * A set of tools a model may call, built from objects whose methods carry Spring AI's {@code @Tool}
@@ -104,11 +108,51 @@ public final class AgentTools {
         return only(Arrays.asList(names));
     }
 
+    /**
+     * The same tools, each result passed through {@code filter} before the model reads it (T305). Filters
+     * stack: the one added last runs last.
+     */
+    public AgentTools withResultFilter(ToolResultFilter filter) {
+        Objects.requireNonNull(filter, "filter");
+        Map<String, ToolCallback> filtered = new TreeMap<>();
+        callbacks.forEach((name, callback) -> filtered.put(name, new FilteredCallback(callback, filter)));
+        return new AgentTools(filtered);
+    }
+
     boolean isEmpty() {
         return callbacks.isEmpty();
     }
 
     List<ToolCallback> callbacks() {
         return List.copyOf(callbacks.values());
+    }
+
+    /** Delegates everything, then hands the result through the filter. */
+    private record FilteredCallback(ToolCallback delegate, ToolResultFilter filter) implements ToolCallback {
+
+        @Override
+        public ToolDefinition getToolDefinition() {
+            return delegate.getToolDefinition();
+        }
+
+        @Override
+        public ToolMetadata getToolMetadata() {
+            return delegate.getToolMetadata();
+        }
+
+        @Override
+        public String call(String toolInput) {
+            return apply(delegate.call(toolInput));
+        }
+
+        @Override
+        public String call(String toolInput, ToolContext toolContext) {
+            return apply(toolContext == null ? delegate.call(toolInput) : delegate.call(toolInput, toolContext));
+        }
+
+        private String apply(String result) {
+            String out = filter.filter(delegate.getToolDefinition().name(), result == null ? "" : result);
+            return out == null ? "" : out;
+        }
     }
 }
