@@ -25,6 +25,8 @@ public class ModelClientProperties {
     /** Answer token limit when the request does not set one. */
     private int maxTokens = 1024;
 
+    private final Gateway gateway = new Gateway();
+
     private final Qwen qwen = new Qwen();
 
     private final Claude claude = new Claude();
@@ -32,6 +34,19 @@ public class ModelClientProperties {
     private final OpenAi openai = new OpenAi();
 
     private final DeepSeek deepseek = new DeepSeek();
+
+    public static class Gateway {
+        private boolean enabled;
+        private String baseUrl;
+        private String callerId;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public String getBaseUrl() { return baseUrl; }
+        public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
+        public String getCallerId() { return callerId; }
+        public void setCallerId(String callerId) { this.callerId = callerId; }
+    }
 
     public static class Qwen {
         private String apiKey;
@@ -122,6 +137,7 @@ public class ModelClientProperties {
     public void setMaxRetries(int maxRetries) { this.maxRetries = maxRetries; }
     public int getMaxTokens() { return maxTokens; }
     public void setMaxTokens(int maxTokens) { this.maxTokens = maxTokens; }
+    public Gateway getGateway() { return gateway; }
     public Qwen getQwen() { return qwen; }
     public Claude getClaude() { return claude; }
     public OpenAi getOpenai() { return openai; }

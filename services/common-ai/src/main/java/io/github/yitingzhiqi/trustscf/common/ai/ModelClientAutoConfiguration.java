@@ -32,6 +32,14 @@ public class ModelClientAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     ModelClient modelClient(ModelClientProperties props, Environment env) {
+        ModelClientProperties.Gateway gateway = props.getGateway();
+        if (gateway.isEnabled()) {
+            String baseUrl = firstText(gateway.getBaseUrl(), env.getProperty("TRUSTSCF_AI_GATEWAY_URL"));
+            String callerOverride = firstText(gateway.getCallerId(), env.getProperty("TRUSTSCF_AI_GATEWAY_CALLER_ID"));
+            String callerId = firstText(callerOverride, env.getProperty("spring.application.name"));
+            log.warn("Claude is unavailable in ModelClient gateway mode");
+            return ModelClients.createViaGateway(props, baseUrl, callerId);
+        }
         String qwenKey = firstText(props.getQwen().getApiKey(), env.getProperty(QWEN_KEY_ENV));
         String claudeKey = firstText(props.getClaude().getApiKey(), env.getProperty(CLAUDE_KEY_ENV));
         String openAiKey = firstText(props.getOpenai().getApiKey(), env.getProperty(OPENAI_KEY_ENV));

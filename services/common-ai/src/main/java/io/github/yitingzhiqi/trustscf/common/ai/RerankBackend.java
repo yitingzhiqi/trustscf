@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -33,14 +34,19 @@ final class RerankBackend {
     private final URI endpoint;
     private final String apiKey;
     private final String modelName;
+    private final String requestModel;
     private final Duration timeout;
+    private final String callerId;
 
-    RerankBackend(ModelProvider provider, String baseUrl, String apiKey, String modelName, Duration timeout) {
+    RerankBackend(ModelProvider provider, String baseUrl, String apiKey, String modelName, Duration timeout,
+            String callerId) {
         this.provider = provider;
         this.endpoint = URI.create(stripSlash(baseUrl) + "/reranks");
         this.apiKey = apiKey;
         this.modelName = modelName;
+        this.requestModel = callerId == null ? modelName : provider.name().toLowerCase(Locale.ROOT) + "/" + modelName;
         this.timeout = timeout;
+        this.callerId = callerId;
         // The vendor SDKs (OkHttp) honour the JVM's proxy settings; a bare JDK client would not.
         this.http = HttpClient.newBuilder().connectTimeout(timeout).proxy(ProxySelector.getDefault()).build();
     }
@@ -51,20 +57,22 @@ final class RerankBackend {
 
     RerankResult call(RerankRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", modelName);
+        body.put("model", requestModel);
         body.put("query", request.query());
         body.put("documents", request.documents());
         body.put("top_n", request.topN() != null ? Math.min(request.topN(), request.documents().size())
                 : request.documents().size());
-        HttpRequest httpRequest = HttpRequest.newBuilder(endpoint)
+        HttpRequest.Builder httpRequest = HttpRequest.newBuilder(endpoint)
                 .timeout(timeout)
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body)))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body)));
+        if (callerId != null) {
+            httpRequest.header("X-Caller-Id", callerId);
+        }
         HttpResponse<byte[]> response;
         try {
-            response = http.send(httpRequest, HttpResponse.BodyHandlers.ofByteArray());
+            response = http.send(httpRequest.build(), HttpResponse.BodyHandlers.ofByteArray());
         } catch (IOException e) {
             throw new ModelClientException(Kind.UNAVAILABLE, provider, 0,
                     "network failure or timeout (" + e.getClass().getSimpleName() + ")", ErrorTranslator.scrub(e));
