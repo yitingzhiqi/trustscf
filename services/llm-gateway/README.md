@@ -80,6 +80,77 @@ When exhausted, the last actual attempt determines the result. For cross-provide
 targets, including a rerouted primary, the gateway rebuilds from the original JSON and
 translates thinking and token-limit fields. Messages and tools remain intact.
 
+## Caller rate limits and daily quotas
+
+Chat, embeddings, and rerank share the same counters for each `X-Caller-Id`. The
+gateway checks the limits after local validation and before routing. It charges
+tokens from the final 2xx response using `usage.total_tokens`, then
+`prompt_tokens + completion_tokens` if the total is missing. Missing values
+contribute zero. Tokens belong to the UTC day captured at the check, even if
+the response arrives after midnight.
+
+```yaml
+trustscf:
+  llm-gateway:
+    rate-limit:
+      enabled: true
+      key-prefix: trustscf:llm-gateway
+      defaults:
+        requests-per-minute: 60
+        tokens-per-day: 2000000
+      callers:
+        risk-agent:
+          requests-per-minute: 120
+        "[Risk.Agent:v1]":
+          tokens-per-day: 500000
+```
+
+Caller IDs match exactly, including case. Use quoted bracket notation for
+map keys containing characters such as dots or colons so Spring preserves
+the full ID. Omitted per-caller settings inherit the defaults. Limits
+must be positive integers, and configuration errors fail startup.
+
+| Environment variable | Default |
+|---|---|
+| `TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_ENABLED` | `true` |
+| `TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_KEY_PREFIX` | `trustscf:llm-gateway` |
+| `TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_RPM` | `60` |
+| `TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_TOKENS_PER_DAY` | `2000000` |
+| `TRUSTSCF_LLM_GATEWAY_REDIS_TIMEOUT` | `500ms` |
+
+Set the connection with Spring Boot's `SPRING_DATA_REDIS_*` variables. Replicas
+share Redis and the key prefix. The fixed windows use these keys:
+
+| Key | TTL from first write |
+|---|---|
+| `<prefix>:rl:req:<callerId>:<epochMinute>` | 120 seconds |
+| `<prefix>:rl:tok:<callerId>:<yyyyMMdd>` | 2 days |
+
+When disabled, the gateway skips Redis and forwards as in T402. When Redis
+fails, the gateway keeps forwarding and logs a structured warning with
+`event=rate_limit_unavailable`, `phase=check` or `phase=charge`, and the exception
+class. Redis is excluded from gateway health and readiness checks.
+
+Local throttling returns HTTP 429 with `type=rate_limit_error` and
+`rate_limited` or `quota_exceeded`. These responses skip T402 fallback.
+`Retry-After` gives the seconds until the next minute or UTC midnight,
+respectively, rounded up. The following headers appear only on those local
+429 responses:
+
+- `X-RateLimit-Limit-Requests` gives the caller's configured RPM.
+- `X-RateLimit-Remaining-Requests` gives the remaining requests in the
+  current minute, with a minimum of 0. A quota rejection leaves the minute
+  count unchanged.
+- `X-RateLimit-Remaining-Tokens` gives the remaining tokens for the current
+  UTC day, with a minimum of 0. A request-rate rejection reports the remaining
+  token balance at the time of the check.
+
+The request log adds `rateLimit` (`allowed`, `rate_limited`,
+`quota_exceeded`, `unavailable`, or `disabled`), `chargedTokens`, and
+`usageMissing`. The latter is true on a 2xx without a usable usage count.
+A failed charge keeps the admission decision and reports zero charged tokens
+alongside the separate charge warning.
+
 ## Request metadata
 
 `X-Gateway-Attempts` counts upstream attempts, including failed connections. A target
@@ -103,6 +174,8 @@ The gateway's own errors use `{"error":{"message":"...","type":"...","code":"...
 | 400 | `unknown_provider`, `provider_unsupported` | Unknown provider, unsupported endpoint for that provider, or Claude |
 | 400 | `stream_unsupported` | `stream: true` |
 | 413 | `body_too_large` | Request body exceeds the limit |
+| 429 | `rate_limited` | Caller's request limit for this minute is exceeded |
+| 429 | `quota_exceeded` | Caller's token quota for this UTC day is exhausted |
 | 503 | `provider_unavailable` | No attempt was sent and at least one key was missing. The served-model header identifies the last target missing a key. |
 | 503 | `circuit_open` | No attempt was sent and every candidate was blocked by an open circuit. The served-model header identifies the last candidate. `Retry-After` is the configured open wait in seconds, rounded up. |
 | 502 | `upstream_io` | Upstream connection or read failed |

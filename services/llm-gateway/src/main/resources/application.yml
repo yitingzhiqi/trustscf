@@ -1,6 +1,9 @@
 spring:
   application:
     name: llm-gateway
+  data:
+    redis:
+      timeout: ${TRUSTSCF_LLM_GATEWAY_REDIS_TIMEOUT:500ms}
   servlet:
     multipart:
       # Let the proxy enforce one body limit and JSON error shape for every request.
@@ -8,6 +11,11 @@ spring:
   autoconfigure:
     exclude:
       - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+
+management:
+  health:
+    redis:
+      enabled: false
 
 logging:
   structured:
@@ -30,6 +38,12 @@ trustscf:
       failure-rate-threshold: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD:50}
       wait-duration-in-open-state: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_WAIT_DURATION_IN_OPEN_STATE:30s}
       permitted-number-of-calls-in-half-open-state: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_PERMITTED_NUMBER_OF_CALLS_IN_HALF_OPEN_STATE:3}
+    rate-limit:
+      enabled: ${TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_ENABLED:true}
+      key-prefix: ${TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_KEY_PREFIX:trustscf:llm-gateway}
+      defaults:
+        requests-per-minute: ${TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_RPM:60}
+        tokens-per-day: ${TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_TOKENS_PER_DAY:2000000}
     qwen:
       base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
       rerank-base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_RERANK_BASE_URL:https://dashscope.aliyuncs.com/compatible-api/v1}
