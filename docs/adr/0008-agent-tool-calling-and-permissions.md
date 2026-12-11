@@ -88,3 +88,11 @@ P3 的风控 Agent（risk-agent）要让模型调用工具：查应收、融资�
 - T302：`ScfCoreToolsTest`、`IotToolsTest`、`ReconcileToolsTest`、`KnowledgeToolsTest`、`DownstreamConfigurationTest`；iot-ingest 的 `BatchWindowControllerTest` 与 `BatchWindowRepositoryIT`（真实 ClickHouse，Testcontainers）验证查询参数化、`FINAL` 去重、恶意批次号只是值、只读账号读不到别的表也写不进；`RiskAgentLiveIT.modelChainsTheToolsForAFinancingReview` 真实千问串起 8 次工具调用。
 - T303：`AdviceParserTest`（依据核对、降级、整词匹配）、`FinancingReviewApiTest`（评估幂等、只认 FUNDER、确认转发身份与幂等键、覆盖需理由、快照变化即 STALE、过期、scf-core 503 后同人同决定重试、403 退回、409 记 STALE）、`ToolIsolationTest`、`FinancingReviewIT`（真实 MySQL：快照往返、三人并发确认只发一次）、`FinancingReviewLiveIT`（真实千问 2026-12-11：第一次把整个超温窗口数组当依据值，整条回答读不出；已改为数组或对象值只记为未核实，并在说明里要求只写单个值，之后能读出：建议 MANUAL_REVIEW（制度要求超温须风控复核），8 条依据 7 条核实，模型仍有 1 条用数组作值、记为未核实）。
 - `HandRolledToolLoop`（测试目录）：约 100 行手写循环，对同一组假应答发出与 Spring AI 版相同的对话结构，作学习对照。
+
+### T304 补充（2026-12-11）：运行审计、存证与问答幂等
+
+- 问答和融资评估共用 `ra_agent_run`、`ra_tool_call`。先提交 `RUNNING` 行，再调模型。成功时在一个事务内提交 `COMPLETED`、按调用顺序的工具步骤、摘要哈希和 `PENDING` 存证状态。模型异常记 `FAILED` 和失败类型，返回 503，工具步骤和存证均为空。
+- 问答的幂等范围是资金方 id 和区分大小写的 `Idempotency-Key`。问题相同且已完成时从库重放，问题不同返回 409。仍在有效租约内的运行返回 409，租约已过或模型失败可用条件更新沿用原 `runId`，执行次数加一。融资评估继续使用提案自己的幂等键。
+- 首次 POST、重放 POST 和 GET 均返回落库的工具参数（前 4000 字符），`argumentsTruncated` 标记截断。全文参数哈希进入摘要并保留在库里。工具结果只保留哈希和长度。重放返回库中当前的 `anchorStatus`，其余内容与首次一致。
+- 运行摘要使用版本 1 的固定字段顺序、紧凑 UTF-8 JSON、精确到毫秒的 UTC 时间和小写 SHA-256。后台线程按租约认领到期行，通过 ledger 以 `agent-run:<runId>` 为业务键提交摘要哈希。2xx（含同键同哈希的重复提交）记 `SUBMITTED`，4xx 记 `REJECTED`，暂时故障按 5 秒至 5 分钟指数退避。运行接口在数据库提交后返回，ledger 交由后台处理。
+- 资金方只能读取及核验自己的运行。核验从问题和回答重新算哈希，与存下来的工具哈希一起重建摘要，再将摘要交由 ledger 核验。`intact` 要求重算摘要等于库里的摘要且链上为 `MATCH`。详见 [T304](../tasks/T304.md)。

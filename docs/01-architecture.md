@@ -101,6 +101,7 @@ public interface LedgerService {
 - 网关（ADR-0010）：gateway-edge 用 Spring Cloud Gateway（WebFlux）验证 HS256 JWT（`iss`、`aud`、`exp`、`sub`），`sub` 为调用方 id；按“调用方 × 上游服务”在 Redis 令牌桶限流，超限 429，Redis 故障时放行；转发前删除 `Authorization`、`Cookie`，写入 `X-Caller-Id` 与（令牌带 `roles` 时）`X-Caller-Roles`；`/api/*/internal/**` 不对外。各服务按这两个头自己做授权：scf-core 要求“角色 + 单据上的当事方 id”都对上，资金方可审批放款，风控 Agent 只读（T112，见 `services/scf-core/README.md`）。
 - 降级：网关与核心链路配置限流、熔断、降级；LLM 上游故障时可切换模型或返回降级结果。
 - Agent 安全：工具白名单；高风险操作必须人工确认；工具调用幂等且全程审计；对文档内容做提示词注入防护。
+- 风控 Agent 审计（T304，ADR-0008）：risk-agent 在 MySQL 记录问答、融资评估和工具步骤，工具结果仅保留哈希和长度。问答按资金方和幂等键去重，失败或租约到期可重跑。完成行兼作 outbox，后台线程通过 ledger 提交规范摘要的 SHA-256。资金方可查自己的运行，并从库内记录重算摘要与链上哈希核对。
 
 ## 6. 运行时与部署
 

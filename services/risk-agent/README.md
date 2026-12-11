@@ -4,14 +4,27 @@
 
 ```bash
 curl -s localhost:8080/api/risk-agent/runs -H 'Content-Type: application/json' \
-  -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER' \
+  -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER' -H 'Idempotency-Key: question-1' \
   -d '{"question":"应收 712345678901234567 能融资吗？"}'
 curl -s localhost:8080/api/risk-agent/tools -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER'   # 模型能用哪些工具、各自的级别
 ```
 
-两个接口都只认 `FUNDER`（T303 起）：Agent 以 `RISK_AGENT` 身份能读所有当事方的单据，买方、供应商若能直接问它，就绕过了 scf-core 的读权限。
+问答和工具列表都只认 `FUNDER`（T303 起）：Agent 以 `RISK_AGENT` 身份能读所有当事方的单据，买方、供应商若能直接问它，就绕过了 scf-core 的读权限。
 
-回答里 `steps` 列出每一次工具调用：轮次、工具名、参数、是否失败、结果的 SHA-256、耗时。结果原文不返回（向数据所属服务查）。
+## 运行审计与核验（T304）
+
+`POST /api/risk-agent/runs` 需要 `Idempotency-Key`（1 至 128 个可见 ASCII 字符，区分大小写）。同一资金方用同一键问相同问题时，已完成的运行从库返回，`anchorStatus` 反映当前存证进度，其余内容与首次一致。换问题返回 409 `RISK_AGENT.IDEMPOTENCY_KEY_REUSED`。租约内的进行中请求返回 409 `RISK_AGENT.RUN_IN_PROGRESS`，已失败或租约到期后可用原键重试，沿用 `runId`。
+
+```bash
+curl -s "localhost:8080/api/risk-agent/runs/$run_id" \
+  -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER'
+curl -s "localhost:8080/api/risk-agent/runs/$run_id/verification" \
+  -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER'
+```
+
+- 运行详情只开放给发起的资金方，含融资评估的运行。详情状态为 `RUNNING`、`COMPLETED` 或 `FAILED`。每次工具调用显示轮次、工具名、落库的前 4000 字符参数、`argumentsTruncated`、是否失败、结果的 SHA-256、长度和耗时。需要查看结果原文时向数据所属服务查询。
+- 完成的运行有 `summarySha256`。后台从 `PENDING` 异步向 ledger 提交摘要哈希，受理后为 `SUBMITTED`，永久拒绝为 `REJECTED`。
+- 核验为 `MATCH`、`MISMATCH` 或 `NOT_ANCHORED`。只有重算摘要等于库里的摘要且链上为 `MATCH` 时，`intact` 才为 `true`。未完成的运行返回 409 `RISK_AGENT.RUN_NOT_COMPLETED`，ledger 不可用返回 503 `RISK_AGENT.LEDGER_UNAVAILABLE`。
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
@@ -26,6 +39,7 @@ curl -s localhost:8080/api/risk-agent/tools -H 'X-Caller-Id: FUNDER:bank-1' -H '
 | `TRUSTSCF_DASHSCOPE_API_KEY` 等 | | 见 `services/common-ai/README.md` |
 | `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | 空（必填） | 库 `trustscf_risk_agent`、账号 `trustscf_risk_agent`（T303），Flyway 建表 |
 | `trustscf.risk-agent.review.proposal-ttl` | 30m | 建议多久内可确认；过期须重新评估 |
+| `trustscf.risk-agent.audit.run-lease` / `anchor-interval` | 5m / 5s | 问答运行租约和独立上链线程的轮询间隔 |
 
 ## 融资评估与人工确认（T303）
 
@@ -70,7 +84,7 @@ curl -s localhost:8080/api/risk-agent/proposals/1/decision -H 'Content-Type: app
 
 ## 测试
 
-`make verify` 用本地假模型、假下游跑（建议存储换成内存版）。`make test-integration` 另跑 `FinancingReviewIT`（真实 MySQL 8.4：快照经 DATETIME(6)/DECIMAL 往返后仍能比对、三个资金方并发确认只有一个发到 scf-core）。真实千问（单工具、融资评估串多次工具调用、按建议格式作答）：
+`make verify` 用假模型和假下游运行单元与 API 测试。云端执行 `./mvnw -B -pl services/risk-agent -am verify`，由 Testcontainers 启动 MySQL 8.4，验证 `FinancingReviewIT` 的评估关联、快照和并发确认，以及 `AgentAuditIT` 的幂等、租约、事务回滚、上链重试与核验。真实千问（单工具、融资评估串多次工具调用、按建议格式作答）：
 
 ```bash
 ./mvnw -pl services/risk-agent verify -Dit.test='RiskAgentLiveIT,FinancingReviewLiveIT' -Dtest=NoSuch -Dsurefire.failIfNoSpecifiedTests=false -Dtrustscf.ai.live=true

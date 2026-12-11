@@ -21,12 +21,13 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                     read timeout is longer)
  * @param iotIngest    how to reach iot-ingest (batch temperature windows; it reads ClickHouse, the agent does not)
  * @param iot          limits of the IoT tools
+ * @param audit        run lease and anchor polling interval
  */
 @ConfigurationProperties("trustscf.risk-agent")
 public record RiskAgentProperties(ModelProvider provider, @DefaultValue("6") int maxTurns,
         @DefaultValue("1024") int maxTokens, @DefaultValue("getReceivable") List<String> allowedTools,
         @DefaultValue ScfCore scfCore, @DefaultValue Service reconcile, @DefaultValue Service ledger,
-        @DefaultValue Service knowledge, @DefaultValue Service iotIngest, @DefaultValue Iot iot) {
+        @DefaultValue Service knowledge, @DefaultValue Service iotIngest, @DefaultValue Iot iot, @DefaultValue Audit audit) {
 
     /**
      * @param baseUrl        e.g. {@code http://scf-core:8080}; required
@@ -55,5 +56,14 @@ public record RiskAgentProperties(ModelProvider provider, @DefaultValue("6") int
      * @param maxVerifiedWindows windows checked against the chain per tool call, each one ledger request
      */
     public record Iot(@DefaultValue("2016") int maxWindows, @DefaultValue("50") int maxVerifiedWindows) {
+    }
+
+    public record Audit(@DefaultValue("5m") Duration runLease, @DefaultValue("5s") Duration anchorInterval) {
+
+        public Audit {
+            if (runLease.toMillis() < 1 || anchorInterval.toMillis() < 1) {
+                throw new IllegalArgumentException("Audit durations must be at least one millisecond");
+            }
+        }
     }
 }

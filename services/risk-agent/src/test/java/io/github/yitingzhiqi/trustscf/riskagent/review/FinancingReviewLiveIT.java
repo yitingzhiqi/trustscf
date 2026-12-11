@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code -Dit.test=FinancingReviewLiveIT -Dtrustscf.ai.live=true} with {@code TRUSTSCF_DASHSCOPE_API_KEY} set.
  */
 @SpringBootTest(properties = NoDatabase.EXCLUDE)
-class FinancingReviewLiveIT {
+class FinancingReviewLiveIT extends NoDatabase {
 
     static final FakeHttp SCF = new FakeHttp();
 

@@ -51,3 +51,6 @@ trustscf:
     iot:
       max-windows: 2016
       max-verified-windows: 50
+    audit:
+      run-lease: 5m
+      anchor-interval: 5s

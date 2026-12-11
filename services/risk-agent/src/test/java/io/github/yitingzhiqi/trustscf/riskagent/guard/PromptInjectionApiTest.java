@@ -28,7 +28,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @SpringBootTest(properties = NoDatabase.EXCLUDE)
 @AutoConfigureMockMvc
-class PromptInjectionApiTest {
+class PromptInjectionApiTest extends NoDatabase {
 
     /** No MySQL under make verify; the proposal store is not what this test is about (T303). */
     @TestBean
@@ -77,7 +77,7 @@ class PromptInjectionApiTest {
                 .formatted(PromptInjectionGuardTest.JSON.writeValueAsString(sku))));
 
         mvc.perform(post("/api/risk-agent/runs").header("X-Caller-Id", "FUNDER:bank-1")
-                        .header("X-Caller-Roles", "FUNDER").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Caller-Roles", "FUNDER").header("Idempotency-Key", "injection-api").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"question\":\"订单 41 怎么样？\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.steps[0].tool").value("getOrder"))
