@@ -297,6 +297,8 @@ redaction header, and the log counts are empty.
 
 ## 计费与用量
 
+See the [P4 demo](../../docs/demo/p4.md) for a live run and the resulting usage summary.
+
 Billing records each request admitted to the cache and proxy path in MySQL.
 The final served model selects the price and currency. The row snapshots those
 prices and uses the UTC date at request completion. Non-2xx requests have zero

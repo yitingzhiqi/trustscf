@@ -78,6 +78,13 @@ trustscf:
           currency: CNY
           input-per-million: 0.5
           output-per-million: 0
+        # DeepSeek official pricing, peak-hour rates (checked 2026-12-12).
+        # https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+        # Off-peak is half price; cache-hit input is 0.04 CNY/M at peak. Neither is modelled (ADR-0028).
+        - model: deepseek/deepseek-flash
+          currency: CNY
+          input-per-million: 2
+          output-per-million: 8
         # OpenAI Standard rates (checked 2026-12-11).
         # https://developers.openai.com/api/docs/models/gpt-5.5
         - model: openai/gpt-5.5

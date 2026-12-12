@@ -23,10 +23,31 @@
   <name>TrustSCF :: Tools :: P1 Demo</name>
   <description>Drives the P1 and P2 stories through the service APIs and prints what each step proves</description>
 
+  <dependencyManagement>
+    <dependencies>
+      <!-- Same pins as services/pom.xml (T201, ADR-0014): common-ai's two vendor SDKs disagree on these. -->
+      <dependency>
+        <groupId>com.google.errorprone</groupId>
+        <artifactId>error_prone_annotations</artifactId>
+        <version>2.50.0</version>
+      </dependency>
+      <dependency>
+        <groupId>io.swagger.core.v3</groupId>
+        <artifactId>swagger-annotations</artifactId>
+        <version>2.2.50</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
   <dependencies>
     <dependency>
       <groupId>io.github.yitingzhiqi.trustscf</groupId>
       <artifactId>reconcile-api</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.github.yitingzhiqi.trustscf</groupId>
+      <artifactId>common-ai</artifactId>
       <version>${project.version}</version>
     </dependency>
     <dependency>

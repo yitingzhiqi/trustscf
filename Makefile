@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval agent-eval
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down demo-p4 demo-p4-down dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval agent-eval
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -67,6 +67,14 @@ demo-p3: ## Run the P3 risk agent demo with throwaway dependencies (KEEP=1 leave
 
 demo-p3-down: ## Stop what KEEP=1 make demo-p3 left running and delete its containers
 	MVN=$(MVN) tools/demo/run-p3-demo.sh down
+
+# P4 end-to-end demo (T408): run in a cloud session or remote host with JDK 25, Docker Compose,
+# curl, jq and TRUSTSCF_DASHSCOPE_API_KEY (TRUSTSCF_OPENAI_API_KEY optional). See docs/demo/p4.md.
+demo-p4: ## Run the P4 gateway demo with throwaway dependencies (KEEP=1 leaves it running)
+	MVN=$(MVN) tools/demo/run-p4-demo.sh
+
+demo-p4-down: ## Stop what KEEP=1 make demo-p4 left running and delete its containers and volumes
+	tools/demo/run-p4-demo.sh down
 
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)
