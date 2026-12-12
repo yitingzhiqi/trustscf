@@ -31,6 +31,8 @@ public class TestContainersConfig {
     @Bean
     GenericContainer<?> emqx() {
         return new GenericContainer<>(DockerImageName.parse("emqx/emqx:5.10.6"))
+                // The exec-based CLI uses the same node address as the broker process.
+                .withEnv("EMQX_NODE__NAME", "emqx@127.0.0.1")
                 .withExposedPorts(1883)
                 .waitingFor(Wait.forLogMessage(".*is running now.*", 1));
     }

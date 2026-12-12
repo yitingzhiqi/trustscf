@@ -47,7 +47,8 @@ class TelemetryProcessorTest {
     private final RecordingPublisher kafka = new RecordingPublisher();
     private final IotIngestProperties properties = new IotIngestProperties("dev", Duration.ofHours(24),
             Duration.ofMinutes(5), Duration.ofSeconds(30), 4096, 3, Duration.ofSeconds(10),
-            new IotIngestProperties.Mqtt(false, "localhost", 1883, "test", "iot-ingest", null, null, Duration.ofHours(1)));
+            new IotIngestProperties.Mqtt(false, "localhost", 1883, "test", "iot-ingest", null, null, Duration.ofHours(1),
+                    Integer.getInteger("trustscf.iot.mqtt.workers", 8), 256));
     private KeyPair device;
     private TelemetryProcessor processor;
 

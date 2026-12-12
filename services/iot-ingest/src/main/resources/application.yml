@@ -16,6 +16,8 @@ spring:
       # never creates a second copy of the same send.
       acks: all
       properties:
+        # Keep the current default pending the T114 stage measurements.
+        linger.ms: 5
         enable.idempotence: true
         max.in.flight.requests.per.connection: 5
         # The whole send (metadata wait / full buffer, then delivery) must finish well inside the
