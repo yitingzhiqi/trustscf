@@ -1,0 +1,185 @@
+name: trustscf-obs
+
+x-java: &java
+  image: ${IMAGE_PREFIX:-}eclipse-temurin:25.0.5.1_2-jre-noble
+  pull_policy: missing
+  mem_limit: 640m
+  command: ["java", "-Xmx320m", "-XX:+UseG1GC", "-jar", "/app/service.jar"]
+
+x-database: &database
+  SERVER_PORT: "8080"
+  TRUSTSCF_ENV: obs
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "10"
+
+services:
+  mysql:
+    image: ${IMAGE_PREFIX:-}mysql:8.4.13
+    mem_limit: 640m
+    environment:
+      MYSQL_ROOT_PASSWORD: ${OBS_MYSQL_ROOT_PASSWORD:-}
+      OBS_LEDGER_DB_PASSWORD: ${OBS_LEDGER_DB_PASSWORD:-}
+      OBS_SCF_DB_PASSWORD: ${OBS_SCF_DB_PASSWORD:-}
+      OBS_RECONCILE_DB_PASSWORD: ${OBS_RECONCILE_DB_PASSWORD:-}
+      OBS_GATEWAY_DB_PASSWORD: ${OBS_GATEWAY_DB_PASSWORD:-}
+      OBS_USAGE_READER_PASSWORD: ${OBS_USAGE_READER_PASSWORD:-}
+    command: ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/tools/observability/mysql/init.sh:/docker-entrypoint-initdb.d/01-observability.sh:ro
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$OBS_GATEWAY_DB_PASSWORD mysql -h127.0.0.1 -uobs_gateway obs_gateway -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  kafka:
+    image: ${IMAGE_PREFIX:-}apache/kafka:4.3.2
+    mem_limit: 640m
+    environment:
+      KAFKA_NODE_ID: "1"
+      CLUSTER_ID: dHJ1c3RzY2Ytb2JzLTAwMQ
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INTERNAL://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx320m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 20s
+      retries: 30
+
+  redis:
+    image: ${IMAGE_PREFIX:-}redis:8.4.9-alpine
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  ledger:
+    <<: *java
+    environment:
+      <<: *database
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/obs_ledger?allowPublicKeyRetrieval=true&sslMode=DISABLED
+      SPRING_DATASOURCE_USERNAME: obs_ledger
+      SPRING_DATASOURCE_PASSWORD: ${OBS_LEDGER_DB_PASSWORD:-}
+      TRUSTSCF_LEDGER_CHAIN_MODE: IN_MEMORY
+    ports: ["127.0.0.1:55011:8080"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/services/ledger/target/ledger-0.1.0-SNAPSHOT.jar:/app/service.jar:ro
+    depends_on:
+      mysql: {condition: service_healthy}
+
+  scf-core:
+    <<: *java
+    environment:
+      <<: *database
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/obs_scf?allowPublicKeyRetrieval=true&sslMode=DISABLED
+      SPRING_DATASOURCE_USERNAME: obs_scf
+      SPRING_DATASOURCE_PASSWORD: ${OBS_SCF_DB_PASSWORD:-}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      TRUSTSCF_SCF_LEDGER_BASE_URL: http://ledger:8080
+    ports: ["127.0.0.1:55012:8080"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/services/scf-core/target/scf-core-0.1.0-SNAPSHOT.jar:/app/service.jar:ro
+    depends_on:
+      mysql: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+
+  reconcile:
+    <<: *java
+    environment:
+      <<: *database
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/obs_reconcile?allowPublicKeyRetrieval=true&sslMode=DISABLED
+      SPRING_DATASOURCE_USERNAME: obs_reconcile
+      SPRING_DATASOURCE_PASSWORD: ${OBS_RECONCILE_DB_PASSWORD:-}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      TRUSTSCF_RECONCILE_LEDGER_BASE_URL: http://ledger:8080
+    ports: ["127.0.0.1:55013:8080"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/services/reconcile/target/reconcile-0.1.0-SNAPSHOT.jar:/app/service.jar:ro
+    depends_on:
+      mysql: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+
+  llm-gateway:
+    <<: *java
+    environment:
+      <<: *database
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/obs_gateway?allowPublicKeyRetrieval=true&sslMode=DISABLED
+      SPRING_DATASOURCE_USERNAME: obs_gateway
+      SPRING_DATASOURCE_PASSWORD: ${OBS_GATEWAY_DB_PASSWORD:-}
+      SPRING_DATA_REDIS_HOST: redis
+      TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT: 3s
+      TRUSTSCF_LLM_GATEWAY_CACHE_ENABLED: "false"
+      TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_RPM: "1200"
+      TRUSTSCF_LLM_GATEWAY_QWEN_BASE_URL: http://wiremock:8080/qwen
+      TRUSTSCF_LLM_GATEWAY_QWEN_RERANK_BASE_URL: http://wiremock:8080/qwen
+      TRUSTSCF_LLM_GATEWAY_DEEPSEEK_BASE_URL: http://wiremock:8080/deepseek
+      TRUSTSCF_LLM_GATEWAY_OPENAI_BASE_URL: http://wiremock:8080/openai
+      TRUSTSCF_DASHSCOPE_API_KEY: obs-not-a-key
+      TRUSTSCF_DEEPSEEK_API_KEY: obs-not-a-key
+      TRUSTSCF_OPENAI_API_KEY: ""
+    ports: ["127.0.0.1:55014:8080"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/services/llm-gateway/target/llm-gateway-0.1.0-SNAPSHOT.jar:/app/service.jar:ro
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      wiremock: {condition: service_started}
+
+  wiremock:
+    image: ${IMAGE_PREFIX:-}wiremock/wiremock:3.13.2
+    mem_limit: 384m
+    environment:
+      JAVA_OPTS: -Xmx192m
+    command: ["--no-request-journal"]
+    ports: ["127.0.0.1:55015:8080"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/tools/observability/wiremock/mappings:/home/wiremock/mappings:ro
+
+  prometheus:
+    image: ${IMAGE_PREFIX:-}prom/prometheus:v3.17.0
+    mem_limit: 384m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=1h
+    ports: ["127.0.0.1:55016:9090"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/tools/observability/prometheus:/etc/prometheus:ro
+
+  grafana:
+    image: ${IMAGE_PREFIX:-}grafana/grafana:12.4.17
+    mem_limit: 384m
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${OBS_GRAFANA_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports: ["127.0.0.1:55017:3000"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/tools/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ${OBS_MOUNT_ROOT:-../..}/tools/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+  k6:
+    image: ${IMAGE_PREFIX:-}grafana/k6:2.4.0
+    profiles: [load]
+    mem_limit: 192m
+    command: ["run", "--quiet", "--summary-mode=disabled", "--log-format=raw", "/scripts/obs-load.js"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/tools/observability/k6:/scripts:ro
+
+volumes:
+  mysql-data:

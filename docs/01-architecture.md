@@ -103,6 +103,10 @@ public interface LedgerService {
 - Agent 安全：工具白名单；高风险操作必须人工确认；工具调用幂等且全程审计；对文档内容做提示词注入防护。
 - 风控 Agent 审计（T304，ADR-0008）：risk-agent 在 MySQL 记录问答、融资评估和工具步骤，工具结果仅保留哈希和长度。问答按资金方和幂等键去重，失败或租约到期可重跑。完成行兼作 outbox，后台线程通过 ledger 提交规范摘要的 SHA-256。资金方可查自己的运行，并从库内记录重算摘要与链上哈希核对。
 
+### 可观测
+
+Servlet 服务经 common-web 在服务原端口提供 Prometheus 指标。临时演练栈用 Grafana 查看请求、积压、连接池与网关上游状态，再通过请求 ID 和计费行 ID 定位故障。参见 [指标口径](observability/metrics.md) 和 [ADR-0029](adr/0029-observability-stack.md)。
+
 ## 6. 运行时与部署
 
 - 依赖：全部部署在远程环境，不在本机运行；Docker Compose 按 profile 分组（base、data），通过 docker context 或 SSH 隧道操作远程主机。

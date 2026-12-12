@@ -1,0 +1,45 @@
+groups:
+  - name: trustscf
+    rules:
+      - alert: TrustscfHighErrorRate
+        expr: |
+          sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*",outcome="SERVER_ERROR"}[1m]))
+          / sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[1m])) > 0.01
+        for: 1m
+        annotations:
+          summary: "{{ $labels.application }} has over 1% HTTP 5xx responses"
+      - alert: TrustscfHighP99
+        expr: |
+          histogram_quantile(0.99, sum by (application, le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*"}[1m]))) > 2
+        for: 2m
+        annotations:
+          summary: "{{ $labels.application }} HTTP p99 exceeds 2 seconds"
+      - alert: LlmUpstreamErrorRate
+        expr: |
+          sum by (provider, endpoint) (rate(llm_gateway_upstream_requests_total{outcome!="success"}[1m]))
+          / sum by (provider, endpoint) (rate(llm_gateway_upstream_requests_total[1m])) > 0.20
+        for: 30s
+        annotations:
+          summary: "{{ $labels.provider }} {{ $labels.endpoint }} upstream errors exceed 20%"
+      - alert: LlmCircuitOpen
+        expr: llm_gateway_circuit_state == 1
+        for: 0s
+        annotations:
+          summary: "{{ $labels.breaker }} is open"
+      - alert: OutboxBacklogAged
+        expr: trustscf_outbox_oldest_age_seconds > 300
+        for: 1m
+        annotations:
+          summary: "{{ $labels.application }} {{ $labels.outbox }} backlog exceeds 300 seconds"
+      - alert: KafkaConsumerLag
+        expr: kafka_consumer_fetch_manager_records_lag_max{application="reconcile"} > 1000
+        for: 2m
+        annotations:
+          summary: "reconcile consumer lag exceeds 1000 records"
+      - alert: DbPoolSaturated
+        expr: |
+          sum by (application, pool) (hikaricp_connections_active)
+          / sum by (application, pool) (hikaricp_connections_max) > 0.8
+        for: 1m
+        annotations:
+          summary: "{{ $labels.application }} {{ $labels.pool }} exceeds 80% utilization"
