@@ -260,7 +260,8 @@ class OpenAiResponsesProxyTest {
 
     private static MockMvc mvc(ProxyService proxy, GatewayProperties properties, CallerRateLimits limits) {
         return MockMvcBuilders.standaloneSetup(
-                new ProxyController(proxy, FakeUpstream.JSON, properties, limits, MemoryResponseCache.disabled()))
+                new ProxyController(proxy, FakeUpstream.JSON, properties, limits, MemoryResponseCache.disabled(),
+                        new PromptRedactor(FakeUpstream.JSON, true, PromptRedactor.DEFAULT_TYPES)))
                 .build();
     }
 
