@@ -18,7 +18,7 @@ flowchart LR
     D --> E[清理并核对]
 ```
 
-整轮真链演示约 **13.5 分钟**，含预检、统一构建与清理，当时镜像已有部分缓存。首次准备、单独的单测、手动讲解与全流程总耗时均未实测。[T503 实跑记录](demo/env.md#t503-实跑记录)
+整轮真链演示约 **12–14 分钟**，含预检、统一构建与清理：T503 镜像有部分缓存时约 13.5 分钟，T504 复跑零缓存约 12.3 分钟。从新会话开始，准备环境不到 1 分钟、`make verify` 约 3 分钟，加上一场手动讲解，复跑全程约 20 分钟。[T503 实跑记录](demo/env.md#t503-实跑记录) · [T504 复跑记录](#9-复跑记录t504)
 
 ## 1. 前提
 
@@ -34,7 +34,7 @@ flowchart LR
 
 ## 2. 准备环境
 
-在新建的云端临时会话中，从仓库根目录按顺序执行。最后一步导出的变量供同一个 Bash 终端后续使用。
+在新建的云端临时会话中，从仓库根目录按顺序执行。最后一步导出的变量只在当前 Bash 终端有效。换了终端（或工具每次新开 shell）时，重跑「导出工具路径并自检」里的 export 块即可，它会自己重新定位 JDK 21。
 
 ### 安装并校验 JDK 25
 
@@ -57,7 +57,7 @@ flowchart LR
 )
 ```
 
-预计耗时未实测。成功时看到 `jdk25.tar.gz: OK` 与 `JDK 25 installed`。下载、校验或安装失败见[第 8 节 JDK](#jdk)。
+T504 复跑约 6 秒。成功时看到 `jdk25.tar.gz: OK` 与 `JDK 25 installed`。下载、校验或安装失败见[第 8 节 JDK](#jdk)。
 
 ### 确认预装 JDK 21
 
@@ -69,9 +69,11 @@ env -u JAVA_TOOL_OPTIONS -u JDK_JAVA_OPTIONS -u _JAVA_OPTIONS \
   "$jdk21_home/bin/java" -version
 ```
 
-预计耗时未实测。成功时版本首行包含 `version "21`。版本不符见[第 8 节 JDK](#jdk)。
+T504 复跑不到 1 秒。成功时版本首行包含 `version "21`。版本不符见[第 8 节 JDK](#jdk)。
 
 ### 配置 Maven Central 镜像
+
+下面会覆盖 `~/.m2/settings.xml`。新建的云端会话没有这个文件；如果已有自己的配置，先备份或把镜像段合并进去。
 
 ```bash
 (
@@ -85,7 +87,7 @@ XML
 )
 ```
 
-预计耗时未实测。成功时看到 `Maven mirror configured`。写入失败或构建下载异常见[第 8 节 Maven](#maven)。
+T504 复跑不到 1 秒。成功时看到 `Maven mirror configured`。写入失败或构建下载异常见[第 8 节 Maven](#maven)。
 
 ### 配置 Docker 镜像站并启动 daemon
 
@@ -117,18 +119,18 @@ printf '%s\n' 'hub.image.name.prefix=mirror.gcr.io/' > "$HOME/.testcontainers.pr
   printf 'Testcontainers mirror configured\n'
 ```
 
-预计耗时未实测。成功时看到 `Testcontainers mirror configured`。集成测试拉镜像异常见[第 8 节 Testcontainers](#testcontainers)。
+T504 复跑不到 1 秒。成功时看到 `Testcontainers mirror configured`。集成测试拉镜像异常见[第 8 节 Testcontainers](#testcontainers)。
 
 ### 导出工具路径并自检
 
 ```bash
 export JAVA_HOME=/opt/trustscf-jdk-25
-export JAVA21_HOME="$jdk21_home"
+export JAVA21_HOME="${JAVA21_HOME:-$(dirname "$(dirname "$(readlink -f /usr/bin/java)")")}"
 export MVN=/opt/apache-maven-3.9.11/bin/mvn
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
-预计耗时未实测。用下方自检确认路径生效，Maven 应显示 `Apache Maven 3.9.11`。路径或版本异常见[第 8 节 JDK](#jdk)和[Maven](#maven)。
+T504 复跑不到 1 秒。用下方自检确认路径生效，Maven 应显示 `Apache Maven 3.9.11`。路径或版本异常见[第 8 节 JDK](#jdk)和[Maven](#maven)。
 
 ```bash
 (
@@ -155,7 +157,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 )
 ```
 
-预计耗时未实测。应看到两套 JDK、Maven、Docker Server、Compose 与各工具的版本行。跑 P2–P4 时应看到 `TRUSTSCF_DASHSCOPE_API_KEY 有`，可选 Key 显示「有」或「无」。工具或凭据失败见[第 8 节](#8-故障排查)。
+T504 复跑不到 1 秒。应看到两套 JDK、Maven、Docker Server、Compose 与各工具的版本行。跑 P2–P4 时应看到 `TRUSTSCF_DASHSCOPE_API_KEY 有`，可选 Key 显示「有」或「无」。工具或凭据失败见[第 8 节](#8-故障排查)。
 
 ## 3. 配置
 
@@ -184,7 +186,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 make verify
 ```
 
-预计耗时未实测。看到 `BUILD SUCCESS` 表示编译、单测与静态校验完成。这一步跳过集成测试，无需容器。失败见[第 8 节 Maven](#maven)与[构建](#build)。
+T504 复跑约 3 分钟（Maven 记 Total time 02:53）。看到 `BUILD SUCCESS` 表示编译、单测与静态校验完成。过程中会出现 `GlobalExceptionHandler`、`LedgerMessageDispatcher` 等 ERROR 日志和堆栈，是测试有意触发的失败路径，以 `BUILD SUCCESS` 为准。这一步跳过集成测试，无需容器。失败见[第 8 节 Maven](#maven)与[构建](#build)。
 
 ### 串行跑一轮
 
@@ -194,7 +196,7 @@ make verify
 make demo-env
 ```
 
-也可以单独跑一轮真链。P1–P3 各自启动并清理临时 FISCO 节点，共用 P2P 30330 与 RPC 30220，不能并行。预计约 13.5 分钟，取自[T503 实跑记录](demo/env.md#t503-实跑记录)的部分镜像已缓存场景。
+也可以单独跑一轮真链。P1–P3 各自启动并清理临时 FISCO 节点，共用 P2P 30330 与 RPC 30220，不能并行。预计 12–14 分钟：[T503 实跑](demo/env.md#t503-实跑记录)（部分镜像已缓存）约 13.5 分钟，[T504 复跑](#9-复跑记录t504)（零缓存）约 12.3 分钟。
 
 ```bash
 CHAIN=fisco make demo-env
@@ -206,21 +208,21 @@ CHAIN=fisco make demo-env
 DEMOS=p2 make demo-env
 ```
 
-三个入口均以退出码 0、终端 `Clean` 和 `Reports:` 行、报告 `**PASS** (stage: complete)` 为成功标志。失败先找[第 8 节预检](#preflight)或[报告阶段](#round-report)。规划者复跑用真链整轮。
+三个入口均以退出码 0、终端 `Clean` 和 `Reports:` 行、报告 `**PASS** (stage: complete)` 为成功标志。失败先找[第 8 节预检](#preflight)或[报告阶段](#round-report)。规划者复跑用真链整轮。编排器把各场原始输出实时打到终端，量很大；其中 P4 的 `[cleanup] KEEP=1. Stop with make demo-p4-down` 是编排器保留现场做健康检查时打印的，编排器随后会自己 down，不需要手动处理。
 
 ### 核对报告
 
-在仓库根目录设置本轮路径。下面这行需要把 `report.md` 改成终端 `Reports:` 行给出的 Markdown 路径。
+在仓库根目录取最新一轮的报告（与终端 `Reports:` 行的第一个 `.md` 路径相同）。
 
 ```bash
-export DEMO_REPORT=report.md
+export DEMO_REPORT="$(ls -td target/demo-env/*/ | head -1)report.md"
 ```
 
 ```bash
-grep -E '^\*\*(PASS|FAIL)\*\*|^- Elapsed:|^- Secret scan:|^- Local cleanup exit:|^## Global cleanup$|^Exit:|^- Clean' "$DEMO_REPORT"
+grep -E '^\*\*(PASS|FAIL)\*\*|^### p[1-4]$|^- Elapsed:|^- Secret scan:|^- Local cleanup exit:|^## Global cleanup$|^Exit:|^- Clean' "$DEMO_REPORT"
 ```
 
-预计耗时未实测。首条应为 `**PASS** (stage: complete)`。打开同一份 `report.md` 核对各关卡，分别查看对应日志文件，录屏时避免打开原始日志。
+不到 1 秒。首条应为 `**PASS** (stage: complete)`，其后每个 `### pN` 下各有一组 Elapsed、Secret scan、Local cleanup exit。打开同一份 `report.md` 核对各关卡，分别查看对应日志文件，录屏时避免打开原始日志。
 
 | 关卡 | PASS 怎样确认 | 失败时看哪里 |
 |---|---|---|
@@ -268,20 +270,20 @@ make demo-p1-down && make demo-env-verify-clean
 KEEP=1 make demo-p2 && make demo-env-check
 ```
 
-启动及检查预计耗时未实测。看到 `KEEP=1: services and dependencies keep running`，健康表均为 `PASS`。[模型失败](#model-key) · [启动失败](#round-report)
+T504 复跑约 74 秒（内存链，jar 已构建）。看到 `KEEP=1: services and dependencies keep running`，健康表均为 `PASS`。[模型失败](#model-key) · [启动失败](#round-report)
 
 ```bash
 curl --noproxy '*' -fsS http://localhost:28083/actuator/health | jq -er '.status | select(. == "UP")'
 docker ps --filter 'label=com.docker.compose.project=trustscf-demo-p2' --format '{{.Names}}'
 ```
 
-预计耗时未实测。看到 knowledge 为 `UP`，以及 MySQL、SeaweedFS、Elasticsearch 和 Milvus 容器名。用这些依赖讲解检索与存证分工。B1 的 `VERIFIED` 表示引用经过核验，D1 的 `verification: MISMATCH` 和 D2 的 `DOCUMENT_TAMPERED` 表明被改的原文失去证据资格。[P2 演示步骤](demo/p2.md#3-演示步骤) · [健康失败](#round-report)
+T504 复跑不到 1 秒。看到 knowledge 为 `UP`，以及 MySQL、SeaweedFS、Elasticsearch 和 Milvus 容器名。用这些依赖讲解检索与存证分工。B1 的 `VERIFIED` 表示引用经过核验，D1 的 `verification: MISMATCH` 和 D2 的 `DOCUMENT_TAMPERED` 表明被改的原文失去证据资格。[P2 演示步骤](demo/p2.md#3-演示步骤) · [健康失败](#round-report)
 
 ```bash
 make demo-p2-down && make demo-env-verify-clean
 ```
 
-预计耗时未实测。成功看到 `Clean`。[清理失败](#leftovers)
+T504 复跑约 10 秒（down）加不到 1 秒（核对）。成功看到 `Clean`。[清理失败](#leftovers)
 
 ### P3 风控 Agent 与人工确认
 
@@ -344,7 +346,7 @@ make demo-p4-down && make demo-env-verify-clean
 
 ### 录屏安全清单
 
-- 不跑 `env`、`printenv`、`cat secrets.env`，不用会展开环境变量的追踪模式。不展示容器完整配置或原始日志。
+- 不跑 `env`、`printenv`、`cat secrets.env`，不用会展开环境变量的追踪模式。不展示容器完整配置或原始日志。`make demo-env` 会把各场原始输出（含每次 JVM 启动的 `Picked up JAVA_TOOL_OPTIONS` 行，里面有会话代理端口与 nonProxyHosts 列表）回显到终端，录屏时用 `KEEP=1 make demo-pN` 单场跑，只取关键行。
 - 不显示 shell 历史、会话设置页、浏览器通知。先把终端提示符换成不含个人信息和主机信息的提示符。
 - Key 自检只显示「有／无」。开录前在暂停状态检查可用性，按脚本断言的关键行取景。
 - 发布前复看画面与音轨，确认没有凭据、主机地址或个人身份信息。报告若记有泄密扫描命中，按[第 8 节](#secret-scan)私下处理。
@@ -375,7 +377,7 @@ make demo-p4-down
 make demo-env-verify-clean
 ```
 
-预计耗时未实测。看到一行 `Clean` 且退出码为 0，表示演示容器、卷、网络、端口、进程、凭据文件与临时真链目录均已清干净。镜像、日志、Flink classpath 和报告可以保留，`trustscf-obs`、`trustscf-pc2` 在演示的清理范围之外。[核对清单](demo/env.md#录制前手动检查) · [残留处理](#leftovers)
+T504 复跑不到 1 秒。看到一行 `Clean` 且退出码为 0，表示演示容器、卷、网络、端口、进程、凭据文件与临时真链目录均已清干净。镜像、日志、Flink classpath 和报告可以保留，`trustscf-obs`、`trustscf-pc2` 在演示的清理范围之外。[核对清单](demo/env.md#录制前手动检查) · [残留处理](#leftovers)
 
 需要回收磁盘时，先从本轮 `report.md` 的 `Docker image cache` 栏确认实际标签，或只读列出演示涉及的镜像。P4 复用 MySQL 和 Redis，FISCO 仅用于真链。
 
@@ -430,27 +432,29 @@ docker image rm "${DEMO_IMAGE:?先选择一个演示镜像标签}"
 
 ## 9. 复跑记录（T504）
 
+2026-12-12 由一个不带项目记忆、只读本指南的新会话，在干净的云端临时会话（起点无 JDK 25、dockerd 未启动、无 Maven 与 Testcontainers 配置、无镜像缓存）按第 2、4、5、6 节从零复跑，结论 **PASS**。
+
 | 项目 | 回填 |
 |---|---|
-| 复跑者身份（不带项目记忆的新会话） | 待复跑 |
-| 日期 | 待复跑 |
-| 提交号 | 待复跑 |
-| 会话规格（CPU、内存、磁盘与工具） | 待复跑 |
+| 复跑者身份（不带项目记忆的新会话） | Claude Code 新开的子会话，只给本指南路径，不读项目记忆和其他笔记 |
+| 日期 | 2026-12-12 约 13:15–13:40 UTC |
+| 提交号 | `bdf3e29`（PR #91） |
+| 会话规格（CPU、内存、磁盘与工具） | 4 核；15.7 GiB（起点可用 15 GiB）；起点可用磁盘 60 GB；JDK 25.0.5.1（Oracle）、JDK 21.0.13.1（OpenJDK）、Maven 3.9.11、Docker 29.9.3、Compose 5.7.1、bash 5.2、curl 8.5、jq 1.7、make 4.3、OpenSSL 3.0；两个模型 Key 均为「有」 |
 
 | 命令 | 结果 | 耗时 | 与文档不一致之处 |
 |---|---|---|---|
-| 第 2 节安装与校验 JDK 25 | 待复跑 | 待复跑 | 待复跑 |
-| 第 2 节确认 JDK 21 | 待复跑 | 待复跑 | 待复跑 |
-| 第 2 节配置 Maven 镜像 | 待复跑 | 待复跑 | 待复跑 |
-| 第 2 节配置 Docker 镜像站、启动 daemon | 待复跑 | 待复跑 | 待复跑 |
-| 第 2 节配置 Testcontainers、导出路径、自检 | 待复跑 | 待复跑 | 待复跑 |
-| `make verify` | 待复跑 | 待复跑 | 待复跑 |
-| `CHAIN=fisco make demo-env` 与报告核对 | 待复跑 | 待复跑 | 待复跑 |
-| `KEEP=1 make demo-p2` | 待复跑 | 待复跑 | 待复跑 |
-| `make demo-env-check` 与 P2 只读查询 | 待复跑 | 待复跑 | 待复跑 |
-| `make demo-p2-down` | 待复跑 | 待复跑 | 待复跑 |
-| `make demo-env-verify-clean` | 待复跑 | 待复跑 | 待复跑 |
+| 第 2 节安装与校验 JDK 25 | 通过，`jdk25.tar.gz: OK`、`JDK 25 installed` | 6 s | 无 |
+| 第 2 节确认 JDK 21 | 通过，版本首行为 JDK 21.0.13.1 | <1 s | 无 |
+| 第 2 节配置 Maven 镜像 | 通过，`Maven mirror configured` | <1 s | 会覆盖已有 `settings.xml`，原文未提醒（已补） |
+| 第 2 节配置 Docker 镜像站、启动 daemon | 通过，`configuration OK`，Server `29.9.3`，镜像站生效 | <1 s | 无 |
+| 第 2 节配置 Testcontainers、导出路径、自检 | 通过，各版本行齐全 | 1 s | 换终端后 `jdk21_home` 丢失（已改为 export 块自行定位） |
+| `make verify` | 通过，`BUILD SUCCESS` | 175 s | 日志中有测试有意触发的 ERROR 堆栈，原文未说明（已补） |
+| `CHAIN=fisco make demo-env` 与报告核对 | 通过，退出码 0，`**PASS** (stage: complete)`；P1 180 s、P2 99 s、P3 291 s、P4 88 s（含 OpenAI 段），四场 run/down 退出码 0、泄密扫描 PASS、局部核对 0，全局 `Clean`；主机内存峰值 P3 最高 4.59 GiB；9 个镜像约 8.6 GB | 737 s（零缓存） | `Reports:` 行同时给出 md 与 json；grep 输出分不清场次；终端回显量大、P4 的 KEEP 提示易误读（均已改） |
+| `KEEP=1 make demo-p2` | 通过，`KEEP=1: services and dependencies keep running`；B1 `VERIFIED`、D1 `verification: MISMATCH`、D2 `DOCUMENT_TAMPERED` | 74 s（含健康检查） | 无 |
+| `make demo-env-check` 与 P2 只读查询 | 通过，健康表 8 项 PASS；knowledge `UP`，四个依赖容器名 | <1 s | 无 |
+| `make demo-p2-down` | 通过，容器与网络 `Removed` | 10 s | 无 |
+| `make demo-env-verify-clean` | 通过，`Clean`，退出码 0 | <1 s | 无 |
 
-发现的文档缺陷与修正去向：待复跑。
+发现的文档缺陷与修正去向：复跑发现 8 处，均不影响结果，已在回填 PR 中修正本指南：跨终端导出 JDK 21、报告路径自动取最新一轮、报告 grep 带场次标题、整轮耗时补零缓存实测、Maven 配置覆盖提醒、`make verify` 预期 ERROR 说明、编排器终端回显与录屏取景、编排器内 P4 KEEP 提示说明；第 2、4、5、6 节已复跑的步骤填入耗时。
 
-结论：待复跑。
+结论：PASS。指南能让没有项目上下文的人从干净会话完成准备、验证、演示与清理，结束时 `make demo-env-verify-clean` 为 `Clean`。
