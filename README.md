@@ -81,7 +81,7 @@ make verify            # compile, unit tests, static checks (no containers)
 make test-integration  # + integration tests with Testcontainers; run on the remote/CI host only
 ```
 
-Remote dependencies (T005) and the remote environment (T014) will be documented later. All middleware runs on a remote host, never on the developer machine.
+See the [deployment, verification, and demo guide](docs/guide.md) for cloud session setup, demos, and cleanup. All middleware runs on a remote host, never on the developer machine.
 
 ## Security
 
@@ -94,6 +94,8 @@ Never commit secrets. Connection settings live in `.env` (ignored by Git); only 
 TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 IoT 数据采集、联盟链存证，以及 RAG、风控 Agent 与 LLM 网关等 AI 应用。本项目为求职作品集，全部使用合成数据。
 
 当前阶段：**P0 地基**，尚无可运行的服务。构建用 JDK 25 + Maven，版本矩阵见 ADR-001，常用命令见上方 Quick start。
+
+部署、验证与演示见[运行指南](docs/guide.md)。
 
 ### 演示故事
 

@@ -53,6 +53,8 @@ iot-ingest（T103）同样可以 `make dev-run S=iot-ingest`，临时起 EMQX、
 
 ## 3. 云端容器准备（每个新会话一次）
 
+跑演示的完整准备见[指南第 2 节](guide.md#2-准备环境)。
+
 云端容器自带只有 JDK 21，Docker 默认没启动，直连 Docker Hub 和 Maven Central 会被限流。按下面准备，约 2 分钟：
 
 ```bash
@@ -61,8 +63,11 @@ curl -sSfL -o /tmp/jdk25.tgz https://download.oracle.com/java/25/latest/jdk-25_l
 sudo tar xzf /tmp/jdk25.tgz -C /opt
 export JAVA_HOME=$(ls -d /opt/jdk-25*) PATH=$(ls -d /opt/jdk-25*)/bin:$PATH
 
-# Docker
-sudo dockerd > /tmp/dockerd.log 2>&1 &
+# Docker：先配置 daemon 镜像站，未命中时回落 Docker Hub
+sudo mkdir -p /etc/docker
+printf '%s\n' '{"registry-mirrors":["https://mirror.gcr.io"]}' |
+  sudo tee /etc/docker/daemon.json >/dev/null &&
+  sudo dockerd > /tmp/dockerd.log 2>&1 &
 
 # Testcontainers 拉镜像走 mirror.gcr.io（Docker Hub 官方镜像会 429）
 echo 'hub.image.name.prefix=mirror.gcr.io/' > ~/.testcontainers.properties
