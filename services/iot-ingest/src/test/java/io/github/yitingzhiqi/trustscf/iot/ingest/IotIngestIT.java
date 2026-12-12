@@ -63,8 +63,8 @@ class IotIngestIT {
         final Set<String> droppedAcks = ConcurrentHashMap.newKeySet();
         private final JsonMapper json = JsonMapper.builder().build();
 
-        LossyAckSubscriber(IotIngestProperties properties, TelemetryProcessor processor) {
-            super(properties, processor);
+        LossyAckSubscriber(IotIngestProperties properties, TelemetryProcessor processor, MeterRegistry meters) {
+            super(properties, processor, meters);
         }
 
         @Override
@@ -81,8 +81,9 @@ class IotIngestIT {
     @TestConfiguration(proxyBeanMethods = false)
     static class LossyAckConfig {
         @Bean
-        LossyAckSubscriber lossyAckSubscriber(IotIngestProperties properties, TelemetryProcessor processor) {
-            return new LossyAckSubscriber(properties, processor);
+        LossyAckSubscriber lossyAckSubscriber(IotIngestProperties properties, TelemetryProcessor processor,
+                MeterRegistry meters) {
+            return new LossyAckSubscriber(properties, processor, meters);
         }
     }
 

@@ -13,9 +13,10 @@ import java.util.function.ToDoubleFunction;
 final class Report {
     record Metrics(String label, double offered, double achieved, long requests,
                    double p50, double p95, double p99, double max, double errors,
-                   long dropped, long maxVus, Map<String, Long> counts) {
+                   long dropped, long maxVus, Map<String, Object> counts) {
         boolean passes(double minimum) {
-            return achieved >= minimum && p99 <= 2000 && errors < 0.01;
+            return achieved >= minimum && p99 <= 2000 && errors < 0.01
+                    && !S1Metrics.UNAVAILABLE.equals(counts.get(S1Metrics.QUEUE_FULL));
         }
     }
 
@@ -32,8 +33,10 @@ final class Report {
             rounds.add(Pc2.JSON.treeToValue(data, Metrics.class));
         }
         Metrics median = median(rounds);
-        boolean covered = rounds.stream().allMatch(round -> round.counts().getOrDefault("new_run_success", 1L) > 0);
-        boolean pass = median.passes(minimum) && covered;
+        boolean covered = rounds.stream().allMatch(round -> ((Number) round.counts().getOrDefault("new_run_success", 1L)).longValue() > 0);
+        boolean emqxMeasured = rounds.stream()
+                .noneMatch(round -> S1Metrics.UNAVAILABLE.equals(round.counts().get(S1Metrics.QUEUE_FULL)));
+        boolean pass = median.passes(minimum) && covered && emqxMeasured;
         var text = new StringBuilder("""
                 | step | offered rps | achieved rps | requests | p50 ms | p95 ms | p99 ms | max ms | errors | dropped | max VUs | thresholds |
                 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
@@ -44,6 +47,9 @@ final class Report {
         text.append(row(median, minimum)).append("\n**").append(pass ? "PASS" : "FAIL").append("**.\n\n");
         if (!covered) {
             text.append("S3 coverage failed: a steady round had no successful new batch run.\n\n");
+        }
+        if (!emqxMeasured) {
+            text.append("S1 observation failed: an EMQX queue-full counter delta is unavailable.\n\n");
         }
         for (Metrics round : rounds) {
             text.append("- ").append(round.label()).append(": ");

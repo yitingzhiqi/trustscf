@@ -98,6 +98,16 @@ class TelemetryProcessorTest {
     }
 
     @Test
+    void acceptedReadingRecordsAllSixStages() {
+        assertThat(send(payload(reading(1, NOW)))).isEqualTo(IngestOutcome.ACCEPTED);
+
+        for (var stage : List.of("key", "verify", "parse", "claim", "publish", "complete")) {
+            assertThat(meters.get("iot.ingest.stage.duration").tag("stage", stage).timer().count())
+                    .as(stage).isEqualTo(1);
+        }
+    }
+
+    @Test
     void transportEndIsForwardedThroughTheKafkaPublisherWithoutChangingThePayload() {
         KafkaTemplate<String, String> template = mock();
         var publisher = new KafkaTelemetryPublisher(template, JsonMapper.builder().build(), "telemetry", Duration.ofSeconds(1));

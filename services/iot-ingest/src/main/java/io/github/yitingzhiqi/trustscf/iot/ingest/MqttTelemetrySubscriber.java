@@ -7,6 +7,8 @@ import com.hivemq.client.mqtt.mqtt5.Mqtt5BlockingClient;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5Publish;
 import io.github.yitingzhiqi.trustscf.iot.api.IotTopics;
 import io.github.yitingzhiqi.trustscf.iot.api.TelemetryReading;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
@@ -33,14 +35,19 @@ class MqttTelemetrySubscriber implements SmartLifecycle {
 
     private final IotIngestProperties properties;
     private final TelemetryProcessor processor;
+    private final Timer handleDuration;
     private volatile boolean running;
     private Mqtt5BlockingClient client;
     private Mqtt5BlockingClient.Mqtt5Publishes publishes;
     private Thread worker;
 
-    MqttTelemetrySubscriber(IotIngestProperties properties, TelemetryProcessor processor) {
+    MqttTelemetrySubscriber(IotIngestProperties properties, TelemetryProcessor processor, MeterRegistry meters) {
         this.properties = properties;
         this.processor = processor;
+        handleDuration = Timer.builder("iot.ingest.handle.duration")
+                .description("Time from receive to acknowledge returning, excluding the client's wait to send PUBACK in order")
+                .publishPercentiles(0.5, 0.99)
+                .register(meters);
     }
 
     @Override
@@ -76,7 +83,7 @@ class MqttTelemetrySubscriber implements SmartLifecycle {
             try {
                 var next = publishes.receive(500, TimeUnit.MILLISECONDS);
                 if (next.isPresent()) {
-                    handle(next.get());
+                    handle(next.get(), System.nanoTime());
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -93,7 +100,7 @@ class MqttTelemetrySubscriber implements SmartLifecycle {
      * Retries the same message (Kafka failure, or another attempt holds its claim) until it is
      * decided, then sends the PUBACK.
      */
-    private void handle(Mqtt5Publish publish) throws InterruptedException {
+    private void handle(Mqtt5Publish publish, long receivedNanos) throws InterruptedException {
         var topic = publish.getTopic().toString();
         var payload = publish.getPayloadAsBytes();
         var signature = signatureOf(publish);
@@ -102,6 +109,7 @@ class MqttTelemetrySubscriber implements SmartLifecycle {
             try {
                 if (processor.process(topic, payload, signature).result() != IngestOutcome.Result.RETRY) {
                     acknowledge(publish);
+                    handleDuration.record(System.nanoTime() - receivedNanos, TimeUnit.NANOSECONDS);
                     return;
                 }
                 log.debug("Telemetry on {} is being processed elsewhere, retrying in {} ms", topic, backoff.toMillis());
