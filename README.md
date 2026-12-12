@@ -87,6 +87,11 @@ make test-integration  # + integration tests with Testcontainers; run on the rem
 
 See the [deployment, verification, and demo guide](docs/guide.md) for cloud session setup, demos, and cleanup. All middleware runs on a remote host, never on the developer machine.
 
+## Roadmap and docs
+
+- [Roadmap and current status](docs/ROADMAP.md): phases P0–P5, every task, open risks, next candidates.
+- [Overview](docs/00-overview.md) · [Architecture](docs/01-architecture.md) · [Run guide](docs/guide.md) · [ADRs](docs/adr/) · [Retros](docs/retro/) · [Load tests](docs/perf/) · [Evaluations](docs/eval/)
+
 ## Security
 
 Never commit secrets. Connection settings live in `.env` (ignored by Git); only `.env.example` is committed.
@@ -102,6 +107,10 @@ TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 Io
 演示视频（8 分 39 秒，中文 AI 配音与字幕）：<https://www.youtube.com/watch?v=3yjYNl03ero>
 
 部署、验证与演示见[运行指南](docs/guide.md)。
+
+### 路线图与文档导航
+
+[路线图与当前状态](docs/ROADMAP.md)列出 P0–P5 每个任务的状态、仍在跟踪的风险和下一阶段候选，末尾有按问题分类的文档导航。
 
 ### 演示故事
 
