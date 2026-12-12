@@ -16,8 +16,9 @@ spring:
       # never creates a second copy of the same send.
       acks: all
       properties:
-        # Keep the current default pending the T114 stage measurements.
-        linger.ms: 5
+        # T114 测量：单道时 publish 占 handle 约 75%，其中约 5 ms 来自 linger 等待。
+        # 多道并发时由在途请求并行摊薄，不依赖 linger 攒批。
+        linger.ms: 0
         enable.idempotence: true
         max.in.flight.requests.per.connection: 5
         # The whole send (metadata wait / full buffer, then delivery) must finish well inside the

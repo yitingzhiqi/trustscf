@@ -10,7 +10,17 @@ T501 的 PC-2 S1 在每秒 100 条 QoS 1 读数输入下，三轮中位数成功
 
 原来的接收线程串行查钥、验签、解析、认领、同步等待 Kafka 确认，再完成 Redis 认领并确认 MQTT 消息。按基线吞吐估算，每条约 10.8 ms，可能有相当一部分时间用在 Kafka 确认与 linger 上。消费赶不上发布时，EMQX 会话队列满也可能造成丢弃。
 
-第 1 步观测版（`417afc5` 加 EMQX CLI 输出修正 `45a7fe2`）提供六个阶段及整体处理耗时的 p50/p99，S1 轮次记录 EMQX 队列满丢弃计数的增量。实测由规划者在云端回填，瓶颈归因以该测量为准。[Issue #90](https://github.com/yitingzhiqi/trustscf/issues/90)
+第 1 步观测版（`417afc5` 加 EMQX CLI 输出修正 `45a7fe2`）提供六个阶段及整体处理耗时的 p50/p99，S1 轮次记录 EMQX 队列满丢弃计数的增量。规划者用该版本在云端 4 核容器测了单道、`linger.ms=5` 的 S1。100 台设备合计 100 QPS，预热 120 秒，单轮稳态 300 秒。
+
+| 阶段 | p50 | p99 | 平均 |
+| --- | ---: | ---: | ---: |
+| `handle` | 7.60 ms | 14.94 ms | 8.30 ms |
+| `publish` | 5.77 ms | 10.75 ms | 6.26 ms |
+| `verify` | 0.84 ms | 1.75 ms | 0.88 ms |
+| `claim` | 0.36 ms | 3.53 ms | 0.53 ms |
+| `complete` | 0.37 ms | 2.48 ms | 0.52 ms |
+
+端到端成功吞吐为 100.0 条/秒，p50 为 409 ms，丢失和 `emqx_dropped_queue_full` 均为 0。`publish` 平均耗时约占 `handle` 的 75%，规划者判断其中约 5 ms 来自 linger 等待。[Issue #90 测量结果](https://github.com/yitingzhiqi/trustscf/issues/90#issuecomment-7652384470)
 
 ## 决定
 
@@ -18,7 +28,7 @@ T501 的 PC-2 S1 在每秒 100 条 QoS 1 读数输入下，三轮中位数成功
 
 HiveMQ 客户端在 Netty 事件循环中应用确认，其入站队列只从队首移除已确认的消息，因此可先确认处理较快的后续消息，线上 PUBACK 仍按接收顺序发出。关停时先停止接收并中断各道，线程合计最多等待 10 秒。留在队列或尚未发出 PUBACK 的读数由持久会话重投。[HiveMQ 1.4.2 的 MqttIncomingPublishService.drain](https://github.com/hivemq/hivemq-mqtt-client/blob/v1.4.2/src/main/java/com/hivemq/client/internal/mqtt/handler/publish/incoming/MqttIncomingPublishService.java#L115-L130)
 
-`linger.ms` 暂显式保留默认 5 ms，待第 1 步的测量确定。按规划者的规则，若 0 ms 对照使 `publish` p50 下降至少 3 ms，或 `publish` p50 超过 `handle` p50 的 40%，取 0 ms，否则取 5 ms。Kafka 的确认、生产者幂等和超时配置沿用现值。[规划者答复](https://github.com/yitingzhiqi/trustscf/issues/90#issuecomment-7650115260)
+`publish` 的 p50 占 `handle` p50 的约 76%，超过 40% 的判定线，因此将 `linger.ms` 设为 0 ms。多道通过并行在途请求分摊等待。Kafka 的确认、生产者幂等和超时配置沿用现值。[规划者结论](https://github.com/yitingzhiqi/trustscf/issues/90#issuecomment-7652384470)
 
 ## 放弃的选项
 
