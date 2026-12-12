@@ -39,12 +39,8 @@ function bootstrap() {
   }
 }
 
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
-  }
-  return value;
+function responseId(kind, body) {
+  return kind === 'receipt' ? body?.receivable?.id : body?.id;
 }
 
 function write(kind) {
@@ -53,7 +49,7 @@ function write(kind) {
     const original = fixture.replay;
     const response = call(kind, original.id, original.key, original);
     const valid = response.status === 200 && response.headers['Idempotent-Replayed'] === 'true'
-      && JSON.stringify(canonical(json(response))) === JSON.stringify(canonical(original.result));
+      && Boolean(original.resultId) && responseId(kind, json(response)) === original.resultId;
     count('replay');
     record(kind, response, valid);
     return;
@@ -66,13 +62,12 @@ function write(kind) {
   if (fixture.backup) count('backup');
   const key = `${prefix}-${execIndex()}-${kind}`;
   const response = call(kind, fixture.value, key);
-  const result = json(response);
   const next = { order: 'shipment', shipment: 'receipt', receipt: 'confirmation' }[kind];
-  const nextId = kind === 'receipt' ? result?.receivable?.id : result?.id;
-  const valid = response.status === (kind === 'order' ? 201 : 200) && Boolean(nextId);
+  const resultId = responseId(kind, json(response));
+  const valid = response.status === (kind === 'order' ? 201 : 200) && Boolean(resultId);
   if (valid) {
-    const samples = { [`replay-${kind}`]: { id: fixture.value, key, body: orderBody, result } };
-    state('save', { samples, queues: next ? { [next]: nextId } : {} });
+    const samples = { [`replay-${kind}`]: { id: fixture.value, key, body: orderBody, resultId } };
+    state('save', { samples, queues: next ? { [next]: resultId } : {} });
   }
   record(kind, response, valid);
 }

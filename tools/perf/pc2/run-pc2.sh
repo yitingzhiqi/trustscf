@@ -78,6 +78,7 @@ if (( $(free -m | awk '/^Mem:/ {print $7}') < 3072 )); then
 fi
 
 smoke=${SMOKE:-0}
+sim_interval_ms=1000
 rate=100
 warmup=120
 steady=600
@@ -219,7 +220,7 @@ sim() {
       --user "$PC2_CONTAINER_USER" --mount "type=bind,src=$sim_jar,dst=/opt/tool.jar,readonly" \
       --mount "type=bind,src=$state_dir,dst=/state" \
       "$PC2_JAVA_IMAGE" java -XX:+UseG1GC -Xmx256m -jar /opt/tool.jar \
-      --devices "$rate" --interval 1s --readings "$count" --env pc2 --batch-prefix "$batch" \
+      --devices "$rate" --interval "${sim_interval_ms}ms" --readings "$count" --env pc2 --batch-prefix "$batch" \
       --device-prefix PC2DEV --mqtt-host emqx --ingest-url "$ingest" \
       --state-file /state/device-sim-state.properties >"$log" 2>&1
 }
@@ -421,7 +422,7 @@ run_scenario() {
       sleep 30
       java_driver "$tools_jar" "$round_dir" probe kafka:29092 pc2.trustscf.iot.telemetry \
         "$label" "$begin" "$end" "$published" "$publish_failed" "$((rate * steady))" "$rate" \
-        "$label" "/output/$label.json" >"$round_dir/probe.log" 2>&1
+        "$sim_interval_ms" "$label" "/output/$label.json" >"$round_dir/probe.log" 2>&1
     else
       k6 steady "$steady" "$label" "$label" "$round_dir"
       row_counts "$round_dir/rows-after.tsv"

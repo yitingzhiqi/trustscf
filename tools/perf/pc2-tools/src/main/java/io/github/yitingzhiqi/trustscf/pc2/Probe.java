@@ -34,12 +34,13 @@ final class Probe {
         long failed = Long.parseLong(args[7]);
         long planned = Long.parseLong(args[8]);
         double offered = Double.parseDouble(args[9]);
-        String label = args[10];
-        Path output = Path.of(args[11]);
-        if (end <= start || planned <= 0 || published < 0 || failed < 0) {
-            throw new IllegalArgumentException("Invalid simulator window or counters");
+        long intervalMs = Long.parseLong(args[10]);
+        String label = args[11];
+        Path output = Path.of(args[12]);
+        if (end <= start || intervalMs <= 0 || planned <= 0 || published < 0 || failed < 0) {
+            throw new IllegalArgumentException("Invalid simulator window, interval or counters");
         }
-        var sample = new Sample(start, end);
+        var sample = new Sample(start, end, intervalMs);
         try (var consumer = new KafkaConsumer<String, String>(Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, brokers,
                 ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false,
@@ -96,7 +97,8 @@ final class Probe {
         rawMetrics.putObject("dropped_iterations").putObject("values").put("count", 0);
         rawMetrics.putObject("vus_max").putObject("values").put("max", 0);
         data.putObject("state").put("testRunDurationMs", end - start)
-                .put("windowStartMs", start).put("windowEndMs", end).put("deliveryTimeoutMs", DEADLINE_MS);
+                .put("windowStartMs", start).put("windowEndMs", end).put("deliveryTimeoutMs", DEADLINE_MS)
+                .put("throughputDurationMs", sample.throughputDurationMs());
         Pc2.JSON.writerWithDefaultPrettyPrinter().writeValue(output.toFile(), data);
         Files.writeString(output.resolveSibling(label + ".row.md"), Report.row(metrics, offered * 0.99));
     }
@@ -104,13 +106,17 @@ final class Probe {
     static final class Sample {
         private final long start;
         private final long end;
+        private final long intervalMs;
         private final Set<String> ids = new HashSet<>();
         private final List<Long> latencies = new ArrayList<>();
         private long duplicates;
+        private long firstPublished = Long.MAX_VALUE;
+        private long lastPublished = Long.MIN_VALUE;
 
-        Sample(long start, long end) {
+        Sample(long start, long end, long intervalMs) {
             this.start = start;
             this.end = end;
+            this.intervalMs = intervalMs;
         }
 
         void observe(String id, long published, long appended) {
@@ -120,6 +126,8 @@ final class Probe {
             }
             if (ids.add(id)) {
                 latencies.add(latency);
+                firstPublished = Math.min(firstPublished, published);
+                lastPublished = Math.max(lastPublished, published);
             } else {
                 duplicates++;
             }
@@ -133,11 +141,16 @@ final class Probe {
                 throw new IllegalStateException("Kafka unique arrivals exceed simulator publish attempts");
             }
             long lost = Math.max(0, published - arrived);
-            return new Report.Metrics(label, offered, arrived * 1000.0 / (end - start), arrived,
+            double achieved = arrived == 0 ? 0 : arrived * 1000.0 / throughputDurationMs();
+            return new Report.Metrics(label, offered, achieved, arrived,
                     percentile(0.50), percentile(0.95), percentile(0.99), percentile(1),
                     errors / (double) planned, 0, 0,
                     Map.of("planned", planned, "published", published, "arrived", arrived,
                             "publish_failed", failed, "lost", lost, "duplicates", duplicates));
+        }
+
+        long throughputDurationMs() {
+            return ids.isEmpty() ? 0 : lastPublished - firstPublished + intervalMs;
         }
 
         private long percentile(double fraction) {

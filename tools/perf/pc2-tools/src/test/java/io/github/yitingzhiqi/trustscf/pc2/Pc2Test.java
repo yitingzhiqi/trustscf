@@ -48,7 +48,7 @@ class Pc2Test {
 
     @Test
     void probeDeduplicatesAndMeasuresOnlyAppendTimesWithinDeadline() {
-        var sample = new Probe.Sample(1000, 2000);
+        var sample = new Probe.Sample(1000, 2000, 1000);
         sample.observe("before", 999, 1000);
         sample.observe("after", 2001, 2005);
         sample.observe("late", 1800, 31801);
@@ -59,7 +59,7 @@ class Pc2Test {
         sample.observe("c", 2000, 32000);
 
         var result = sample.metrics("round-1", 5, 4, 1, 5);
-        assertEquals(3, result.achieved());
+        assertEquals(1.5, result.achieved());
         assertEquals(20, result.p50());
         assertEquals(30000, result.p95());
         assertEquals(30000, result.p99());
@@ -67,6 +67,22 @@ class Pc2Test {
         assertEquals(0.40, result.errors());
         assertEquals(1L, result.counts().get("lost"));
         assertEquals(1L, result.counts().get("duplicates"));
+    }
+
+    @Test
+    void probeThroughputUsesReadingTimestampsAndReportingInterval() {
+        var sample = new Probe.Sample(1000, 20_000, 500);
+        assertEquals(0, sample.metrics("round-1", 2, 0, 0, 3).achieved());
+
+        sample.observe("last", 6000, 6010);
+        assertEquals(2, sample.metrics("round-1", 2, 1, 0, 3).achieved());
+
+        sample.observe("first", 5000, 5020);
+        sample.observe("middle", 5500, 5510);
+        sample.observe("too-late", 19_000, 49_001);
+
+        assertEquals(1500, sample.throughputDurationMs());
+        assertEquals(2, sample.metrics("round-1", 2, 4, 0, 4).achieved());
     }
 
     @Test
