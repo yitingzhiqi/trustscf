@@ -16,8 +16,8 @@ spring:
       # never creates a second copy of the same send.
       acks: all
       properties:
-        # T114 测量：单道时 publish 占 handle 约 75%，其中约 5 ms 来自 linger 等待。
-        # 多道并发时由在途请求并行摊薄，不依赖 linger 攒批。
+        # T114 measurement: with one lane, publish took ~75% of handle, ~5 ms of it the linger wait.
+        # Device lanes keep several sends in flight, so no linger batching is needed.
         linger.ms: 0
         enable.idempotence: true
         max.in.flight.requests.per.connection: 5
