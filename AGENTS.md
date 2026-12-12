@@ -76,6 +76,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make perf-jar` | 构建被测服务的 jar（需 JDK 25） | T012 落地 |
 | `make perf-image` | 在 Docker 主机把 jar 打成 `trustscf/vm-web:perf` 镜像 | T012 落地 |
 | `make perf-baseline` | 在远程 Docker 主机跑 k6 基线压测，参数见 `tools/perf/README.md` | T012 落地 |
+| `make perf-pc2` / `make perf-pc2-down` | 按场景跑 PC-2 压测与清理（`S=s1\|s2\|s3\|s4\|all`），只在远程 Docker 主机或临时云端测试环境运行，见 `tools/perf/README.md` | T501 落地 |
 | `make rag-eval` | 文档问答评测（T207）：从 doc-datagen 的 `manifest.json` 出题（≥50 题），调 knowledge 的检索与问答，按规则判分；加 `--judge openai` 才调另一家模型当裁判（`ARGS="--manifest target/doc-datagen/manifest.json --judge openai"`），见 `tools/rag-eval/README.md` | T207 落地 |
 | `make agent-eval` | 风控 Agent 评测（T306）：用合成夹具跑融资、问答、权限边界与注入任务，默认用千问按规则判分，可比较模型并启用跨厂商裁判，见 `services/risk-agent/README.md` | T306 落地 |
 | `make ai-probe` | 测本机到百炼、Anthropic 的连通性与延迟，有 Key 时再测真实小调用（`ARGS="--rounds 5 --env-file .env"`），只需 bash 与 curl，见 `tools/ai-probe/README.md` | T201 落地 |

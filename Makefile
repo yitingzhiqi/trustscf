@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down demo-p4 demo-p4-down dependency-scan clean perf-jar perf-image perf-baseline ai-probe rag-eval agent-eval
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down demo-p4 demo-p4-down dependency-scan clean perf-jar perf-image perf-baseline perf-pc2 perf-pc2-down ai-probe rag-eval agent-eval
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -121,6 +121,12 @@ perf-image: ## Package that jar into the shared runtime image (Docker host; jar 
 
 perf-baseline: ## k6 baseline against PERF_IMAGE on this Docker host (remote host only; params in tools/perf/README.md)
 	IMAGE=$(PERF_IMAGE) tools/perf/run-docker-baseline.sh
+
+perf-pc2: ## Run PC-2 baseline on a remote Docker host only (S=s1|s2|s3|s4|all; optional SMOKE, SKIP_BUILD, KEEP)
+	tools/perf/pc2/run-pc2.sh $(S)
+
+perf-pc2-down: ## Remove PC-2 containers, volumes and networks on the remote Docker host (S=s1|s2|s3|s4|all)
+	tools/perf/pc2/run-pc2.sh $(S) down
 
 # Connectivity and latency to the model vendors (T201, ADR-0007). Runs anywhere with bash and curl;
 # keys come from the environment or ARGS="--env-file <path>" and are never printed.

@@ -37,3 +37,33 @@ Override any parameter on the command line, for example
 checks >= 1 %, or k6 could not start more than 1 % of the planned requests (`dropped`). The last one is
 the usual sign of saturation: responses slowed down, all VUs were busy, and the offered rate was not
 delivered. The highest step that still passes is the sustainable throughput for that setup.
+
+## Run the PC-2 baseline
+
+Use a remote Docker host for baseline runs. A disposable cloud session can run the
+smoke check. The host needs Docker with Compose v2, Bash, jq, flock and at
+least 3 GiB of available RAM. With a local JDK 25, the runner builds with `./mvnw`.
+Otherwise it runs `mvn` directly in the pinned `maven:3.9.11-eclipse-temurin-25-noble`
+image and caches dependencies in `target/pc2-maven/repository`. `IMAGE_PREFIX`
+also applies to the Maven image.
+
+```bash
+make perf-pc2 S=all                   # s1, s2, s3, s4 in sequence
+SMOKE=1 make perf-pc2 S=all           # 10/s, 10 s warmup, 30 s steady, one round each
+KEEP=1 make perf-pc2 S=s4            # retain the stack for inspection
+make perf-pc2-down S=all             # remove PC-2 containers, networks and volumes
+```
+
+`SKIP_BUILD=1` reuses the selected `trustscf/<service>:pc2` service images and the
+tool jars in the relevant modules' `target/` directories. `IMAGE_PREFIX` prefixes
+external image names (for example `mirror.gcr.io/`). Existing image tags are reused.
+Default app and driver CPU sets are `APP_CPUSET=0-2` and `K6_CPUSET=3`. Supply
+sets supported by the host or pass an empty value to disable that binding.
+`PRE_VUS`, `MAX_VUS` and `SETUP_VUS` tune driver resources. With `S=all KEEP=1`
+the runner stops each retained stack before starting the next.
+
+Results go in `tools/perf/pc2/results/<UTC timestamp>/<scenario>/`. Each round has a
+JSON summary, a Markdown row, environment and JVM settings, container resource
+samples and GC logs. The scenario's `summary.md` gives the median and verdict. The JSON `pc2` section contains the
+official workload metrics. The raw k6 metrics also include driver control traffic.
+See `docs/perf/pc2-baseline.md` for the full workload and reporting rules.
