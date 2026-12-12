@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,10 +36,13 @@ final class ProxyController {
     private final CallerRateLimits rateLimits;
     private final ResponseCaches caches;
     private final PromptRedactor redactor;
+    private final BillingUsage billing;
 
     ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties,
-            CallerRateLimits rateLimits, ResponseCaches caches, PromptRedactor redactor) {
+            CallerRateLimits rateLimits, ResponseCaches caches, PromptRedactor redactor,
+            Optional<BillingUsage> billing) {
         this.redactor = redactor;
+        this.billing = billing.orElseGet(BillingUsage::disabled);
         this.caches = caches;
         this.rateLimits = rateLimits;
         this.proxy = proxy;
@@ -151,6 +155,9 @@ final class ProxyController {
             json.writeValue(response.getOutputStream(), Map.of("error",
                     Map.of("message", error.getMessage(), "type", error.type(), "code", error.code())));
         } finally {
+            long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            var row = billing.prepare(caller, endpoint, provider, model, served, status, usage, cacheStatus,
+                    result, latencyMs);
             LoggingEventBuilder event = log.atInfo().addKeyValue("callerId", caller)
                     .addKeyValue("endpoint", "/v1" + endpoint).addKeyValue("provider", provider)
                     .addKeyValue("model", model).addKeyValue("status", status)
@@ -161,13 +168,14 @@ final class ProxyController {
                     .addKeyValue("rateLimit", rateLimit)
                     .addKeyValue("cache", cacheStatus)
                     .addKeyValue("redactions", redactions)
-                    .addKeyValue("chargedTokens", chargedTokens)
-                    .addKeyValue("usageMissing", usageMissing)
-                    .addKeyValue("latencyMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+                    .addKeyValue("chargedTokens", chargedTokens);
+            billing.logFields(event, row);
+            event.addKeyValue("usageMissing", usageMissing).addKeyValue("latencyMs", latencyMs);
             token(event, usage, "prompt_tokens", "promptTokens");
             token(event, usage, "completion_tokens", "completionTokens");
             token(event, usage, "total_tokens", "totalTokens");
             event.log("LLM gateway request");
+            billing.record(row);
         }
     }
 

@@ -8,9 +8,13 @@ spring:
     multipart:
       # Let the proxy enforce one body limit and JSON error shape for every request.
       enabled: false
-  autoconfigure:
-    exclude:
-      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  # SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD configure the billing database.
+  flyway:
+    locations: classpath:db/migration
+
+mybatis-plus:
+  global-config:
+    banner: false
 
 management:
   health:
@@ -53,6 +57,33 @@ trustscf:
     redaction:
       enabled: ${TRUSTSCF_LLM_GATEWAY_REDACTION_ENABLED:true}
       types: ${TRUSTSCF_LLM_GATEWAY_REDACTION_TYPES:PHONE,ID_CARD,BANK_CARD,EMAIL}
+    billing:
+      enabled: ${TRUSTSCF_LLM_GATEWAY_BILLING_ENABLED:true}
+      queue-capacity: ${TRUSTSCF_LLM_GATEWAY_BILLING_QUEUE_CAPACITY:10000}
+      admin-callers: ${TRUSTSCF_LLM_GATEWAY_BILLING_ADMIN_CALLERS:}
+      prices:
+        # Alibaba Cloud Model Studio, mainland China, standard online rates (checked 2026-12-11).
+        # https://help.aliyun.com/zh/model-studio/qwen-plus
+        - model: qwen/qwen-plus
+          currency: CNY
+          input-per-million: 0.8
+          output-per-million: 2
+        # https://help.aliyun.com/zh/model-studio/text-embedding-v4
+        - model: qwen/text-embedding-v4
+          currency: CNY
+          input-per-million: 0.5
+          output-per-million: 0
+        # https://help.aliyun.com/zh/model-studio/qwen3-rerank
+        - model: qwen/qwen3-rerank
+          currency: CNY
+          input-per-million: 0.5
+          output-per-million: 0
+        # OpenAI Standard rates (checked 2026-12-11).
+        # https://developers.openai.com/api/docs/models/gpt-5.5
+        - model: openai/gpt-5.5
+          currency: USD
+          input-per-million: 5
+          output-per-million: 30
     qwen:
       base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
       rerank-base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_RERANK_BASE_URL:https://dashscope.aliyuncs.com/compatible-api/v1}

@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -261,7 +262,7 @@ class OpenAiResponsesProxyTest {
     private static MockMvc mvc(ProxyService proxy, GatewayProperties properties, CallerRateLimits limits) {
         return MockMvcBuilders.standaloneSetup(
                 new ProxyController(proxy, FakeUpstream.JSON, properties, limits, MemoryResponseCache.disabled(),
-                        new PromptRedactor(FakeUpstream.JSON, true, PromptRedactor.DEFAULT_TYPES)))
+                        new PromptRedactor(FakeUpstream.JSON, true, PromptRedactor.DEFAULT_TYPES), Optional.empty()))
                 .build();
     }
 

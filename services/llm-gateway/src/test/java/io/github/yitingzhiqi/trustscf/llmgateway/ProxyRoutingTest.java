@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -374,7 +375,7 @@ class ProxyRoutingTest {
                 new ProxyController(new ProxyService(properties), FakeUpstream.JSON, properties,
                         new CallerRateLimits(RateLimitSettings.disabled(), null, Clock.systemUTC()),
                         MemoryResponseCache.disabled(),
-                        new PromptRedactor(FakeUpstream.JSON, true, PromptRedactor.DEFAULT_TYPES))).build();
+                        new PromptRedactor(FakeUpstream.JSON, true, PromptRedactor.DEFAULT_TYPES), Optional.empty())).build();
     }
 
     private static ResultActions send(MockMvc mvc, String path, String body, String caller) throws Exception {

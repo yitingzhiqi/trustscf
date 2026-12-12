@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -362,7 +363,7 @@ class ProxyRedactionTest {
             var settings = new CacheSettings(true, PREFIX, Duration.ofHours(24), Duration.ofDays(7), DataSize.ofKilobytes(4));
             service = new ProxyService(properties);
             mvc = MockMvcBuilders.standaloneSetup(new ProxyController(service, JSON, properties, limits,
-                    new ResponseCaches(settings, memory, CLOCK), new PromptRedactor(JSON, enabled, types))).build();
+                    new ResponseCaches(settings, memory, CLOCK), new PromptRedactor(JSON, enabled, types), Optional.empty())).build();
         }
 
         MockHttpServletResponse send(String endpoint, ObjectNode body) throws Exception {
