@@ -8,6 +8,8 @@
 - 通过会话环境注入 `TRUSTSCF_DASHSCOPE_API_KEY`，P2–P4 需要访问千问。可选注入 `TRUSTSCF_OPENAI_API_KEY` 执行 P4 的 OpenAI 段。预检只显示有无。
 - 默认使用内存链。`CHAIN=fisco` 时 P1–P3 共用临时 FISCO 节点的 P2P 端口 30330 和 RPC 端口 30220，同时只能运行一个演示。
 
+从零准备云端会话、验证和演示的步骤见[部署、验证与演示指南](../guide.md)。
+
 ## 跑一轮
 
 在仓库根目录执行：
