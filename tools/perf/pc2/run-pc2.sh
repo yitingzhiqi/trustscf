@@ -244,11 +244,9 @@ sim_counts() {
 
 emqx_metrics() {
   local output=$1
-  if ! compose exec -T emqx /opt/emqx/bin/emqx ctl broker metrics |
-    awk '/dropped|delivery/' >"$output"; then
-    echo "Could not collect EMQX metrics in $output" >&2
-    : >"$output"
-  fi
+  # EMQX 5.10.6 may exit 1 after printing metrics. The observer validates the counter in stdout.
+  compose exec -T emqx /opt/emqx/bin/emqx ctl broker metrics | awk '/dropped|delivery/' >"$output" ||
+    { [[ -s "$output" ]] || echo "Could not collect EMQX metrics in $output" >&2; }
 }
 
 row_counts() {

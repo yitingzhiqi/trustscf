@@ -73,6 +73,8 @@ simulator) and `emqx-metrics-after.txt` (after the existing 30-second wait and K
 probe). The `emqx_dropped_queue_full` count in the JSON, round row and summary
 is the delta of EMQX's `delivery.dropped.queue_full` counter across those snapshots.
 The pinned EMQX image exposes that counter through `emqx ctl broker metrics`.
+It can exit with status 1 after printing the counters. The runner checks the
+counter in stdout to determine whether the snapshot is valid.
 A missing, invalid or decreasing counter produces `n/a` and fails the round.
 `iot-ingest-metrics.txt` holds the `iot_ingest_*` Prometheus series captured after
 the probe. These service metrics are cumulative since startup.
