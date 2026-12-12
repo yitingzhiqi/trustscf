@@ -144,4 +144,20 @@ public class EventOutboxRepository {
         }
         return text.substring(0, MAX_ERROR_LENGTH);
     }
+
+    public record PendingBacklog(long count, Instant oldestCreatedAt) {
+    }
+
+    /** Counts all pending rows, including leased rows and rows waiting for retry. */
+    public PendingBacklog pendingBacklog() {
+        return jdbc.sql("""
+                SELECT COUNT(*) AS pending_count, MIN(created_at) AS oldest_created_at
+                  FROM event_outbox
+                 WHERE status = 'PENDING'""")
+                .query((rs, row) -> {
+                    var oldest = rs.getTimestamp("oldest_created_at");
+                    return new PendingBacklog(rs.getLong("pending_count"), oldest == null ? null : oldest.toInstant());
+                })
+                .single();
+    }
 }
