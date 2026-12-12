@@ -1,0 +1,34 @@
+{
+  "priority": 10,
+  "request": {
+    "method": "POST",
+    "urlPath": "/deepseek/chat/completions"
+  },
+  "response": {
+    "status": 200,
+    "fixedDelayMilliseconds": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "id": "obs-chat",
+      "object": "chat.completion",
+      "model": "obs-model",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "synthetic observation"
+          },
+          "finish_reason": "stop"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 5,
+        "completion_tokens": 2,
+        "total_tokens": 7
+      }
+    }
+  }
+}

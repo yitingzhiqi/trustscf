@@ -43,6 +43,49 @@ final class ChatRoutes {
         return List.of(requested);
     }
 
+    Set<ProviderPair> fallbackPairs() {
+        Set<ProviderPair> pairs = new LinkedHashSet<>();
+        if (!enabled) {
+            return pairs;
+        }
+        for (Rule rule : rules) {
+            if (rule.primary() != null) {
+                addFallbackPairs(pairs, rule.primary(), rule.fallbacks());
+            } else if (rule.pattern() == null) {
+                for (String provider : ModelTarget.PROVIDERS) {
+                    addFallbackPairs(pairs, new ModelTarget(provider, ""), rule.fallbacks());
+                }
+                // A requested model can equal one of the explicit fallback targets.
+                for (ModelTarget target : rule.fallbacks()) {
+                    addFallbackPairs(pairs, target, rule.fallbacks());
+                }
+            } else {
+                addFallbackPairs(pairs, rule.pattern(), rule.fallbacks());
+                if (rule.pattern().model().equals("*")) {
+                    rule.fallbacks().stream().filter(target -> rule.matchesModel(target))
+                            .forEach(target -> addFallbackPairs(pairs, target, rule.fallbacks()));
+                }
+            }
+        }
+        return pairs;
+    }
+
+    private static void addFallbackPairs(Set<ProviderPair> pairs, ModelTarget primary, List<ModelTarget> fallbacks) {
+        var targets = new LinkedHashSet<ModelTarget>();
+        targets.add(primary);
+        targets.addAll(fallbacks);
+        String from = null;
+        for (ModelTarget target : targets) {
+            if (from != null) {
+                pairs.add(new ProviderPair(from, target.provider()));
+            }
+            from = target.provider();
+        }
+    }
+
+    record ProviderPair(String from, String to) {
+    }
+
     static ObjectNode rewrite(ObjectNode original, ModelTarget requested, ModelTarget target) {
         ObjectNode body = original.deepCopy();
         body.put("model", target.model());
@@ -98,9 +141,12 @@ final class ChatRoutes {
 
     private record Rule(Set<String> callers, ModelTarget pattern, ModelTarget primary, List<ModelTarget> fallbacks) {
         boolean matches(String caller, ModelTarget requested) {
-            return (callers.isEmpty() || callers.contains(caller))
-                    && (pattern == null || (pattern.provider().equals(requested.provider())
-                    && (pattern.model().equals("*") || pattern.model().equals(requested.model()))));
+            return (callers.isEmpty() || callers.contains(caller)) && matchesModel(requested);
+        }
+
+        private boolean matchesModel(ModelTarget requested) {
+            return pattern == null || (pattern.provider().equals(requested.provider())
+                    && (pattern.model().equals("*") || pattern.model().equals(requested.model())));
         }
     }
 }

@@ -5,7 +5,10 @@ import java.util.Set;
 
 record ModelTarget(String provider, String model) {
 
-    private static final Set<String> PROVIDERS = Set.of("qwen", "deepseek", "openai");
+    static final String QWEN = "qwen";
+    static final String DEEPSEEK = "deepseek";
+    static final String OPENAI = "openai";
+    static final Set<String> PROVIDERS = Set.of(QWEN, DEEPSEEK, OPENAI);
 
     static ModelTarget parse(String name) {
         if (name == null) {

@@ -3,6 +3,8 @@ package io.github.yitingzhiqi.trustscf.llmgateway;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -13,6 +15,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -28,6 +31,7 @@ import tools.jackson.databind.node.ObjectNode;
 final class ProxyService {
 
     private static final Logger log = LoggerFactory.getLogger(ProxyService.class);
+    private static final Logger upstreamLog = LoggerFactory.getLogger(UpstreamMetrics.class);
 
     private final GatewayProperties properties;
     private final HttpClient transport;
@@ -35,11 +39,19 @@ final class ProxyService {
     private final int responseLimit;
     private final ChatRoutes routes;
     private final CircuitBreakerRegistry breakers;
+    private final UpstreamMetrics metrics;
     private final String retryAfter;
 
+    @Autowired(required = false)
     ProxyService(GatewayProperties properties) {
+        this(properties, new SimpleMeterRegistry());
+    }
+
+    @Autowired(required = false)
+    ProxyService(GatewayProperties properties, MeterRegistry meters) {
         this.properties = properties;
         this.routes = new ChatRoutes(properties);
+        this.metrics = new UpstreamMetrics(meters, routes);
         var settings = properties.circuitBreaker();
         var config = CircuitBreakerConfig.custom()
                 .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
@@ -53,11 +65,15 @@ final class ProxyService {
                 .recordResult(result -> result instanceof Attempt attempt && attempt.fallbackReason() != null)
                 .build();
         this.breakers = CircuitBreakerRegistry.of(config);
-        this.breakers.getEventPublisher().onEntryAdded(event -> event.getAddedEntry().getEventPublisher()
-                .onStateTransition(change -> log.atWarn().addKeyValue("breaker", change.getCircuitBreakerName())
-                        .addKeyValue("from", change.getStateTransition().getFromState())
-                        .addKeyValue("to", change.getStateTransition().getToState())
-                        .log("LLM gateway circuit breaker transitioned")));
+        this.breakers.getEventPublisher().onEntryAdded(event -> {
+            CircuitBreaker breaker = event.getAddedEntry();
+            metrics.registerBreaker(breaker);
+            breaker.getEventPublisher().onStateTransition(change ->
+                    log.atWarn().addKeyValue("breaker", change.getCircuitBreakerName())
+                            .addKeyValue("from", change.getStateTransition().getFromState())
+                            .addKeyValue("to", change.getStateTransition().getToState())
+                            .log("LLM gateway circuit breaker transitioned"));
+        });
         Duration wait = settings.waitDurationInOpenState();
         this.retryAfter = Long.toString(wait.toSeconds() + (wait.getNano() == 0 ? 0 : 1));
         long maxResponseBytes = properties.maxResponseBody().toBytes();
@@ -84,8 +100,16 @@ final class ProxyService {
         Attempt lastSent = null;
         Attempt lastMissingKey = null;
         int attempts = 0;
+        int routeAttempt = 0;
+        ModelTarget target = targets.next();
         while (true) {
-            Attempt current = attempt(endpoint, targets.next(), requested, body, json);
+            long started = System.nanoTime();
+            Attempt current = attempt(endpoint, target, requested, body, json);
+            long elapsed = System.nanoTime() - started;
+            ModelTarget fallback = current.fallbackReason() != null && targets.hasNext() ? targets.next() : null;
+            if (current.sent() || isCircuitOpen(current)) {
+                recordAttempt(caller, endpoint, current, fallback, ++routeAttempt, elapsed);
+            }
             if (current.sent()) {
                 attempts++;
                 lastSent = current;
@@ -95,20 +119,54 @@ final class ProxyService {
             if (current.fallbackReason() == null) {
                 return new Result(current, attempts, List.copyOf(reasons));
             }
-            if (!targets.hasNext()) {
+            if (fallback == null) {
                 Attempt selected = lastSent != null ? lastSent : lastMissingKey;
                 return new Result(selected != null ? selected : current, attempts, List.copyOf(reasons));
             }
             reasons.add(current.fallbackReason());
+            metrics.fallback(target.provider(), fallback.provider(), current.fallbackReason()).increment();
+            target = fallback;
+        }
+    }
+
+    private static boolean isCircuitOpen(Attempt attempt) {
+        return attempt.error() != null && "circuit_open".equals(attempt.error().code());
+    }
+
+    private void recordAttempt(String caller, String endpoint, Attempt attempt, ModelTarget fallback,
+            int attemptNumber, long elapsed) {
+        ModelTarget target = attempt.target();
+        String endpointName = switch (endpoint) {
+            case ChatRoutes.CHAT -> target.provider().equals("openai")
+                    && GatewayProperties.RESPONSES.equals(properties.openai().chatApi()) ? "responses" : "chat";
+            case "/embeddings" -> "embeddings";
+            case "/reranks" -> "rerank";
+            default -> "other";
+        };
+        var outcome = UpstreamMetrics.Outcome.of(attempt);
+        metrics.record(target.provider(), endpointName, outcome, elapsed);
+        if (outcome != UpstreamMetrics.Outcome.SUCCESS) {
+            // The structured console formatter already writes the request ID from MDC.
+            var failure = upstreamLog.atWarn().addKeyValue("event", "upstream_failure")
+                    .addKeyValue("callerId", caller)
+                    .addKeyValue("provider", target.provider()).addKeyValue("model", target.model())
+                    .addKeyValue("endpoint", endpointName).addKeyValue("outcome", outcome.tag())
+                    .addKeyValue("status", attempt.reply() == null ? attempt.error().status() : attempt.reply().status())
+                    .addKeyValue("attempt", attemptNumber)
+                    .addKeyValue("latencyMs", TimeUnit.NANOSECONDS.toMillis(elapsed));
+            if (fallback != null) {
+                failure.addKeyValue("fallbackTo", fallback.provider());
+            }
+            failure.log("LLM gateway upstream attempt failed");
         }
     }
 
     private Attempt attempt(String endpoint, ModelTarget target, ModelTarget requested, ObjectNode body,
             JsonMapper json) {
         GatewayProperties.Provider upstream = switch (target.provider()) {
-            case "qwen" -> properties.qwen();
-            case "deepseek" -> properties.deepseek();
-            case "openai" -> properties.openai();
+            case ModelTarget.QWEN -> properties.qwen();
+            case ModelTarget.DEEPSEEK -> properties.deepseek();
+            case ModelTarget.OPENAI -> properties.openai();
             default -> throw new IllegalArgumentException("Unsupported provider");
         };
         if (!StringUtils.hasText(upstream.apiKey())) {

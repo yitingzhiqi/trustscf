@@ -174,6 +174,9 @@ final class ProxyController {
             token(event, usage, "prompt_tokens", "promptTokens");
             token(event, usage, "completion_tokens", "completionTokens");
             token(event, usage, "total_tokens", "totalTokens");
+            if (row != null) {
+                event.addKeyValue("usageRecordId", row.requestId());
+            }
             event.log("LLM gateway request");
             billing.record(row);
         }

@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+rule_files:
+  - rules/trustscf.yml
+scrape_configs:
+  - job_name: trustscf
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["ledger:8080", "scf-core:8080", "reconcile:8080", "llm-gateway:8080"]
