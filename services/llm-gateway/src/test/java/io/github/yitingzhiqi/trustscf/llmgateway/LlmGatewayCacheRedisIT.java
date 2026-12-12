@@ -35,6 +35,7 @@ import tools.jackson.databind.node.ObjectNode;
 @ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "trustscf.llm-gateway.rate-limit.enabled=false",
+    "trustscf.llm-gateway.redaction.enabled=false",
     "trustscf.llm-gateway.cache.key-prefix=isolated:cache-it",
     "trustscf.llm-gateway.cache.chat-ttl=30s",
     "trustscf.llm-gateway.cache.embedding-ttl=80s"

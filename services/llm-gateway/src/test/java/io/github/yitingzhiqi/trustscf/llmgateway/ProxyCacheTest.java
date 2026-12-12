@@ -293,7 +293,8 @@ class ProxyCacheTest {
             service = new ProxyService(properties);
             var rateSettings = new RateLimitSettings(rateLimit, "test", new RateLimitSettings.Limits(2, 100), Map.of());
             mvc = MockMvcBuilders.standaloneSetup(new ProxyController(service, FakeUpstream.JSON, properties,
-                    new CallerRateLimits(rateSettings, limiter, clock), caches, Optional.empty())).build();
+                    new CallerRateLimits(rateSettings, limiter, clock), caches,
+                        new PromptRedactor(FakeUpstream.JSON, true, PromptRedactor.DEFAULT_TYPES), Optional.empty())).build();
         }
 
         MockHttpServletResponse send(String path, String caller, String body, String... cacheControl) throws Exception {

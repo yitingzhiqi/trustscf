@@ -29,7 +29,8 @@ final class ResponseCaches {
         return settings.enabled() ? "skip" : "disabled";
     }
 
-    Lookup lookup(String endpoint, String caller, ObjectNode body, Iterable<String> cacheControl) {
+    Lookup lookup(String endpoint, String caller, ObjectNode body, String cacheSegment,
+            Iterable<String> cacheControl) {
         if (!settings.enabled()) {
             return new Lookup("disabled", null, null);
         }
@@ -41,7 +42,7 @@ final class ResponseCaches {
         }
         String key;
         try {
-            key = CacheKeys.key(settings.keyPrefix(), endpoint, caller, body);
+            key = CacheKeys.key(settings.keyPrefix(), endpoint, caller, body, cacheSegment);
         } catch (JacksonException | ArithmeticException error) {
             // Jackson bounds plain-decimal expansion. Forward requests that cannot be normalized.
             return new Lookup("skip", null, null);

@@ -61,7 +61,7 @@ final class BillingUsage {
         var tokens = success ? UsageRecord.Tokens.parse(usage) : UsageRecord.Tokens.ZERO;
         boolean usageMissing = tokens == UsageRecord.Tokens.MISSING;
         var price = prices.get(served);
-        boolean priceMissing = served != null && price == null;
+        boolean priceMissing = success && served != null && price == null;
         Instant now = clock.instant();
         if (priceMissing) {
             warnMissingPrice(served, now);

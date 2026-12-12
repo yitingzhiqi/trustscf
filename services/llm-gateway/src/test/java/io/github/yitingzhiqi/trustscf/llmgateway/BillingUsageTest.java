@@ -75,7 +75,8 @@ class BillingUsageTest {
             assertThat(cached.tokens()).isEqualTo(called.tokens());
             assertThat(cached.cache()).isEqualTo("hit");
             assertThat(cached.attempts()).isZero();
-            assertThat(output.getAll()).contains("cost=\"0.00120000\"", "currency=\"CNY\"", "priceMissing=\"false\"")
+            assertThat(output.getAll()).contains("cache=\"miss\" redactions=\"{}\" chargedTokens=\"0\""
+                    + " cost=\"0.00120000\" currency=\"CNY\" priceMissing=\"false\"")
                     .doesNotContain(PROMPT, KEY, "synthetic-private-answer");
         }
     }
@@ -181,6 +182,22 @@ class BillingUsageTest {
         });
         assertThat(store.rows.getLast().served()).isNull();
         assertThat(store.rows.getLast().currency()).isNull();
+    }
+
+    @Test
+    void doesNotReportMissingPriceForFailedRequests(CapturedOutput output) throws Exception {
+        var store = new MemoryStore();
+        try (var gateway = new Gateway(store, Runnable::run, false, false, KEY)) {
+            gateway.reply.set(FakeUpstream.Reply.json(400, "{}"));
+            assertThat(gateway.send(CHAT, CALLER, BODY.replace("qwen/primary", "qwen/unpriced")).getStatus())
+                    .isEqualTo(400);
+        }
+        assertThat(store.rows).hasSize(1);
+        var row = store.rows.getFirst();
+        assertThat(row.served()).isEqualTo(ModelTarget.parse("qwen/unpriced"));
+        assertThat(row.cost()).isEqualByComparingTo("0");
+        assertThat(row.priceMissing()).isFalse();
+        assertThat(output.getAll()).doesNotContain("event=\"price_missing\"");
     }
 
     @Test
@@ -298,7 +315,9 @@ class BillingUsageTest {
                     : MemoryResponseCache.disabled();
             var billing = new BillingUsage(new BillingSettings(true, 1, Set.of(), PRICES), store, writer, clock);
             mvc = MockMvcBuilders.standaloneSetup(
-                    new ProxyController(service, FakeUpstream.JSON, properties, limits, caches, Optional.of(billing))).build();
+                    new ProxyController(service, FakeUpstream.JSON, properties, limits, caches,
+                            new PromptRedactor(FakeUpstream.JSON, true, PromptRedactor.DEFAULT_TYPES),
+                            Optional.of(billing))).build();
         }
 
         MockHttpServletResponse send(String path, String caller, String body) throws Exception {
