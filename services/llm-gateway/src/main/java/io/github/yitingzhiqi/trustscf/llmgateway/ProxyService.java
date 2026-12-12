@@ -3,7 +3,6 @@ package io.github.yitingzhiqi.trustscf.llmgateway;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
-import io.github.yitingzhiqi.trustscf.common.web.RequestIdFilter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.PreDestroy;
@@ -16,7 +15,6 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -148,8 +146,9 @@ final class ProxyService {
         var outcome = UpstreamMetrics.Outcome.of(attempt);
         metrics.record(target.provider(), endpointName, outcome, elapsed);
         if (outcome != UpstreamMetrics.Outcome.SUCCESS) {
+            // The structured console formatter already writes the request ID from MDC.
             var failure = upstreamLog.atWarn().addKeyValue("event", "upstream_failure")
-                    .addKeyValue("requestId", MDC.get(RequestIdFilter.MDC_KEY)).addKeyValue("callerId", caller)
+                    .addKeyValue("callerId", caller)
                     .addKeyValue("provider", target.provider()).addKeyValue("model", target.model())
                     .addKeyValue("endpoint", endpointName).addKeyValue("outcome", outcome.tag())
                     .addKeyValue("status", attempt.reply() == null ? attempt.error().status() : attempt.reply().status())
@@ -165,9 +164,9 @@ final class ProxyService {
     private Attempt attempt(String endpoint, ModelTarget target, ModelTarget requested, ObjectNode body,
             JsonMapper json) {
         GatewayProperties.Provider upstream = switch (target.provider()) {
-            case "qwen" -> properties.qwen();
-            case "deepseek" -> properties.deepseek();
-            case "openai" -> properties.openai();
+            case ModelTarget.QWEN -> properties.qwen();
+            case ModelTarget.DEEPSEEK -> properties.deepseek();
+            case ModelTarget.OPENAI -> properties.openai();
             default -> throw new IllegalArgumentException("Unsupported provider");
         };
         if (!StringUtils.hasText(upstream.apiKey())) {

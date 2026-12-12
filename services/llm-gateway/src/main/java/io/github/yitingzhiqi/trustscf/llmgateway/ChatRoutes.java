@@ -52,7 +52,7 @@ final class ChatRoutes {
             if (rule.primary() != null) {
                 addFallbackPairs(pairs, rule.primary(), rule.fallbacks());
             } else if (rule.pattern() == null) {
-                for (String provider : List.of("qwen", "deepseek", "openai")) {
+                for (String provider : ModelTarget.PROVIDERS) {
                     addFallbackPairs(pairs, new ModelTarget(provider, ""), rule.fallbacks());
                 }
                 // A requested model can equal one of the explicit fallback targets.

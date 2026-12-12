@@ -3,8 +3,11 @@ package io.github.yitingzhiqi.trustscf.llmgateway;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.ConsoleAppender;
 import ch.qos.logback.core.read.ListAppender;
+import io.github.yitingzhiqi.trustscf.common.web.RequestIdFilter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.List;
@@ -13,10 +16,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.boot.logging.logback.StructuredLogEncoder;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.core.env.Environment;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.util.unit.DataSize;
 
 class UpstreamMetricsTest {
@@ -71,6 +80,7 @@ class UpstreamMetricsTest {
                 assertThat(appender.list).singleElement().satisfies(event -> {
                     Map<String, Object> fields = event.getKeyValuePairs().stream()
                             .collect(Collectors.toMap(pair -> pair.key, pair -> pair.value));
+                    fields.putAll(event.getMDCPropertyMap());
                     assertThat(fields).containsAllEntriesOf(Map.of("event", "upstream_failure",
                             "requestId", "obs-request-123", "callerId", "obs-test", "provider", "qwen",
                             "model", "a", "endpoint", "chat", "outcome", "http_5xx", "status", 503,
@@ -87,6 +97,54 @@ class UpstreamMetricsTest {
             logger.detachAppender(appender);
             appender.stop();
         }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void writesFailedAttemptAndMdcRequestIdAsOneLogstashJsonLine(CapturedOutput output) {
+        var environment = new MockEnvironment().withProperty("logging.structured.format.console", "logstash");
+        var logger = (Logger) LoggerFactory.getLogger(UpstreamMetrics.class);
+        var loggingContext = new LoggerContext();
+        loggingContext.putObject(Environment.class.getName(), environment);
+        var encoder = new StructuredLogEncoder();
+        encoder.setContext(loggingContext);
+        encoder.setFormat(environment.getRequiredProperty("logging.structured.format.console"));
+        encoder.start();
+        var console = new ConsoleAppender<ILoggingEvent>();
+        console.setContext(loggingContext);
+        console.setEncoder(encoder);
+        console.start();
+
+        boolean additive = logger.isAdditive();
+        logger.setAdditive(false);
+        logger.addAppender(console);
+        MDC.put(RequestIdFilter.MDC_KEY, "obs-request-123");
+        try (var upstream = new FakeUpstream(req -> FakeUpstream.Reply.json(
+                        req.path().startsWith("/qwen") ? 503 : 200, "{}"))) {
+            var proxy = new ProxyService(properties(upstream, true, PROVIDER_CREDENTIAL), meters);
+            try {
+                assertThat(send(proxy, "qwen").attempts()).isEqualTo(2);
+            } finally {
+                proxy.closeTransport();
+            }
+        } finally {
+            MDC.remove(RequestIdFilter.MDC_KEY);
+            logger.detachAppender(console);
+            logger.setAdditive(additive);
+            console.stop();
+            encoder.stop();
+            loggingContext.stop();
+        }
+
+        var failures = output.getOut().lines().filter(line -> line.startsWith("{"))
+                .map(FakeUpstream.JSON::readTree)
+                .filter(line -> "upstream_failure".equals(line.path("event").asString()))
+                .toList();
+        assertThat(failures).singleElement().satisfies(line -> {
+            assertThat(line.path("requestId").asString()).isEqualTo("obs-request-123");
+            assertThat(line.path("status").asInt()).isEqualTo(503);
+            assertThat(line.path("fallbackTo").asString()).isEqualTo("deepseek");
+        });
     }
 
     @Test
