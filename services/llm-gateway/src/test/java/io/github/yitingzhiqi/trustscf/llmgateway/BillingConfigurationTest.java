@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Clock;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import org.springframework.boot.test.context.ConfigDataApplicationContextInitial
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class BillingConfigurationTest {
@@ -59,6 +61,28 @@ class BillingConfigurationTest {
                             .perform(get("/v1/usage"))
                             .andExpect(status().isNotFound())
                             .andExpect(jsonPath("$.error.code").value("billing_disabled"));
+                });
+    }
+
+    @Test
+    void defaultDeepSeekFlashPriceIsUsedForBilling() {
+        new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
+                .withUserConfiguration(Validation.class)
+                .withPropertyValues("trustscf.llm-gateway.billing.enabled=true")
+                .run(context -> {
+                    var settings = context.getBean(BillingSettings.class);
+                    var billing = new BillingUsage(settings, null, Runnable::run, Clock.systemUTC());
+                    var served = ModelTarget.parse("deepseek/deepseek-flash");
+                    var usage = JsonMapper.builder().build().readTree("""
+                            {"prompt_tokens":1000000,"completion_tokens":1000000}
+                            """);
+                    var row = billing.prepare("test", ChatRoutes.CHAT, "deepseek", "deepseek-flash",
+                            served, 200, usage, "miss", null, 1);
+                    assertThat(row.priceMissing()).isFalse();
+                    assertThat(row.currency()).isEqualTo("CNY");
+                    assertThat(row.inputPrice()).isEqualByComparingTo("2");
+                    assertThat(row.outputPrice()).isEqualByComparingTo("8");
+                    assertThat(row.cost()).isEqualByComparingTo("10");
                 });
     }
 

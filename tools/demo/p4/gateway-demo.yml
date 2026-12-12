@@ -1,0 +1,20 @@
+trustscf:
+  llm-gateway:
+    # Spring replaces the list, so retain the default rule after the caller-specific rule.
+    routes:
+      - callers: [demo-fallback]
+        model: qwen/*
+        primary: deepseek/deepseek-flash
+        fallbacks: [qwen/qwen-plus]
+      - model: qwen/*
+        fallbacks: [deepseek/deepseek-flash]
+    circuit-breaker:
+      sliding-window-size: 4
+      minimum-number-of-calls: 4
+      wait-duration-in-open-state: 10m
+    rate-limit:
+      callers:
+        "[demo-limited]":
+          requests-per-minute: 3
+    billing:
+      admin-callers: [demo-admin]

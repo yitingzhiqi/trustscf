@@ -1,0 +1,35 @@
+# Throwaway P4 dependencies. Start and remove them through run-p4-demo.sh.
+name: trustscf-demo-p4
+services:
+  mysql:
+    image: mysql:8.4.13
+    mem_limit: 640m
+    environment:
+      MYSQL_ROOT_PASSWORD: ${P4_DEMO_MYSQL_ROOT_PASSWORD:?set by run-p4-demo.sh}
+      MYSQL_LLM_GATEWAY_PASSWORD: ${P4_DEMO_MYSQL_LLM_GATEWAY_PASSWORD:?set by run-p4-demo.sh}
+    command: ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF"]
+    ports: ["127.0.0.1:34306:3306"]
+    volumes:
+      - type: bind
+        source: ../../target/demo-p4/02-service-accounts.sh
+        target: /docker-entrypoint-initdb.d/02-service-accounts.sh
+        read_only: true
+        bind:
+          create_host_path: false
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_LLM_GATEWAY_PASSWORD mysql -h127.0.0.1 -utrustscf_llm_gateway trustscf_llm_gateway -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+  redis:
+    image: redis:8.4.9-alpine
+    mem_limit: 128m
+    ports: ["127.0.0.1:37379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+volumes:
+  mysql-data:

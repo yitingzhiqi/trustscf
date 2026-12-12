@@ -67,3 +67,11 @@ Script knobs: `KEEP=1` (stop with `make demo-p3-down`), `SKIP_BUILD=1`, `READING
 Tests: `./mvnw -pl tools/demo -am verify` also covers the P3 driver (options; every section against one local stub
 of the five services, and the failures: approving the warm batch, obeying the planted text, a proposal that skips
 the person, an edit that still verifies).
+
+## P4 gateway demo (T408)
+
+From a cloud session or remote host, run `make demo-p4` with JDK 25, Docker Compose,
+curl, jq and `TRUSTSCF_DASHSCOPE_API_KEY`. Set `TRUSTSCF_OPENAI_API_KEY` to include
+the OpenAI segment. The script runs Redis, MySQL, the gateway jar and the Java driver
+against live providers. `KEEP=1` retains a successful run, `make demo-p4-down` removes
+it, and `SKIP_BUILD=1` reuses the jars. See [P4 demo](../../docs/demo/p4.md).
