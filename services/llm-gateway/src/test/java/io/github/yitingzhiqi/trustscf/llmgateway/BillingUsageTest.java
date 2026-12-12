@@ -50,6 +50,19 @@ class BillingUsageTest {
             price("deepseek/backup", "CNY", "1", "4"), price("qwen/rank", "CNY", "0.5", "0"));
 
     @Test
+    void completionLogUsesTheStoredUsageId(CapturedOutput output) throws Exception {
+        var store = new MemoryStore();
+        try (var gateway = new Gateway(store, Runnable::run, false, false, KEY)) {
+            assertThat(gateway.send(CHAT, null, BODY).getStatus()).isEqualTo(401);
+            assertThat(gateway.send(CHAT, CALLER, BODY).getStatus()).isEqualTo(200);
+        }
+        assertThat(store.rows).hasSize(1);
+        assertThat(output.getAll().lines().filter(line -> line.contains("usageRecordId=")))
+                .singleElement().asString().contains("usageRecordId=\"" + store.rows.getFirst().requestId() + "\"",
+                        "LLM gateway request");
+    }
+
+    @Test
     void recordsCombinedCostAndCacheSavingsWithoutChangingProxyResponse(CapturedOutput output) throws Exception {
         var store = new MemoryStore();
         try (var gateway = new Gateway(store, Runnable::run, false, true, KEY)) {

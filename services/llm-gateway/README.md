@@ -347,3 +347,14 @@ strings. An amount is null when none of the rows in that group has a known
 value. Items include `priceMissingRequests` and `usageMissingRequests`.
 With billing disabled the endpoint returns 404 `billing_disabled`, and the
 gateway does not connect to MySQL.
+
+## Observability
+
+Prometheus exposes upstream attempts by provider, endpoint and outcome, plus attempt
+latency, route fallback counts and circuit state. An unsuccessful attempt emits an
+`upstream_failure` WARN with the request ID and the selected route metadata. Request and
+response content and upstream credentials are excluded. A request completion log includes
+`usageRecordId` when billing constructed a row, so operators can follow the request ID
+from the failure log and then look up the internal billing UUID. See the
+[metric catalog](../../docs/observability/metrics.md) and
+[drill runbook](../../docs/observability/drill-T502.md).
