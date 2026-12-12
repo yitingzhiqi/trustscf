@@ -2,7 +2,11 @@
 
 **Trusted supply-chain finance platform with AI.** A Java microservices project that combines IoT data ingestion, consortium-chain anchoring, and AI applications (RAG, risk Agent, LLM gateway). Built as a portfolio project with synthetic data only.
 
-> Status: **P0 – foundation**. No runnable service yet. Build: Maven on JDK 25, versions fixed in [ADR-001](docs/adr/0001-build-tool-and-version-matrix.md).
+> Status: **P1–P5 delivered**: four end-to-end demos (IoT anchoring and receivable financing, document Q&A, risk Agent, LLM gateway), load tests, observability and a run guide. Build: Maven on JDK 25, versions fixed in [ADR-001](docs/adr/0001-build-tool-and-version-matrix.md).
+
+[![TrustSCF demo video (8:39, Chinese narration and subtitles)](docs/demo/video-cover.jpg)](https://www.youtube.com/watch?v=3yjYNl03ero)
+
+Demo video (8:39, Chinese, AI narration): <https://www.youtube.com/watch?v=3yjYNl03ero>
 
 [中文说明](#中文说明)
 
@@ -93,7 +97,9 @@ Never commit secrets. Connection settings live in `.env` (ignored by Git); only 
 
 TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 IoT 数据采集、联盟链存证，以及 RAG、风控 Agent 与 LLM 网关等 AI 应用。本项目为求职作品集，全部使用合成数据。
 
-当前阶段：**P0 地基**，尚无可运行的服务。构建用 JDK 25 + Maven，版本矩阵见 ADR-001，常用命令见上方 Quick start。
+当前阶段：P1–P5 已交付，包括四场端到端演示（IoT 存证与应收融资、文档问答、风控 Agent、LLM 网关）、压测、可观测性和运行指南。构建用 JDK 25 + Maven，版本矩阵见 ADR-001，常用命令见上方 Quick start。
+
+演示视频（8 分 39 秒，中文 AI 配音与字幕）：<https://www.youtube.com/watch?v=3yjYNl03ero>
 
 部署、验证与演示见[运行指南](docs/guide.md)。
 
