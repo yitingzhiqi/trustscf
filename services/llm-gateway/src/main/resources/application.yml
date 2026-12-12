@@ -8,9 +8,13 @@ spring:
     multipart:
       # Let the proxy enforce one body limit and JSON error shape for every request.
       enabled: false
-  autoconfigure:
-    exclude:
-      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  # SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD configure the billing database.
+  flyway:
+    locations: classpath:db/migration
+
+mybatis-plus:
+  global-config:
+    banner: false
 
 management:
   health:
@@ -50,6 +54,37 @@ trustscf:
       chat-ttl: ${TRUSTSCF_LLM_GATEWAY_CACHE_CHAT_TTL:24h}
       embedding-ttl: ${TRUSTSCF_LLM_GATEWAY_CACHE_EMBEDDING_TTL:7d}
       max-entry-size: ${TRUSTSCF_LLM_GATEWAY_CACHE_MAX_ENTRY_SIZE:1MB}
+    billing:
+      enabled: ${TRUSTSCF_LLM_GATEWAY_BILLING_ENABLED:true}
+      queue-capacity: ${TRUSTSCF_LLM_GATEWAY_BILLING_QUEUE_CAPACITY:10000}
+      admin-callers: ${TRUSTSCF_LLM_GATEWAY_BILLING_ADMIN_CALLERS:}
+      prices:
+        # Alibaba Cloud Model Studio, mainland China, standard online rates (checked 2026-12-11).
+        # https://github.com/modelstudioai/skills/blob/90a33e8dd9808971921f9fe375606550fa46fe0e/skills/bailian-docs-llm-wiki/raw/model-user-guide/get-started-with-models/model-studio-model-list/model-list-text-generation/qwen-plus.md
+        # https://help.aliyun.com/zh/model-studio/qwen-plus
+        - model: qwen/qwen-plus
+          currency: CNY
+          input-per-million: 0.8
+          output-per-million: 2
+        # https://github.com/modelstudioai/skills/blob/90a33e8dd9808971921f9fe375606550fa46fe0e/skills/bailian-docs-llm-wiki/raw/model-user-guide/get-started-with-models/model-studio-model-list/model-list-embedding-reranking/text-embedding-v4.md
+        # https://help.aliyun.com/zh/model-studio/text-embedding-v4
+        - model: qwen/text-embedding-v4
+          currency: CNY
+          input-per-million: 0.5
+          output-per-million: 0
+        # https://github.com/modelstudioai/skills/blob/90a33e8dd9808971921f9fe375606550fa46fe0e/skills/bailian-docs-llm-wiki/raw/model-user-guide/get-started-with-models/model-studio-model-list/model-list-embedding-reranking/qwen3-rerank.md
+        # https://help.aliyun.com/zh/model-studio/qwen3-rerank
+        - model: qwen/qwen3-rerank
+          currency: CNY
+          input-per-million: 0.5
+          output-per-million: 0
+        # OpenAI Standard rates, verified in OpenAI's published cost model on 2026-12-11.
+        # https://developers.openai.com/api/docs/models/gpt-5.5
+        # https://github.com/openai/codex-security/blob/fd88c7e85a2bcfadf226242e7ca1cff01a2fff73/sdk/typescript/src/cost-model.ts#L59-L64
+        - model: openai/gpt-5.5
+          currency: USD
+          input-per-million: 5
+          output-per-million: 30
     qwen:
       base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
       rerank-base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_RERANK_BASE_URL:https://dashscope.aliyuncs.com/compatible-api/v1}

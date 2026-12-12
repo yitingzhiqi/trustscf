@@ -14,6 +14,7 @@ import java.net.ServerSocket;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -241,7 +242,7 @@ class ProxyControllerTest {
         return MockMvcBuilders.standaloneSetup(
                 new ProxyController(new ProxyService(properties), FakeUpstream.JSON, properties,
                         new CallerRateLimits(RateLimitSettings.disabled(), null, Clock.systemUTC()),
-                        MemoryResponseCache.disabled())).build();
+                        MemoryResponseCache.disabled(), Optional.empty())).build();
     }
 
     private static ResultActions send(MockMvc mvc, String path, String body, String caller) throws Exception {

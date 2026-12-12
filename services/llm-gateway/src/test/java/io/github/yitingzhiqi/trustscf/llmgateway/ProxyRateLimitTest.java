@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -222,7 +223,7 @@ class ProxyRateLimitTest {
                     true, List.of(providersRoute), circuit);
             service = new ProxyService(properties);
             mvc = MockMvcBuilders.standaloneSetup(new ProxyController(service, FakeUpstream.JSON, properties,
-                    new CallerRateLimits(settings, memory, clock), MemoryResponseCache.disabled())).build();
+                    new CallerRateLimits(settings, memory, clock), MemoryResponseCache.disabled(), Optional.empty())).build();
         }
 
         @Override

@@ -252,3 +252,54 @@ while the current request still reports `unavailable`.
 Both TTLs must be positive. The entry size limit must be positive and at most
 `max-response-body`. The cache uses the existing Redis timeout and can be disabled
 independently of caller rate limiting.
+
+## 计费与用量
+
+Billing records each request admitted to the cache and proxy path in MySQL.
+The final served model selects the price and currency. The row snapshots those
+prices and uses the UTC date at request completion. Non-2xx requests have zero
+tokens and zero cost. Cache hits retain usage and record zero cost, with the
+estimated upstream amount in `saved_cost`. Unknown estimates stay null.
+The proxy logs `cost`, `currency`, and `priceMissing` after `chargedTokens`.
+The asynchronous writer logs `usage_record_failed` for failed inserts and
+`usage_dropped` when its bounded queue rejects a record.
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `TRUSTSCF_LLM_GATEWAY_BILLING_ENABLED` | `true` | Enable MySQL, migrations, recording, and the usage endpoint |
+| `TRUSTSCF_LLM_GATEWAY_BILLING_QUEUE_CAPACITY` | `10000` | Pending writes |
+| `TRUSTSCF_LLM_GATEWAY_BILLING_ADMIN_CALLERS` | empty | Comma-separated caller IDs with cross-caller access |
+| `SPRING_DATASOURCE_URL` | supplied by deployment | JDBC URL for `trustscf_llm_gateway` |
+| `SPRING_DATASOURCE_USERNAME` / `SPRING_DATASOURCE_PASSWORD` | supplied by deployment | Dedicated `trustscf_llm_gateway` account |
+
+Set `MYSQL_LLM_GATEWAY_PASSWORD` in the MySQL deployment to provision that
+account. The gateway reads its login through the datasource variables above.
+Flyway initializes the schema when billing is enabled.
+
+Configure the exact model prices under `trustscf.llm-gateway.billing.prices`:
+
+```yaml
+prices:
+  - model: qwen/qwen-plus
+    currency: CNY
+    input-per-million: 0.8
+    output-per-million: 2
+```
+
+Prices are per million tokens. Models missing from the price list are still
+served and recorded. The gateway logs a rate-limited `price_missing` event.
+
+```sh
+curl -H 'X-Caller-Id: knowledge' \
+  'http://localhost:8080/v1/usage?from=2026-12-01&to=2026-12-11'
+```
+
+The date range is inclusive and limited to 31 UTC days. A caller can query its
+own usage. An administrator can pass `callerId` or omit it to list all callers.
+The endpoint uses the same trusted internal caller ID as proxy requests.
+Items group by date, caller, served model, and currency. Totals group by
+currency, excluding rows with no currency. Known amounts are eight-decimal
+strings. An amount is null when none of the rows in that group has a known
+value. Items include `priceMissingRequests` and `usageMissingRequests`.
+With billing disabled the endpoint returns 404 `billing_disabled`, and the
+gateway does not connect to MySQL.

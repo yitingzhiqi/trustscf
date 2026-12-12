@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -292,7 +293,7 @@ class ProxyCacheTest {
             service = new ProxyService(properties);
             var rateSettings = new RateLimitSettings(rateLimit, "test", new RateLimitSettings.Limits(2, 100), Map.of());
             mvc = MockMvcBuilders.standaloneSetup(new ProxyController(service, FakeUpstream.JSON, properties,
-                    new CallerRateLimits(rateSettings, limiter, clock), caches)).build();
+                    new CallerRateLimits(rateSettings, limiter, clock), caches, Optional.empty())).build();
         }
 
         MockHttpServletResponse send(String path, String caller, String body, String... cacheControl) throws Exception {
