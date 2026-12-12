@@ -1,5 +1,7 @@
 package io.github.yitingzhiqi.trustscf.p3demo;
 
+import io.github.yitingzhiqi.trustscf.demo.fisco.ChainMode;
+import io.github.yitingzhiqi.trustscf.demo.fisco.FiscoReceipts;
 import io.github.yitingzhiqi.trustscf.p1demo.Api;
 import io.github.yitingzhiqi.trustscf.p1demo.StoryDocs;
 import io.github.yitingzhiqi.trustscf.reconcile.api.DocumentHashing;
@@ -73,6 +75,7 @@ public final class P3Demo {
     private final P3Config config;
     private final Api api;
     private final PrintStream out;
+    private final ChainMode chainMode;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
     /** One financing waiting for approval. */
@@ -81,15 +84,22 @@ public final class P3Demo {
     }
 
     P3Demo(P3Config config, Api api, PrintStream out) {
+        this(config, api, out, ChainMode.MEMORY);
+    }
+
+    P3Demo(P3Config config, Api api, PrintStream out, ChainMode chainMode) {
         this.config = config;
         this.api = api;
         this.out = out;
+        this.chainMode = chainMode;
     }
 
     public static void main(String[] args) {
         P3Config config;
+        ChainMode chainMode;
         try {
             config = P3Config.parse(args);
+            chainMode = ChainMode.parse(System.getenv("CHAIN"));
         } catch (IllegalArgumentException e) {
             boolean help = "help".equals(e.getMessage());
             if (!help) {
@@ -101,7 +111,7 @@ public final class P3Demo {
         }
         try {
             // A review calls the model up to eight times and every tool behind it: minutes, not seconds.
-            new P3Demo(config, new Api(Duration.ofMinutes(3)), System.out).run();
+            new P3Demo(config, new Api(Duration.ofMinutes(3)), System.out, chainMode).run();
         } catch (Api.DemoException e) {
             System.err.println("DEMO FAILED: " + e.getMessage());
             System.exit(1);
@@ -207,6 +217,7 @@ public final class P3Demo {
         section("E. Audit: every run and tool call is stored, its summary hash anchored");
         String runA = pa.path("runId").asString();
         String runBId = pb.path("runId").asString();
+        Map<String, String> auditAnchors = new LinkedHashMap<>();
         for (String id : List.of(runA, runBId)) {
             JsonNode r = awaitAnchored(id);
             step("E1", "run " + shortHash(id) + " " + r.path("anchorStatus").asString(),
@@ -216,6 +227,17 @@ public final class P3Demo {
                 throw new Api.DemoException("E1 run " + id + " should verify, got " + v);
             }
             step("E1'", "verify against the chain", v.path("ledgerStatus").asString() + ", intact true");
+            auditAnchors.put("agent-run:" + id, r.path("summarySha256").asString());
+        }
+        if (chainMode == ChainMode.FISCO) {
+            JsonNode messages = api.get(ledger(FiscoReceipts.SUCCEEDED_MESSAGES), OK).body();
+            List<JsonNode> receipts = auditAnchors.entrySet().stream()
+                    .map(anchor -> FiscoReceipts.requireReceipt(messages, anchor.getKey(), anchor.getValue())).toList();
+            FiscoReceipts.verify(receipts);
+            for (JsonNode receipt : receipts) {
+                step("E1'", "FISCO audit receipt", receipt.path("businessKey").asString() + " block "
+                        + receipt.path("blockNumber").asString() + " tx " + receipt.path("txHash").asString());
+            }
         }
         writeState(Map.of("runA", runA, "runB", runBId));
     }

@@ -69,6 +69,8 @@ Its RPC port is reached through an SSH tunnel, never opened to the internet.
      ./mvnw -B -ntp -pl spikes/ledger-fisco -am verify
    ```
 
+For an automated temporary node and TrustLedger deployment, see [`tools/demo/fisco/chain.sh`](../../tools/demo/fisco/chain.sh).
+
 ## Findings worth knowing
 
 - **JDK 25 works** for everything that can run without a chain, including the native JNI library.

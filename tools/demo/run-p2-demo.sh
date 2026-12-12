@@ -4,6 +4,7 @@
 # is edited in S3 and the same question no longer uses it. See docs/demo/p2.md.
 #
 #   make demo-p2                 # build, start throwaway dependencies and services, run, tear down
+#   CHAIN=fisco make demo-p2   # start a temporary FISCO BCOS node
 #   KEEP=1 make demo-p2          # leave everything running afterwards (stop with: make demo-p2-down)
 #   SKIP_BUILD=1 make demo-p2    # reuse the jars of the previous build
 #
@@ -12,8 +13,7 @@
 # (Qwen embeddings, rerank and answers; about 40 model calls per run).
 #
 # Secrets (MySQL, S3, Elasticsearch, Milvus) are random per run, kept in a 600 file under the work directory
-# and never printed. The model key is passed to knowledge through its environment only. The chain is the
-# ledger's in-memory chain.
+# and never printed. The model key is passed to knowledge through its environment only.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -34,6 +34,9 @@ say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
 die() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
 
+# shellcheck source=tools/demo/fisco/demo-chain.sh
+. "$DEMO/fisco/demo-chain.sh"
+
 # ---------------------------------------------------------------------------------------------- teardown
 down_env() {
   if [[ -f "$WORK/secrets.env" ]]; then echo "$WORK/secrets.env"; return; fi
@@ -51,12 +54,15 @@ if [[ "${1:-}" == down ]]; then
     done < "$WORK/pids"
   fi
   rm -f "$WORK/pids"
+  chain_status=0
+  down_demo_chain || chain_status=$?
   "${COMPOSE[@]}" --env-file "$(down_env)" down -v --remove-orphans
   rm -f "$WORK/secrets.env"
-  exit 0
+  exit "$chain_status"
 fi
 
 # ---------------------------------------------------------------------------------------------- checks
+check_demo_chain
 command -v docker >/dev/null || die "docker is required"
 command -v jq >/dev/null || die "jq is required"
 command -v curl >/dev/null || die "curl is required"
@@ -73,14 +79,21 @@ cleanup() {
   local status=$?
   if [[ "${KEEP:-0}" == 1 && $status == 0 ]]; then
     printf '\nKEEP=1: services and dependencies keep running (pids in %s/pids). Stop: make demo-p2-down\n' "$WORK"
+    [[ "$CHAIN_MODE" != fisco ]] || info "The temporary FISCO chain is still running"
     for pid in "${PIDS[@]}"; do kill -0 "$pid" 2>/dev/null && echo "$pid $(start_time "$pid")"; done > "$WORK/pids"
     return
   fi
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  local chain_status=0
+  down_demo_chain || chain_status=$?
   "${COMPOSE[@]}" --env-file "$WORK/secrets.env" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -f "$WORK/secrets.env"
   [[ $status == 0 ]] || printf 'Logs are in %s\n' "$WORK" >&2
+  if (( chain_status != 0 )); then
+    printf 'FISCO cleanup failed, retry make demo-p2-down\n' >&2
+    (( status != 0 )) || exit "$chain_status"
+  fi
 }
 trap cleanup EXIT
 
@@ -115,7 +128,9 @@ info "all healthy"
 # ---------------------------------------------------------------------------------------------- services
 start_service() { # name port extra-env...
   local name=$1 port=$2; shift 2
-  env SERVER_PORT="$port" "$@" "$JAVA25" -Xmx384m -jar "$(jar_of "services/$name")" > "$WORK/$name.log" 2>&1 &
+  local jvm=()
+  [[ "$name" != ledger ]] || jvm=("${LEDGER_JVM[@]}")
+  env SERVER_PORT="$port" "$@" "$JAVA25" -Xmx384m "${jvm[@]}" -jar "$(jar_of "services/$name")" > "$WORK/$name.log" 2>&1 &
   PIDS+=($!)
 }
 wait_ready() { # name port
@@ -130,10 +145,11 @@ mysql_env() { # database password
     SPRING_DATASOURCE_PASSWORD="$2"
 }
 
-say "2. Services: ledger (in-memory chain) and knowledge"
+start_demo_chain
+say "2. Services: ledger ($CHAIN_MODE chain) and knowledge"
 # shellcheck disable=SC2046
 start_service ledger $PORT_LEDGER $(mysql_env trustscf_ledger "$DEMO_MYSQL_LEDGER_PASSWORD") \
-  TRUSTSCF_LEDGER_CHAIN_MODE=IN_MEMORY
+  "${LEDGER_ENV[@]}"
 # shellcheck disable=SC2046
 start_service knowledge $PORT_KNOWLEDGE $(mysql_env trustscf_knowledge "$DEMO_MYSQL_KNOWLEDGE_PASSWORD") \
   TRUSTSCF_ENV=demo TRUSTSCF_KNOWLEDGE_LEDGER_BASE_URL=$LEDGER_URL \
@@ -184,5 +200,6 @@ info "overwrote s3://$OBJECT: $(grep -c "$EDITED" "$WORK/tampered.md") line(s) n
 
 driver --phase tampered --tampered-value "$EDITED" || die "tampering steps failed"
 
+report_demo_chain
 say "Done: documents anchored and indexed -> answers with verified citations, a side-by-side conflict and a refusal,
    and the edited original was caught before its figure reached an answer."

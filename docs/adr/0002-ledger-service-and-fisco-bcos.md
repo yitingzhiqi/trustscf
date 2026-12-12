@@ -154,3 +154,11 @@ ADR-005 写的是“ledger 消费上链请求事件”。T102 先提供 HTTP 受
 | 真实 MySQL 8.4：重复与并发提交只上链一次、链故障时 202 且恢复后补上、退避翻倍、死信与重放、就绪不依赖链 | `LedgerServiceIT`（11 项） | 云端临时容器，2026-12-09 通过 |
 | 后台调度器自动补链（真实时钟） | `LedgerAutoRecoveryIT` | 云端临时容器，2026-12-09 通过 |
 | 真实链：契约测试 + 服务端到端 | `FiscoLedgerServiceIT`、`LedgerServiceFiscoIT`（需 `FISCO_CONFIG`） | dev-aws FISCO BCOS 3.12.1，2026-12-09 通过（契约 15 项 + 端到端 1 项） |
+
+### 验证（T110）
+
+| 演示 | 全部断言与清理 | 总耗时 | 额外峰值内存与磁盘 | 最终块高 |
+|---|---|---|---|---|
+| `CHAIN=fisco make demo-p1` | 待实跑 | 待实跑 | 待实跑 | 待实跑 |
+| `CHAIN=fisco make demo-p2` | 待实跑 | 待实跑 | 待实跑 | 待实跑 |
+| `CHAIN=fisco make demo-p3` | 待实跑 | 待实跑 | 待实跑 | 待实跑 |

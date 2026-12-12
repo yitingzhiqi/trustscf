@@ -44,7 +44,7 @@ doc-datagen: ## Generate synthetic contracts and policies, optionally import the
 
 # P1 end-to-end demo (T109): throwaway dependencies + services, the whole story, two tampering checks.
 # Cloud session or a remote host with ~5 GB free, never a laptop. Needs JAVA21_HOME too. See docs/demo/p1.md.
-demo-p1: ## Run the P1 end-to-end demo with throwaway dependencies (KEEP=1 leaves it running; see docs/demo/p1.md)
+demo-p1: ## Run the P1 end-to-end demo with throwaway dependencies (KEEP=1 leaves it running; see docs/demo/p1.md) (CHAIN=fisco starts a temporary node)
 	MVN=$(MVN) JAVA21_HOME=$(JAVA21_HOME) tools/demo/run-p1-demo.sh
 
 demo-p1-down: ## Stop what KEEP=1 make demo-p1 left running and delete its containers
@@ -53,7 +53,7 @@ demo-p1-down: ## Stop what KEEP=1 make demo-p1 left running and delete its conta
 # P2 end-to-end demo (T208): throwaway MySQL, SeaweedFS, Elasticsearch and Milvus + ledger and knowledge;
 # import, three questions, retrieval debug, one tampered original. Cloud session or a remote host with ~3 GB
 # free, never a laptop. Needs TRUSTSCF_DASHSCOPE_API_KEY. See docs/demo/p2.md.
-demo-p2: ## Run the P2 document Q&A demo with throwaway dependencies (KEEP=1 leaves it running; see docs/demo/p2.md)
+demo-p2: ## Run the P2 document Q&A demo with throwaway dependencies (KEEP=1 leaves it running; see docs/demo/p2.md) (CHAIN=fisco starts a temporary node)
 	MVN=$(MVN) tools/demo/run-p2-demo.sh
 
 demo-p2-down: ## Stop what KEEP=1 make demo-p2 left running and delete its containers
@@ -62,7 +62,7 @@ demo-p2-down: ## Stop what KEEP=1 make demo-p2 left running and delete its conta
 # P3 end-to-end demo (T307): everything of P1 and P2 plus risk-agent; the agent reviews three financings, a
 # funder decides, a planted instruction and an edited audit record are caught. Cloud session or a remote host
 # with ~10 GB free, never a laptop. Needs JAVA21_HOME and TRUSTSCF_DASHSCOPE_API_KEY. See docs/demo/p3.md.
-demo-p3: ## Run the P3 risk agent demo with throwaway dependencies (KEEP=1 leaves it running; see docs/demo/p3.md)
+demo-p3: ## Run the P3 risk agent demo with throwaway dependencies (KEEP=1 leaves it running; see docs/demo/p3.md) (CHAIN=fisco starts a temporary node)
 	MVN=$(MVN) JAVA21_HOME=$(JAVA21_HOME) tools/demo/run-p3-demo.sh
 
 demo-p3-down: ## Stop what KEEP=1 make demo-p3 left running and delete its containers
