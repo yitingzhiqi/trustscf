@@ -67,3 +67,24 @@ JSON summary, a Markdown row, environment and JVM settings, container resource
 samples and GC logs. The scenario's `summary.md` gives the median and verdict. The JSON `pc2` section contains the
 official workload metrics. The raw k6 metrics also include driver control traffic.
 See `docs/perf/pc2-baseline.md` for the full workload and reporting rules.
+
+Each S1 round keeps `emqx-metrics-before.txt` (after warmup, before the steady
+simulator) and `emqx-metrics-after.txt` (after the existing 30-second wait and Kafka
+probe). The `emqx_dropped_queue_full` count in the JSON, round row and summary
+is the delta of EMQX's `delivery.dropped.queue_full` counter across those snapshots.
+The pinned EMQX image exposes that counter through `emqx ctl broker metrics`.
+It can exit with status 1 after printing the counters. The runner checks the
+counter in stdout to determine whether the snapshot is valid.
+A missing, invalid or decreasing counter produces `n/a` and fails the round.
+`iot-ingest-metrics.txt` holds the `iot_ingest_*` Prometheus series captured after
+the probe. These service metrics are cumulative since startup.
+
+To check the S1 reporting path without starting the workload or using `SMOKE=1`,
+run the test with sample EMQX CLI snapshots. It checks the delta and the failing
+round for a missing or reset counter.
+
+```bash
+./mvnw -pl tools/perf/pc2-tools -am test \
+  -Dtest=Pc2Test#s1ReportsQueueFullDeltaAndFailsWhenTheCounterIsUnavailable \
+  -Dsurefire.failIfNoSpecifiedTests=false
+```

@@ -107,6 +107,36 @@ class Pc2Test {
     }
 
     @Test
+    void s1ReportsQueueFullDeltaAndFailsWhenTheCounterIsUnavailable(@TempDir Path output) throws Exception {
+        var round = output.resolve("round.json");
+        Pc2.JSON.writeValue(round.toFile(), Map.of("pc2", metrics(100, 200, 0)));
+        Files.writeString(output.resolve("emqx-metrics-before.txt"),
+                "delivery.dropped.queue_full   : 10\ndelivery.dropped : 12\n");
+        var after = output.resolve("emqx-metrics-after.txt");
+        Files.writeString(after, "delivery.dropped.queue_full : 17\n");
+
+        assertTrue(S1Metrics.recordDrops(round, 99));
+        assertEquals(7, Pc2.JSON.readTree(round.toFile()).required("pc2").required("counts")
+                .required("emqx_dropped_queue_full").asInt());
+        var row = output.resolve("round.row.md");
+        var summary = output.resolve("summary.md");
+        assertTrue(Files.readString(row).contains("emqx_dropped_queue_full=7"));
+        assertTrue(Report.write(summary, 99, List.of(round)));
+        assertTrue(Files.readString(summary).contains("emqx_dropped_queue_full=7"));
+
+        for (String invalid : List.of("delivery.dropped : 17\n", "delivery.dropped.queue_full : 0\n")) {
+            Files.writeString(after, invalid);
+            assertFalse(S1Metrics.recordDrops(round, 99));
+            assertEquals("n/a", Pc2.JSON.readTree(round.toFile()).required("pc2").required("counts")
+                    .required("emqx_dropped_queue_full").asString());
+            assertTrue(Files.readString(row).contains("| FAIL |"));
+            assertTrue(Files.readString(row).contains("emqx_dropped_queue_full=n/a"));
+            assertFalse(Report.write(summary, 99, List.of(round)));
+            assertTrue(Files.readString(summary).contains("emqx_dropped_queue_full=n/a"));
+        }
+    }
+
+    @Test
     void coordinatorConsumesBackupsOnceAndReleasesOnlyCompleteBatches() {
         var coordinator = new Coordinator();
         coordinator.apply(Pc2.JSON.readTree("""

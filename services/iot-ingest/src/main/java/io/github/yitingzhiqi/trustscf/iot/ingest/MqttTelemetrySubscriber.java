@@ -7,8 +7,15 @@ import com.hivemq.client.mqtt.mqtt5.Mqtt5BlockingClient;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5Publish;
 import io.github.yitingzhiqi.trustscf.iot.api.IotTopics;
 import io.github.yitingzhiqi.trustscf.iot.api.TelemetryReading;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,29 +29,46 @@ import org.springframework.context.SmartLifecycle;
  * subscription), and the idempotency key turns the resend into a DUPLICATE instead of a second
  * Kafka record.
  *
- * <p>One thread, one message at a time, so per-device order is kept. That caps throughput at
- * roughly one Kafka round trip per message: enough for P1 (function and idempotency); the
- * 10 000-device target is P5's job (batching or several consumer threads per partition of devices).
+ * <p>One receiver routes devices to bounded FIFO lanes. Each lane processes one message at a time
+ * and retries it in place, preserving the order of readings received for any one device.
  */
 class MqttTelemetrySubscriber implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(MqttTelemetrySubscriber.class);
     private static final Duration MAX_BACKOFF = Duration.ofSeconds(5);
+    private static final Duration STOP_TIMEOUT = Duration.ofSeconds(10);
+
+    private record Delivery(Mqtt5Publish publish, long receivedNanos) {
+    }
+
+    private record Lane(ArrayBlockingQueue<Delivery> queue, Thread worker, Gauge depth) {
+    }
 
     private final IotIngestProperties properties;
     private final TelemetryProcessor processor;
+    private final Timer handleDuration;
+    private final MeterRegistry meters;
     private volatile boolean running;
     private Mqtt5BlockingClient client;
     private Mqtt5BlockingClient.Mqtt5Publishes publishes;
-    private Thread worker;
+    private Thread receiver;
+    private List<Lane> lanes = List.of();
 
-    MqttTelemetrySubscriber(IotIngestProperties properties, TelemetryProcessor processor) {
+    MqttTelemetrySubscriber(IotIngestProperties properties, TelemetryProcessor processor, MeterRegistry meters) {
         this.properties = properties;
         this.processor = processor;
+        this.meters = meters;
+        handleDuration = Timer.builder("iot.ingest.handle.duration")
+                .description("Time from receive to acknowledge returning, excluding the client's wait to send PUBACK in order")
+                .publishPercentiles(0.5, 0.99)
+                .register(meters);
     }
 
     @Override
-    public void start() {
+    public synchronized void start() {
+        if (running) {
+            return;
+        }
         var mqtt = properties.mqtt();
         var builder = MqttClient.builder().useMqttVersion5()
                 .identifier(mqtt.clientId())
@@ -66,17 +90,40 @@ class MqttTelemetrySubscriber implements SmartLifecycle {
                 .send();
         var filter = "$share/" + mqtt.sharedGroup() + "/" + IotTopics.telemetryFilter(properties.env());
         client.subscribeWith().topicFilter(filter).qos(MqttQos.AT_LEAST_ONCE).send();
-        running = true;
-        worker = Thread.ofPlatform().name("mqtt-telemetry").start(this::loop);
-        log.info("Subscribed to {} as {} on {}:{}", filter, mqtt.clientId(), mqtt.host(), mqtt.port());
+        startReceiving(publishes);
+        log.info("Subscribed to {} as {} on {}:{} with {} device lanes",
+                filter, mqtt.clientId(), mqtt.host(), mqtt.port(), mqtt.workers());
     }
 
-    private void loop() {
-        while (running) {
+    void startReceiving(Mqtt5BlockingClient.Mqtt5Publishes stream) {
+        publishes = stream;
+        running = true;
+        var mqtt = properties.mqtt();
+        var newLanes = new ArrayList<Lane>(mqtt.workers());
+        for (int index = 0; index < mqtt.workers(); index++) {
+            var queue = new ArrayBlockingQueue<Delivery>(mqtt.laneCapacity());
+            var depth = Gauge.builder("iot.ingest.lane.queue", queue, ArrayBlockingQueue::size)
+                    .description("Number of telemetry messages waiting in this device lane")
+                    .tag("lane", Integer.toString(index))
+                    .register(meters);
+            var worker = Thread.ofPlatform().name("mqtt-telemetry-lane-" + index).start(() -> work(queue));
+            newLanes.add(new Lane(queue, worker, depth));
+        }
+        var activeLanes = List.copyOf(newLanes);
+        lanes = activeLanes;
+        receiver = Thread.ofPlatform().name("mqtt-telemetry").start(() -> receive(stream, activeLanes));
+    }
+
+    private void receive(Mqtt5BlockingClient.Mqtt5Publishes stream, List<Lane> activeLanes) {
+        while (running && !Thread.currentThread().isInterrupted()) {
             try {
-                var next = publishes.receive(500, TimeUnit.MILLISECONDS);
+                var next = stream.receive(500, TimeUnit.MILLISECONDS);
                 if (next.isPresent()) {
-                    handle(next.get());
+                    var delivery = new Delivery(next.get(), System.nanoTime());
+                    var topic = delivery.publish().getTopic().toString();
+                    var deviceId = Objects.requireNonNullElse(IotTopics.deviceIdOf(properties.env(), topic), "");
+                    var lane = activeLanes.get(Math.floorMod(deviceId.hashCode(), activeLanes.size()));
+                    lane.queue().put(delivery);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -89,19 +136,38 @@ class MqttTelemetrySubscriber implements SmartLifecycle {
         }
     }
 
+    private void work(ArrayBlockingQueue<Delivery> queue) {
+        while (running && !Thread.currentThread().isInterrupted()) {
+            try {
+                var delivery = queue.take();
+                handle(delivery.publish(), delivery.receivedNanos());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (RuntimeException e) {
+                if (running) {
+                    log.error("MQTT lane failed; continuing", e);
+                }
+            }
+        }
+    }
+
     /**
      * Retries the same message (Kafka failure, or another attempt holds its claim) until it is
      * decided, then sends the PUBACK.
      */
-    private void handle(Mqtt5Publish publish) throws InterruptedException {
+    private void handle(Mqtt5Publish publish, long receivedNanos) throws InterruptedException {
         var topic = publish.getTopic().toString();
         var payload = publish.getPayloadAsBytes();
         var signature = signatureOf(publish);
         var backoff = Duration.ofMillis(200);
-        while (running) {
+        while (running && !Thread.currentThread().isInterrupted()) {
             try {
                 if (processor.process(topic, payload, signature).result() != IngestOutcome.Result.RETRY) {
-                    acknowledge(publish);
+                    if (running && !Thread.currentThread().isInterrupted()) {
+                        acknowledge(publish);
+                        handleDuration.record(System.nanoTime() - receivedNanos, TimeUnit.NANOSECONDS);
+                    }
                     return;
                 }
                 log.debug("Telemetry on {} is being processed elsewhere, retrying in {} ms", topic, backoff.toMillis());
@@ -114,7 +180,7 @@ class MqttTelemetrySubscriber implements SmartLifecycle {
         // Shutting down without a PUBACK: the broker resends it to this session or another member.
     }
 
-    /** Sends the PUBACK. Package-private so the integration test can simulate a lost PUBACK. */
+    /** Confirms processing to HiveMQ, which sends PUBACKs in receive order. */
     void acknowledge(Mqtt5Publish publish) {
         publish.acknowledge();
     }
@@ -129,20 +195,46 @@ class MqttTelemetrySubscriber implements SmartLifecycle {
     }
 
     @Override
-    public void stop() {
+    public synchronized void stop() {
         running = false;
-        if (worker != null) {
+        long deadline = System.nanoTime() + STOP_TIMEOUT.toNanos();
+        try {
             try {
-                worker.join(Duration.ofSeconds(10));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                if (receiver != null) {
+                    receiver.interrupt();
+                    joinUntil(receiver, deadline);
+                }
+            } finally {
+                for (var lane : lanes) {
+                    lane.worker().interrupt();
+                }
             }
+            for (var lane : lanes) {
+                joinUntil(lane.worker(), deadline);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
+        // Leave pending messages unacknowledged for the broker to redeliver.
+        for (var lane : lanes) {
+            meters.remove(lane.depth());
+        }
+        lanes = List.of();
+        receiver = null;
         if (publishes != null) {
             publishes.close();
+            publishes = null;
         }
         if (client != null && client.getState().isConnected()) {
             client.disconnect();
+        }
+        client = null;
+    }
+
+    private static void joinUntil(Thread thread, long deadline) throws InterruptedException {
+        long remaining = Math.max(0, deadline - System.nanoTime());
+        if (!thread.join(Duration.ofNanos(remaining))) {
+            log.warn("MQTT thread {} did not stop before the deadline", thread.getName());
         }
     }
 

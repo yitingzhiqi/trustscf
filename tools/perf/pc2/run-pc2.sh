@@ -16,7 +16,9 @@ case "${1:-}" in
   all) scenarios=(s1 s2 s3 s4) ;;
   *) usage ;;
 esac
-(( $# <= 2 )) && [[ "${2:-}" == "" || "$2" == down ]] || usage
+if (( $# > 2 )) || [[ -n "${2:-}" && "$2" != down ]]; then
+  usage
+fi
 
 export IMAGE_PREFIX=${IMAGE_PREFIX:-}
 export PC2_JAVA_IMAGE="${IMAGE_PREFIX}eclipse-temurin:25.0.5.1_2-jre-noble"
@@ -41,8 +43,8 @@ compose() {
 set_passwords() {
   export PC2_MYSQL_ROOT_PASSWORD
   PC2_MYSQL_ROOT_PASSWORD=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-  export PC2_MYSQL_LEDGER_PASSWORD= PC2_MYSQL_SCF_CORE_PASSWORD=
-  export PC2_MYSQL_RECONCILE_PASSWORD= PC2_MYSQL_LLM_GATEWAY_PASSWORD=
+  export PC2_MYSQL_LEDGER_PASSWORD='' PC2_MYSQL_SCF_CORE_PASSWORD=''
+  export PC2_MYSQL_RECONCILE_PASSWORD='' PC2_MYSQL_LLM_GATEWAY_PASSWORD=''
   if [[ "$scenario" == s2 || "$scenario" == s3 ]]; then
     PC2_MYSQL_LEDGER_PASSWORD=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
   fi
@@ -147,6 +149,8 @@ for service in "${services[@]}"; do docker image inspect "trustscf/$service:pc2"
 
 active=0
 sampler=
+# Invoked by the EXIT trap.
+# shellcheck disable=SC2317
 cleanup() {
   local status=$?
   trap - EXIT
@@ -238,6 +242,13 @@ sim_counts() {
   fi
 }
 
+emqx_metrics() {
+  local output=$1
+  # EMQX 5.10.6 may exit 1 after printing metrics. The observer validates the counter in stdout.
+  compose exec -T emqx /opt/emqx/bin/emqx ctl broker metrics | awk '/dropped|delivery/' >"$output" ||
+    { [[ -s "$output" ]] || echo "Could not collect EMQX metrics in $output" >&2; }
+}
+
 row_counts() {
   local output=$1
   # Count each table exactly using the MySQL password already in the container, never from the host.
@@ -270,6 +281,8 @@ capture_environment() {
     done
     for service in "$target" "${ledger[@]}"; do
       printf '%s JVM=' "$service"
+      # Expand the variables inside the service container.
+      # shellcheck disable=SC2016
       compose exec -T "$service" sh -c 'printf "%s %s\n" "$JAVA_TOOL_OPTIONS" "$JAVA_OPTS"'
     done
   } >"$1"
@@ -391,6 +404,7 @@ run_scenario() {
 
   local round label round_dir begin end published publish_failed service file
   local -a json_paths=()
+  local s1_metrics_missing=0 metrics_status
   for (( round=1; round<=rounds; round++ )); do
     label="round-$round"
     round_dir="$directory/$label"
@@ -415,6 +429,7 @@ run_scenario() {
     capture_environment "$round_dir/environment.txt"
     start_stats "$round_dir/docker-stats.log"
     if [[ "$scenario" == s1 ]]; then
+      emqx_metrics "$round_dir/emqx-metrics-before.txt"
       begin=$(date +%s%3N)
       sim "$steady" "$label" none "$round_dir/device-sim.log"
       end=$(date +%s%3N)
@@ -423,6 +438,15 @@ run_scenario() {
       java_driver "$tools_jar" "$round_dir" probe kafka:29092 pc2.trustscf.iot.telemetry \
         "$label" "$begin" "$end" "$published" "$publish_failed" "$((rate * steady))" "$rate" \
         "$sim_interval_ms" "$label" "/output/$label.json" >"$round_dir/probe.log" 2>&1
+      emqx_metrics "$round_dir/emqx-metrics-after.txt"
+      metrics_status=0
+      java_driver "$tools_jar" "$round_dir" observe-s1 "/output/$label.json" \
+        "http://iot-ingest:8080/actuator/prometheus" "$minimum" || metrics_status=$?
+      if (( metrics_status == 3 )); then
+        s1_metrics_missing=1
+      elif (( metrics_status != 0 )); then
+        return "$metrics_status"
+      fi
     else
       k6 steady "$steady" "$label" "$label" "$round_dir"
       row_counts "$round_dir/rows-after.tsv"
@@ -443,7 +467,7 @@ run_scenario() {
   [[ -s "$directory/summary.md" ]] || return 1
   cat "$directory/summary.md"
   if (( status == 2 )); then
-    if [[ "$smoke" != 1 ]]; then threshold_failed=1; fi
+    if [[ "$smoke" != 1 ]] || (( s1_metrics_missing )); then threshold_failed=1; fi
   elif (( status != 0 )); then
     return "$status"
   fi

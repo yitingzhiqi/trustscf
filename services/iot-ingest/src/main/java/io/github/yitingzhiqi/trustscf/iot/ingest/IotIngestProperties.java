@@ -48,6 +48,8 @@ public record IotIngestProperties(
      * @param sharedGroup     instances in one group share the load ({@code $share/<group>/...})
      * @param sessionExpiry   how long the broker keeps the session (and unacked messages) while
      *                        this instance is away
+     * @param workers         number of device lanes, each with one worker
+     * @param laneCapacity    number of queued messages per lane before the receiver blocks
      */
     public record Mqtt(
             @DefaultValue("true") boolean enabled,
@@ -57,7 +59,18 @@ public record IotIngestProperties(
             @DefaultValue("iot-ingest") String sharedGroup,
             String username,
             String password,
-            @DefaultValue("1h") Duration sessionExpiry) {
+            @DefaultValue("1h") Duration sessionExpiry,
+            @DefaultValue("8") int workers,
+            @DefaultValue("256") int laneCapacity) {
+
+        public Mqtt {
+            if (workers < 1 || workers > 64) {
+                throw new IllegalArgumentException("trustscf.iot.mqtt.workers must be between 1 and 64");
+            }
+            if (laneCapacity < 1) {
+                throw new IllegalArgumentException("trustscf.iot.mqtt.lane-capacity must be at least 1");
+            }
+        }
 
         @Override
         public String toString() {

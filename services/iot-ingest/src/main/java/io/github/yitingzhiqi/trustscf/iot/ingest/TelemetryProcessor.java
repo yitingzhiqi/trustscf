@@ -7,6 +7,7 @@ import io.github.yitingzhiqi.trustscf.iot.api.TelemetryEvent;
 import io.github.yitingzhiqi.trustscf.iot.api.TelemetryReading;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.util.Base64;
 import java.util.EnumMap;
@@ -43,6 +44,12 @@ public class TelemetryProcessor {
     private final Clock clock;
     private final Map<IngestOutcome, Counter> counters = new EnumMap<>(IngestOutcome.class);
     private final Counter lostClaims;
+    private final Timer keyDuration;
+    private final Timer verifyDuration;
+    private final Timer parseDuration;
+    private final Timer claimDuration;
+    private final Timer publishDuration;
+    private final Timer completeDuration;
 
     public TelemetryProcessor(IotIngestProperties properties, DeviceKeyRegistry keys, IdempotencyGuard guard,
             TelemetryPublisher publisher, JsonMapper json, Clock clock, MeterRegistry meters) {
@@ -61,6 +68,20 @@ public class TelemetryProcessor {
         }
         lostClaims = Counter.builder("iot.ingest.claims.lost")
                 .description("Accepted readings whose idempotency claim expired before Kafka confirmed")
+                .register(meters);
+        keyDuration = stageTimer(meters, "key");
+        verifyDuration = stageTimer(meters, "verify");
+        parseDuration = stageTimer(meters, "parse");
+        claimDuration = stageTimer(meters, "claim");
+        publishDuration = stageTimer(meters, "publish");
+        completeDuration = stageTimer(meters, "complete");
+    }
+
+    private static Timer stageTimer(MeterRegistry meters, String stage) {
+        return Timer.builder("iot.ingest.stage.duration")
+                .description("Time spent in a telemetry processing stage")
+                .tag("stage", stage)
+                .publishPercentiles(0.5, 0.99)
                 .register(meters);
     }
 
@@ -82,29 +103,15 @@ public class TelemetryProcessor {
         if (deviceId == null) {
             return IngestOutcome.TOPIC_MISMATCH;
         }
-        var key = keys.find(deviceId);
+        var key = keyDuration.record(() -> keys.find(deviceId));
         if (key == null) {
             return IngestOutcome.UNKNOWN_DEVICE;
         }
-        if (!DeviceSignatures.verify(key, payload, signature)) {
+        if (!verifyDuration.record(() -> DeviceSignatures.verify(key, payload, signature))) {
             return IngestOutcome.BAD_SIGNATURE;
         }
-        TelemetryReading reading;
-        try {
-            var body = json.readTree(payload);
-            if (body == null || !body.isObject()) {
-                // Includes a signed JSON null, which would bind to a null reading.
-                return IngestOutcome.MALFORMED;
-            }
-            var transportEnd = body.path("transportEnd");
-            if (!transportEnd.isMissingNode() && !transportEnd.isBoolean()) {
-                return IngestOutcome.MALFORMED;
-            }
-            reading = json.treeToValue(body, TelemetryReading.class);
-        } catch (JacksonException e) {
-            return IngestOutcome.MALFORMED;
-        }
-        if (reading.ts() == null || reading.seq() <= 0) {
+        var reading = parseDuration.record(() -> parse(payload));
+        if (reading == null || reading.ts() == null || reading.seq() <= 0) {
             return IngestOutcome.MALFORMED;
         }
         if (!deviceId.equals(reading.deviceId())) {
@@ -121,11 +128,28 @@ public class TelemetryProcessor {
         return forward(reading, payload, signature);
     }
 
+    private TelemetryReading parse(byte[] payload) {
+        try {
+            var body = json.readTree(payload);
+            if (body == null || !body.isObject()) {
+                // Includes a signed JSON null, which would bind to a null reading.
+                return null;
+            }
+            var transportEnd = body.path("transportEnd");
+            if (!transportEnd.isMissingNode() && !transportEnd.isBoolean()) {
+                return null;
+            }
+            return json.treeToValue(body, TelemetryReading.class);
+        } catch (JacksonException e) {
+            return null;
+        }
+    }
+
     private IngestOutcome forward(TelemetryReading reading, byte[] payload, String signature) {
         var eventId = reading.eventId();
         // Environments may share one Redis (AGENTS.md 5.1): the key carries the env like the topics do.
         var key = properties.env() + ":" + eventId;
-        var attempt = guard.begin(key, properties.processingTtl());
+        var attempt = claimDuration.record(() -> guard.begin(key, properties.processingTtl()));
         switch (attempt.claim()) {
             case DONE -> {
                 return IngestOutcome.DUPLICATE;
@@ -140,13 +164,14 @@ public class TelemetryProcessor {
         var event = new TelemetryEvent(TelemetryEvent.SCHEMA_VERSION, eventId, clock.instant(), reading,
                 Base64.getEncoder().encodeToString(payload), signature);
         try {
-            publisher.publish(event);
+            publishDuration.record(() -> publisher.publish(event));
         } catch (RuntimeException e) {
             guard.abort(key, attempt.token());
             throw e;
         }
         // Keep DONE a little longer than the window, so a reading at the edge cannot sneak back in.
-        if (!guard.complete(key, attempt.token(), properties.dedupeWindow().plus(properties.maxClockSkew()))) {
+        if (!completeDuration.record(() ->
+                guard.complete(key, attempt.token(), properties.dedupeWindow().plus(properties.maxClockSkew())))) {
             // The claim expired before Kafka confirmed (should not happen with the configured bounds,
             // see IotIngestProperties). Kafka has the record; a later resend may be written again, so
             // make it visible instead of silently acknowledging.

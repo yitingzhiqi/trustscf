@@ -47,7 +47,8 @@ class IotIngestConfiguration {
 
     @Bean
     @ConditionalOnProperty(name = "trustscf.iot.mqtt.enabled", matchIfMissing = true)
-    MqttTelemetrySubscriber mqttTelemetrySubscriber(IotIngestProperties properties, TelemetryProcessor processor) {
-        return new MqttTelemetrySubscriber(properties, processor);
+    MqttTelemetrySubscriber mqttTelemetrySubscriber(IotIngestProperties properties, TelemetryProcessor processor,
+            MeterRegistry meters) {
+        return new MqttTelemetrySubscriber(properties, processor, meters);
     }
 }

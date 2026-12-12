@@ -16,6 +16,9 @@ spring:
       # never creates a second copy of the same send.
       acks: all
       properties:
+        # T114 measurement: with one lane, publish took ~75% of handle, ~5 ms of it the linger wait.
+        # Device lanes keep several sends in flight, so no linger batching is needed.
+        linger.ms: 0
         enable.idempotence: true
         max.in.flight.requests.per.connection: 5
         # The whole send (metadata wait / full buffer, then delivery) must finish well inside the

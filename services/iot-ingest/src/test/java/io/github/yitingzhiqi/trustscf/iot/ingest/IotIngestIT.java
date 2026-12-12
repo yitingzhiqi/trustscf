@@ -38,6 +38,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.core.KafkaAdmin;
+import org.springframework.test.annotation.DirtiesContext;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.kafka.KafkaContainer;
 import tools.jackson.databind.json.JsonMapper;
@@ -53,6 +54,7 @@ import tools.jackson.databind.json.JsonMapper;
         "trustscf.iot.mqtt.enabled=false"})
 @Import({TestContainersConfig.class, IotIngestIT.LossyAckConfig.class})
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IotIngestIT {
 
     private static final String TOPIC = IotTopics.telemetryKafka("it");
@@ -63,8 +65,8 @@ class IotIngestIT {
         final Set<String> droppedAcks = ConcurrentHashMap.newKeySet();
         private final JsonMapper json = JsonMapper.builder().build();
 
-        LossyAckSubscriber(IotIngestProperties properties, TelemetryProcessor processor) {
-            super(properties, processor);
+        LossyAckSubscriber(IotIngestProperties properties, TelemetryProcessor processor, MeterRegistry meters) {
+            super(properties, processor, meters);
         }
 
         @Override
@@ -81,8 +83,9 @@ class IotIngestIT {
     @TestConfiguration(proxyBeanMethods = false)
     static class LossyAckConfig {
         @Bean
-        LossyAckSubscriber lossyAckSubscriber(IotIngestProperties properties, TelemetryProcessor processor) {
-            return new LossyAckSubscriber(properties, processor);
+        LossyAckSubscriber lossyAckSubscriber(IotIngestProperties properties, TelemetryProcessor processor,
+                MeterRegistry meters) {
+            return new LossyAckSubscriber(properties, processor, meters);
         }
     }
 
