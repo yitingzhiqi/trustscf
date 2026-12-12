@@ -1,0 +1,210 @@
+x-dependency: &dependency
+  cpuset: ${PC2_APP_CPUSET-0-2}
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "2" }
+
+x-service: &service
+  <<: *dependency
+  mem_limit: 512m
+
+x-jvm: &jvm
+  JAVA_OPTS: "-XX:+UseG1GC -Xmx256m -Xlog:gc*:file=/tmp/pc2-gc.log:time,uptime,level,tags:filecount=0"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  TRUSTSCF_ENV: pc2
+
+services:
+  mysql:
+    <<: *dependency
+    profiles: [s2, s3, s4]
+    image: ${IMAGE_PREFIX:-}mysql:8.4.13
+    mem_limit: 640m
+    environment:
+      MYSQL_ROOT_PASSWORD: ${PC2_MYSQL_ROOT_PASSWORD:?}
+      MYSQL_LEDGER_PASSWORD: ${PC2_MYSQL_LEDGER_PASSWORD:-}
+      MYSQL_SCF_CORE_PASSWORD: ${PC2_MYSQL_SCF_CORE_PASSWORD:-}
+      MYSQL_RECONCILE_PASSWORD: ${PC2_MYSQL_RECONCILE_PASSWORD:-}
+      MYSQL_LLM_GATEWAY_PASSWORD: ${PC2_MYSQL_LLM_GATEWAY_PASSWORD:-}
+    command: ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF"]
+    volumes:
+      - type: bind
+        source: ${PC2_MYSQL_INIT_SCRIPT:-../../../deploy/compose/mysql/init/02-service-accounts.sh}
+        target: /docker-entrypoint-initdb.d/02-service-accounts.sh
+        read_only: true
+        bind:
+          create_host_path: false
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -h127.0.0.1 -uroot -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+  redis:
+    <<: *dependency
+    profiles: [s1, s4]
+    image: ${IMAGE_PREFIX:-}redis:8.4.9-alpine
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    <<: *dependency
+    profiles: [s1, s2, s3]
+    image: ${IMAGE_PREFIX:-}apache/kafka:4.3.2
+    mem_limit: 640m
+    environment:
+      KAFKA_NODE_ID: 1
+      CLUSTER_ID: trustscf-pc2-kraft-0001
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INTERNAL://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: LogAppendTime
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx320m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 15s
+      retries: 30
+
+  emqx:
+    <<: *dependency
+    profiles: [s1]
+    image: ${IMAGE_PREFIX:-}emqx/emqx:5.10.6
+    mem_limit: 768m
+    environment:
+      EMQX_NODE__NAME: emqx@127.0.0.1
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  iot-ingest:
+    <<: *service
+    profiles: [s1]
+    image: trustscf/iot-ingest:pc2
+    depends_on:
+      kafka: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      emqx: { condition: service_healthy }
+    environment:
+      <<: *jvm
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPRING_DATA_REDIS_HOST: redis
+      TRUSTSCF_IOT_MQTT_HOST: emqx
+    ports: ["127.0.0.1:48081:8080"]
+
+  ledger:
+    <<: *service
+    profiles: [s2, s3]
+    image: trustscf/ledger:pc2
+    depends_on:
+      mysql: { condition: service_healthy }
+    environment:
+      <<: *jvm
+      TRUSTSCF_LEDGER_CHAIN_MODE: IN_MEMORY
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_ledger
+      SPRING_DATASOURCE_USERNAME: trustscf_ledger
+      SPRING_DATASOURCE_PASSWORD: ${PC2_MYSQL_LEDGER_PASSWORD:-}
+    ports: ["127.0.0.1:48085:8080"]
+
+  scf-core:
+    <<: *service
+    profiles: [s2]
+    image: trustscf/scf-core:pc2
+    depends_on:
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      ledger: { condition: service_started }
+    environment:
+      <<: *jvm
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_scf_core
+      SPRING_DATASOURCE_USERNAME: trustscf_scf_core
+      SPRING_DATASOURCE_PASSWORD: ${PC2_MYSQL_SCF_CORE_PASSWORD:-}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      TRUSTSCF_SCF_LEDGER_BASE_URL: http://ledger:8080
+    ports: ["127.0.0.1:48082:8080"]
+
+  reconcile:
+    <<: *service
+    profiles: [s3]
+    image: trustscf/reconcile:pc2
+    depends_on:
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      ledger: { condition: service_started }
+    environment:
+      <<: *jvm
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_reconcile
+      SPRING_DATASOURCE_USERNAME: trustscf_reconcile
+      SPRING_DATASOURCE_PASSWORD: ${PC2_MYSQL_RECONCILE_PASSWORD:-}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      TRUSTSCF_RECONCILE_LEDGER_BASE_URL: http://ledger:8080
+    ports: ["127.0.0.1:48083:8080"]
+
+  stub:
+    <<: *dependency
+    profiles: [s4]
+    image: ${PC2_JAVA_IMAGE}
+    user: ${PC2_CONTAINER_USER:-1000:1000}
+    mem_limit: 192m
+    volumes:
+      - ../pc2-tools/target/pc2-tools-0.1.0-SNAPSHOT.jar:/opt/pc2.jar:ro
+    command: ["java", "-XX:+UseG1GC", "-Xmx96m", "-jar", "/opt/pc2.jar", "stub", "8090"]
+    ports: ["127.0.0.1:48086:8090"]
+
+  llm-gateway:
+    <<: *service
+    profiles: [s4]
+    image: trustscf/llm-gateway:pc2
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      stub: { condition: service_started }
+    environment:
+      <<: *jvm
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_llm_gateway
+      SPRING_DATASOURCE_USERNAME: trustscf_llm_gateway
+      SPRING_DATASOURCE_PASSWORD: ${PC2_MYSQL_LLM_GATEWAY_PASSWORD:-}
+      SPRING_DATA_REDIS_HOST: redis
+      TRUSTSCF_LLM_GATEWAY_QWEN_BASE_URL: http://stub:8090
+      TRUSTSCF_LLM_GATEWAY_QWEN_RERANK_BASE_URL: http://stub:8090
+      TRUSTSCF_LLM_GATEWAY_DEEPSEEK_BASE_URL: http://stub:8090
+      TRUSTSCF_LLM_GATEWAY_OPENAI_BASE_URL: http://stub:8090
+      TRUSTSCF_LLM_GATEWAY_OPENAI_CHAT_API: chat-completions
+      TRUSTSCF_DASHSCOPE_API_KEY: perf-not-a-key
+      TRUSTSCF_DEEPSEEK_API_KEY: perf-not-a-key
+      TRUSTSCF_OPENAI_API_KEY: perf-not-a-key
+      TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_RPM: "100000"
+    ports: ["127.0.0.1:48084:8080"]
+
+  coordinator:
+    profiles: [s2, s3]
+    image: ${PC2_JAVA_IMAGE}
+    user: ${PC2_CONTAINER_USER:-1000:1000}
+    cpuset: ${PC2_K6_CPUSET-3}
+    mem_limit: 320m
+    volumes:
+      - ../pc2-tools/target/pc2-tools-0.1.0-SNAPSHOT.jar:/opt/pc2.jar:ro
+    command: ["java", "-XX:+UseG1GC", "-Xmx224m", "-jar", "/opt/pc2.jar", "coordinator", "8090"]
+    ports: ["127.0.0.1:48087:8090"]
+
+volumes:
+  mysql-data:
+
+networks:
+  default:
+    internal: ${PC2_INTERNAL:-false}

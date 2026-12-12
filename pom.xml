@@ -33,6 +33,7 @@
     <module>tools/doc-datagen</module>
     <module>tools/rag-eval</module>
     <module>tools/demo</module>
+    <module>tools/perf/pc2-tools</module>
   </modules>
 
   <properties>
