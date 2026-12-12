@@ -85,6 +85,18 @@ obs-drill: ## Run the gateway upstream failure drill and remove the observabilit
 obs-down: ## Remove observability containers, volumes and network after KEEP=1
 	tools/observability/run-obs.sh down
 
+# T503 temporary demo environment lifecycle.
+.PHONY: demo-env demo-env-check demo-env-verify-clean
+
+demo-env: ## Run, check and clean up a round of demos, then write a report
+	MVN=$(MVN) JAVA21_HOME=$(JAVA21_HOME) tools/demo-env/run-demo-env.sh round
+
+demo-env-check: ## Check the health of demos retained with KEEP=1
+	tools/demo-env/run-demo-env.sh check
+
+demo-env-verify-clean: ## Check for demo resources left behind after cleanup
+	tools/demo-env/run-demo-env.sh verify-clean
+
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)
 # flink-jobs/ holds the real jobs (T104); the T007 spike still builds with FLINK_POM=spikes/flink-job/pom.xml.
