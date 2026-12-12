@@ -25,7 +25,7 @@ export PC2_K6_CPUSET=${K6_CPUSET-3}
 export PC2_CONTAINER_USER
 PC2_CONTAINER_USER="$(id -u):$(id -g)"
 k6_image="${IMAGE_PREFIX}grafana/k6:2.4.0"
-jdk_image="${IMAGE_PREFIX}eclipse-temurin:25.0.5.1_2-jdk-noble"
+maven_image="${IMAGE_PREFIX}maven:3.9.11-eclipse-temurin-25-noble"
 tools_jar="$root/tools/perf/pc2-tools/target/pc2-tools-0.1.0-SNAPSHOT.jar"
 sim_jar="$root/tools/device-sim/target/device-sim-0.1.0-SNAPSHOT.jar"
 recon_jar="$root/tools/recon-datagen/target/recon-datagen-0.1.0-SNAPSHOT.jar"
@@ -124,11 +124,11 @@ if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
     read -r -a flags <<< "${MVN_FLAGS:--B -ntp}"
     ./mvnw "${flags[@]}" -pl "$module_list" -am package -DskipTests -DskipITs
   else
-    ensure_image "$jdk_image"
+    ensure_image "$maven_image"
     docker run --rm --memory 2g --user "$PC2_CONTAINER_USER" \
       --mount "type=bind,src=$root,dst=/repo" --workdir /repo \
-      -e MAVEN_USER_HOME=/repo/target/pc2-maven \
-      "$jdk_image" ./mvnw -B -ntp -Dmaven.repo.local=/repo/target/pc2-maven/repository \
+      -e MAVEN_CONFIG=/repo/target/pc2-maven \
+      "$maven_image" mvn -B -ntp -Dmaven.repo.local=/repo/target/pc2-maven/repository \
         -pl "$module_list" -am package -DskipTests -DskipITs
   fi
   for service in "${services[@]}"; do

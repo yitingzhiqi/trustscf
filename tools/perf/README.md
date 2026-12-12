@@ -42,8 +42,10 @@ delivered. The highest step that still passes is the sustainable throughput for 
 
 Use a remote Docker host for baseline runs. A disposable cloud session can run the
 smoke check. The host needs Docker with Compose v2, Bash, jq, flock and at
-least 3 GiB of available RAM. The runner uses a local JDK 25 if present and a
-temporary JDK 25 build container otherwise.
+least 3 GiB of available RAM. With a local JDK 25, the runner builds with `./mvnw`.
+Otherwise it runs `mvn` directly in the pinned `maven:3.9.11-eclipse-temurin-25-noble`
+image and caches dependencies in `target/pc2-maven/repository`. `IMAGE_PREFIX`
+also applies to the Maven image.
 
 ```bash
 make perf-pc2 S=all                   # s1, s2, s3, s4 in sequence
