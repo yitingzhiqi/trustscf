@@ -159,6 +159,8 @@ ADR-005 写的是“ledger 消费上链请求事件”。T102 先提供 HTTP 受
 
 | 演示 | 全部断言与清理 | 总耗时 | 额外峰值内存与磁盘 | 最终块高 |
 |---|---|---|---|---|
-| `CHAIN=fisco make demo-p1` | 待实跑 | 待实跑 | 待实跑 | 待实跑 |
-| `CHAIN=fisco make demo-p2` | 待实跑 | 待实跑 | 待实跑 | 待实跑 |
-| `CHAIN=fisco make demo-p3` | 待实跑 | 待实跑 | 待实跑 | 待实跑 |
+| `CHAIN=fisco make demo-p1` | 通过；退出后无残留容器、卷与链目录 | 4 分 2 秒（含构建） | 见表下 | 15（14 笔本故事交易） |
+| `CHAIN=fisco make demo-p2` | 通过；另测 `KEEP=1` 后 `make demo-p2-down` 连链清理干净 | 1 分 29 秒（含构建） | 见表下 | 11 |
+| `CHAIN=fisco make demo-p3` | 通过（E1 两个审计锚点块高 27、29） | 5 分 3 秒（含构建） | 见表下 | 32 |
+
+2026-12-12 由评审者在云端会话（4 核 15 GB）实跑，节点 `fiscoorg/fiscobcos:v3.12.1`、SDK 3.8.0、JDK 25。额外资源：镜像约 287 MB；单独建链加部署合约约 9 秒，节点建链后约 170 MiB 内存（云端会话实测，比 dev-aws 常驻时的约 20 MiB 高，按此预留）；链工作目录约 4 MB。
