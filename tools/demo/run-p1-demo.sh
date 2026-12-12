@@ -3,6 +3,7 @@
 # with every key step on the ledger and two tampering checks. See docs/demo/p1.md.
 #
 #   make demo-p1                 # build, start throwaway dependencies and services, run, tear down
+#   CHAIN=fisco make demo-p1   # start a temporary FISCO BCOS node
 #   KEEP=1 make demo-p1          # leave everything running afterwards (stop with: make demo-p1-down)
 #   SKIP_BUILD=1 make demo-p1    # reuse the jars of the previous build
 #
@@ -11,8 +12,7 @@
 # Needs JDK 25 in JAVA_HOME (services), JDK 21 in JAVA21_HOME (Flink job, ADR-0003), docker compose, curl, jq.
 #
 # Secrets (MySQL, S3, ClickHouse, operator token) are random per run, kept in a 600 file under the work
-# directory and never printed. The chain is the ledger's in-memory chain; the same steps against FISCO
-# BCOS on dev-aws are listed in docs/demo/p1.md (not run here).
+# directory and never printed. The default chain is in-memory.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -32,6 +32,9 @@ LEDGER_URL=http://127.0.0.1:$PORT_LEDGER
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
 die() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
+
+# shellcheck source=tools/demo/fisco/demo-chain.sh
+. "$DEMO/fisco/demo-chain.sh"
 
 # ---------------------------------------------------------------------------------------------- teardown
 # `down` needs Docker only (no JDK): stop what KEEP=1 left and delete the containers. Without the secrets
@@ -55,12 +58,15 @@ if [[ "${1:-}" == down ]]; then
     done < "$WORK/pids"
   fi
   rm -f "$WORK/pids"
+  chain_status=0
+  down_demo_chain || chain_status=$?
   "${COMPOSE[@]}" --env-file "$(down_env)" down -v --remove-orphans
   rm -f "$WORK/secrets.env"
-  exit 0
+  exit "$chain_status"
 fi
 
 # ---------------------------------------------------------------------------------------------- checks
+check_demo_chain
 command -v docker >/dev/null || die "docker is required"
 command -v jq >/dev/null || die "jq is required"
 command -v curl >/dev/null || die "curl is required"
@@ -78,14 +84,21 @@ cleanup() {
   local status=$?
   if [[ "${KEEP:-0}" == 1 && $status == 0 ]]; then
     printf '\nKEEP=1: services and dependencies keep running (pids in %s/pids). Stop: make demo-p1-down\n' "$WORK"
+    [[ "$CHAIN_MODE" != fisco ]] || info "The temporary FISCO chain is still running"
     for pid in "${PIDS[@]}"; do kill -0 "$pid" 2>/dev/null && echo "$pid $(start_time "$pid")"; done > "$WORK/pids"
     return
   fi
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  local chain_status=0
+  down_demo_chain || chain_status=$?
   "${COMPOSE[@]}" --env-file "$WORK/secrets.env" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -f "$WORK/secrets.env"
   [[ $status == 0 ]] || printf 'Logs are in %s\n' "$WORK" >&2
+  if (( chain_status != 0 )); then
+    printf 'FISCO cleanup failed, retry make demo-p1-down\n' >&2
+    (( status != 0 )) || exit "$chain_status"
+  fi
 }
 
 trap cleanup EXIT
@@ -142,8 +155,10 @@ info "all healthy; Kafka topics ($IOT_ENV.trustscf.iot.telemetry, $IOT_ENV.trust
 # ---------------------------------------------------------------------------------------------- services
 start_service() { # name port extra-env...
   local name=$1 port=$2; shift 2
+  local jvm=()
+  [[ "$name" != ledger ]] || jvm=("${LEDGER_JVM[@]}")
   env SERVER_PORT="$port" SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT=16379 "$@" \
-    "$JAVA25" -Xmx384m -jar "$(jar_of "services/$name")" > "$WORK/$name.log" 2>&1 &
+    "$JAVA25" -Xmx384m "${jvm[@]}" -jar "$(jar_of "services/$name")" > "$WORK/$name.log" 2>&1 &
   PIDS+=($!)
 }
 wait_ready() { # name port
@@ -158,10 +173,11 @@ mysql_env() { # database password
     SPRING_DATASOURCE_PASSWORD="$2"
 }
 
-say "2. Services: ledger (in-memory chain) and iot-ingest"
+start_demo_chain
+say "2. Services: ledger ($CHAIN_MODE chain) and iot-ingest"
 # shellcheck disable=SC2046
 start_service ledger $PORT_LEDGER $(mysql_env trustscf_ledger "$DEMO_MYSQL_LEDGER_PASSWORD") \
-  TRUSTSCF_LEDGER_CHAIN_MODE=IN_MEMORY
+  "${LEDGER_ENV[@]}"
 start_service iot-ingest $PORT_INGEST TRUSTSCF_ENV=$IOT_ENV SPRING_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092 \
   TRUSTSCF_IOT_MQTT_HOST=127.0.0.1 TRUSTSCF_IOT_MQTT_PORT=11883
 INGEST_PID=${PIDS[-1]}
@@ -256,7 +272,9 @@ start_service reconcile $PORT_RECONCILE $(mysql_env trustscf_reconcile "$DEMO_MY
 wait_ready scf-core $PORT_SCF
 wait_ready reconcile $PORT_RECONCILE
 
-"$JAVA25" -Dstdout.encoding=UTF-8 -jar "$(jar_of tools/demo)" --batch "$BATCH" --iot-env $IOT_ENV \
+ledger_wait=()
+[[ "$CHAIN_MODE" != fisco ]] || ledger_wait=(--ledger-wait "${FISCO_LEDGER_WAIT:-PT180S}")
+"$JAVA25" -Dstdout.encoding=UTF-8 -jar "$(jar_of tools/demo)" "${ledger_wait[@]}" --batch "$BATCH" --iot-env $IOT_ENV \
   --scf-url "http://127.0.0.1:$PORT_SCF" --reconcile-url "http://127.0.0.1:$PORT_RECONCILE" --ledger-url "$LEDGER_URL" \
   || die "business steps failed"
 
@@ -283,5 +301,6 @@ sed 's/^/       /' <<<"$VERIFY"
 [[ $CODE == 1 ]] || die "tampered window should fail with MISMATCH (exit 1), got exit $CODE"
 info "[E1] iot-batch-verify: MISMATCH (exit 1). The chain still holds the original root, so the edit is detected"
 
+report_demo_chain
 say "Done: device readings -> Merkle roots on chain -> receivable -> financing -> settlement -> reconciliation,
    and both tampering attempts were caught."

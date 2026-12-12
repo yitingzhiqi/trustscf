@@ -56,6 +56,18 @@
     </dependency>
 
     <dependency>
+      <groupId>org.fisco-bcos.java-sdk</groupId>
+      <artifactId>fisco-bcos-java-sdk</artifactId>
+      <version>3.8.0</version>
+      <exclusions>
+        <exclusion>
+          <groupId>org.projectlombok</groupId>
+          <artifactId>lombok</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
@@ -63,6 +75,19 @@
   </dependencies>
 
   <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <!-- The ledger adapter and its integration tests use these same reviewed artifacts. -->
+      <resource>
+        <directory>${project.basedir}/../../services/ledger/src/main/resources</directory>
+        <includes>
+          <include>contracts/TrustLedger.abi</include>
+          <include>contracts/TrustLedger.bin</include>
+        </includes>
+      </resource>
+    </resources>
     <plugins>
       <!-- Self-contained jar, run by run-p1-demo.sh (make demo-p1) and, with first argument "p2", by run-p2-demo.sh (make demo-p2). -->
       <plugin>

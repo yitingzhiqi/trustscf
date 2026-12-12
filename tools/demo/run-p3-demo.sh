@@ -6,6 +6,7 @@
 # verification. See docs/demo/p3.md.
 #
 #   make demo-p3                 # build, start throwaway dependencies and services, run, tear down
+#   CHAIN=fisco make demo-p3   # start a temporary FISCO BCOS node
 #   KEEP=1 make demo-p3          # leave everything running afterwards (stop with: make demo-p3-down)
 #   SKIP_BUILD=1 make demo-p3    # reuse the jars of the previous build
 #
@@ -17,7 +18,6 @@
 #
 # Secrets (MySQL, S3, ClickHouse, Elasticsearch, Milvus) are random per run, kept in a 600 file under the work
 # directory and never printed. The model key reaches knowledge and risk-agent through their environment only.
-# The chain is the ledger's in-memory chain.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -43,6 +43,9 @@ say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
 die() { printf 'DEMO FAILED: %s\n' "$*" >&2; exit 1; }
 
+# shellcheck source=tools/demo/fisco/demo-chain.sh
+. "$DEMO/fisco/demo-chain.sh"
+
 # ---------------------------------------------------------------------------------------------- teardown
 down_env() {
   if [[ -f "$WORK/secrets.env" ]]; then echo "$WORK/secrets.env"; return; fi
@@ -60,12 +63,15 @@ if [[ "${1:-}" == down ]]; then
     done < "$WORK/pids"
   fi
   rm -f "$WORK/pids"
+  chain_status=0
+  down_demo_chain || chain_status=$?
   "${COMPOSE[@]}" --env-file "$(down_env)" down -v --remove-orphans
   rm -f "$WORK/secrets.env"
-  exit 0
+  exit "$chain_status"
 fi
 
 # ---------------------------------------------------------------------------------------------- checks
+check_demo_chain
 command -v docker >/dev/null || die "docker is required"
 command -v jq >/dev/null || die "jq is required"
 command -v curl >/dev/null || die "curl is required"
@@ -84,14 +90,21 @@ cleanup() {
   local status=$?
   if [[ "${KEEP:-0}" == 1 && $status == 0 ]]; then
     printf '\nKEEP=1: services and dependencies keep running (pids in %s/pids). Stop: make demo-p3-down\n' "$WORK"
+    [[ "$CHAIN_MODE" != fisco ]] || info "The temporary FISCO chain is still running"
     for pid in "${PIDS[@]}"; do kill -0 "$pid" 2>/dev/null && echo "$pid $(start_time "$pid")"; done > "$WORK/pids"
     return
   fi
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  local chain_status=0
+  down_demo_chain || chain_status=$?
   "${COMPOSE[@]}" --env-file "$WORK/secrets.env" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -f "$WORK/secrets.env"
   [[ $status == 0 ]] || printf 'Logs are in %s\n' "$WORK" >&2
+  if (( chain_status != 0 )); then
+    printf 'FISCO cleanup failed, retry make demo-p3-down\n' >&2
+    (( status != 0 )) || exit "$chain_status"
+  fi
 }
 trap cleanup EXIT
 
@@ -150,8 +163,10 @@ info "[0] iot_query_ro: SELECT on iot_batch_anchor only; reading iot_telemetry_r
 # ---------------------------------------------------------------------------------------------- services
 start_service() { # name port extra-env...
   local name=$1 port=$2; shift 2
+  local jvm=()
+  [[ "$name" != ledger ]] || jvm=("${LEDGER_JVM[@]}")
   env SERVER_PORT="$port" SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT=36379 "$@" \
-    "$JAVA25" -Xmx384m -jar "$(jar_of "services/$name")" > "$WORK/$name.log" 2>&1 &
+    "$JAVA25" -Xmx384m "${jvm[@]}" -jar "$(jar_of "services/$name")" > "$WORK/$name.log" 2>&1 &
   PIDS+=($!)
 }
 wait_ready() { # name port
@@ -166,10 +181,11 @@ mysql_env() { # database password
     SPRING_DATASOURCE_PASSWORD="$2"
 }
 
-say "2. Services: ledger (in-memory chain), iot-ingest (with the read-only query), knowledge"
+start_demo_chain
+say "2. Services: ledger ($CHAIN_MODE chain), iot-ingest (with the read-only query), knowledge"
 # shellcheck disable=SC2046
 start_service ledger $PORT_LEDGER $(mysql_env trustscf_ledger "$DEMO_MYSQL_LEDGER_PASSWORD") \
-  TRUSTSCF_LEDGER_CHAIN_MODE=IN_MEMORY
+  "${LEDGER_ENV[@]}"
 start_service iot-ingest $PORT_INGEST TRUSTSCF_ENV=$IOT_ENV SPRING_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:39092 \
   TRUSTSCF_IOT_MQTT_HOST=127.0.0.1 TRUSTSCF_IOT_MQTT_PORT=31883 \
   TRUSTSCF_IOT_QUERY_CLICKHOUSE_URL=http://127.0.0.1:38123 TRUSTSCF_IOT_QUERY_CLICKHOUSE_PASSWORD="$DEMO_CLICKHOUSE_IOT_QUERY_PASSWORD"
@@ -271,6 +287,7 @@ SQL
 info "ra_agent_run.answer edited in MySQL; the summary hash and the chain are untouched"
 driver --phase tampered || die "tampering steps failed"
 
+report_demo_chain
 say "Done: two shipments anchored -> agent advice with verified evidence -> a person decided each financing,
    wrong callers and a stale proposal were refused, a planted instruction was flagged, and an edited audit
    record failed verification against the chain."

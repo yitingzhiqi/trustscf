@@ -1,5 +1,6 @@
 package io.github.yitingzhiqi.trustscf.demo;
 
+import io.github.yitingzhiqi.trustscf.demo.fisco.FiscoTool;
 import io.github.yitingzhiqi.trustscf.p1demo.P1Demo;
 import io.github.yitingzhiqi.trustscf.p2demo.P2Demo;
 import io.github.yitingzhiqi.trustscf.p3demo.P3Demo;
@@ -22,6 +23,8 @@ public final class DemoMain {
             P3Demo.main(Arrays.copyOfRange(args, 1, args.length));
         } else if (args.length > 0 && "p4".equals(args[0])) {
             P4Demo.main(Arrays.copyOfRange(args, 1, args.length));
+        } else if (args.length > 0 && args[0].startsWith("fisco-")) {
+            FiscoTool.main(args);
         } else {
             P1Demo.main(args);
         }

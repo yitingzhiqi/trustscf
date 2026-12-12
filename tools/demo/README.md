@@ -68,6 +68,31 @@ Tests: `./mvnw -pl tools/demo -am verify` also covers the P3 driver (options; ev
 of the five services, and the failures: approving the warm batch, obeying the planted text, a proposal that skips
 the person, an edit that still verifies).
 
+## Temporary FISCO BCOS chain (T110)
+
+Run `CHAIN=fisco make demo-p1`, `CHAIN=fisco make demo-p2`, or `CHAIN=fisco make demo-p3`
+on a cloud session or a remote demo host. GNU Make passes `CHAIN` from the environment or the
+command line to each launcher. The default is `memory`. The FISCO demos share the loopback P2P
+port 30330 and SDK RPC port 30220. Run one at a time.
+
+To verify only the temporary node with Docker, JDK 25, OpenSSL, and GitHub access:
+
+```bash
+./mvnw -pl tools/demo -am package -DskipTests
+tools/demo/fisco/chain.sh up target/demo-fisco-smoke
+tools/demo/fisco/chain.sh down target/demo-fisco-smoke
+```
+
+`chain.sh up` checks the pinned FISCO BCOS 3.12.1 build script's SHA-256, generates local TLS
+material and a PKCS#8 administrator key, starts the official image, waits for RPC to return a
+block height and deploys TrustLedger using the ledger module's ABI and bytecode. The readiness
+timeout is `FISCO_READY_TIMEOUT` seconds (default 120). If the Docker Hub pull fails, the
+launcher prints commands to pull the same tag from the mirror and tag it locally.
+
+The private chain directory is inside `target/`. `chain.sh down` removes the labelled node
+container and the chain directory. The demo launchers do this automatically. A successful
+`KEEP=1` run preserves the node until `make demo-pN-down`.
+
 ## P4 gateway demo (T408)
 
 From a cloud session or remote host, run `make demo-p4` with JDK 25, Docker Compose,

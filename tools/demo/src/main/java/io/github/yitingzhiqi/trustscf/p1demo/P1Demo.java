@@ -1,5 +1,7 @@
 package io.github.yitingzhiqi.trustscf.p1demo;
 
+import io.github.yitingzhiqi.trustscf.demo.fisco.ChainMode;
+import io.github.yitingzhiqi.trustscf.demo.fisco.FiscoReceipts;
 import io.github.yitingzhiqi.trustscf.reconcile.api.DocumentHashing;
 import io.github.yitingzhiqi.trustscf.reconcile.api.ReconDocument;
 import java.io.PrintStream;
@@ -49,17 +51,25 @@ public final class P1Demo {
     private final DemoConfig config;
     private final Api api;
     private final PrintStream out;
+    private final ChainMode chainMode;
 
     P1Demo(DemoConfig config, Api api, PrintStream out) {
+        this(config, api, out, ChainMode.MEMORY);
+    }
+
+    P1Demo(DemoConfig config, Api api, PrintStream out, ChainMode chainMode) {
         this.config = config;
         this.api = api;
         this.out = out;
+        this.chainMode = chainMode;
     }
 
     public static void main(String[] args) {
         DemoConfig config;
+        ChainMode chainMode;
         try {
             config = DemoConfig.parse(args, System.getenv());
+            chainMode = ChainMode.parse(System.getenv("CHAIN"));
         } catch (IllegalArgumentException e) {
             boolean help = "help".equals(e.getMessage());
             if (!help) {
@@ -70,7 +80,7 @@ public final class P1Demo {
             return;
         }
         try {
-            new P1Demo(config, new Api(), System.out).run();
+            new P1Demo(config, new Api(), System.out, chainMode).run();
         } catch (Api.DemoException e) {
             System.err.println("DEMO FAILED: " + e.getMessage());
             System.exit(1);
@@ -315,6 +325,9 @@ public final class P1Demo {
             }
         }
         rows.sort(java.util.Comparator.comparingLong(m -> m.path("messageId").asLong()));
+        if (chainMode == ChainMode.FISCO) {
+            FiscoReceipts.verify(rows);
+        }
         for (JsonNode m : rows) {
             String what = "STATE_CHANGE".equals(m.path("kind").asString())
                     ? m.path("from").asString() + "->" + m.path("to").asString()
@@ -326,7 +339,7 @@ public final class P1Demo {
     }
 
     private JsonNode succeeded() {
-        return api.get(ledger("/api/ledger/internal/messages?status=SUCCEEDED&limit=500"), OK).body();
+        return api.get(ledger(FiscoReceipts.SUCCEEDED_MESSAGES), OK).body();
     }
 
     // ------------------------------------------------------------------ helpers

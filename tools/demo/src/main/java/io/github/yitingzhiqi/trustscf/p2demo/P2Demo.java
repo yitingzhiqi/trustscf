@@ -1,11 +1,14 @@
 package io.github.yitingzhiqi.trustscf.p2demo;
 
+import io.github.yitingzhiqi.trustscf.demo.fisco.ChainMode;
+import io.github.yitingzhiqi.trustscf.demo.fisco.FiscoReceipts;
 import io.github.yitingzhiqi.trustscf.p1demo.Api;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,19 +39,27 @@ public final class P2Demo {
     private final Story story;
     private final Api api;
     private final PrintStream out;
+    private final ChainMode chainMode;
 
     P2Demo(P2Config config, Story story, Api api, PrintStream out) {
+        this(config, story, api, out, ChainMode.MEMORY);
+    }
+
+    P2Demo(P2Config config, Story story, Api api, PrintStream out, ChainMode chainMode) {
         this.config = config;
         this.story = story;
         this.api = api;
         this.out = out;
+        this.chainMode = chainMode;
     }
 
     public static void main(String[] args) {
         P2Config config;
+        ChainMode chainMode;
         Story story;
         try {
             config = P2Config.parse(args);
+            chainMode = ChainMode.parse(System.getenv("CHAIN"));
             story = Story.from(Api.JSON.readTree(Files.readString(config.manifest())));
         } catch (IllegalArgumentException | IOException e) {
             boolean help = "help".equals(e.getMessage());
@@ -60,7 +71,7 @@ public final class P2Demo {
             return;
         }
         try {
-            new P2Demo(config, story, new Api(), System.out).run();
+            new P2Demo(config, story, new Api(), System.out, chainMode).run();
         } catch (Api.DemoException e) {
             System.err.println("DEMO FAILED: " + e.getMessage());
             System.exit(1);
@@ -112,18 +123,28 @@ public final class P2Demo {
                         + " (status " + v[0].path("status").asString() + ")");
             }
         }
-        for (JsonNode m : api.get(ledger("/api/ledger/internal/messages?status=SUCCEEDED&limit=500"), OK).body()) {
+        JsonNode receipts = api.get(ledger(FiscoReceipts.SUCCEEDED_MESSAGES), OK).body();
+        for (JsonNode m : receipts) {
             tx.put(m.path("businessKey").asString(), m.path("txHash").asString(""));
         }
+        List<JsonNode> fiscoReceipts = new ArrayList<>();
         for (Story.Doc d : story.documents()) {
             JsonNode version = api.get(doc(d, ""), OK).body();
             JsonNode index = api.get(doc(d, "/index"), OK).body();
             String anchor = version.path("anchorKey").asString();
             String chunks = "INDEXED".equals(index.path("status").asString())
                     ? index.path("chunks").asInt() + " chunks" : index.path("status").asString().toLowerCase();
+            String transaction = shorten(tx.getOrDefault(anchor, ""), 18);
+            if (chainMode == ChainMode.FISCO) {
+                JsonNode receipt = FiscoReceipts.requireReceipt(receipts, anchor, version.path("contentHash").asString());
+                fiscoReceipts.add(receipt);
+                transaction = receipt.path("txHash").asString("") + " block " + receipt.path("blockNumber").asString();
+            }
             out.printf("  [A1] %-30s %-8s sha256 %s  %s tx %s  %s%n", d.key(), d.type(),
-                    shorten(version.path("contentHash").asString(), 12), anchor,
-                    shorten(tx.getOrDefault(anchor, ""), 18), chunks);
+                    shorten(version.path("contentHash").asString(), 12), anchor, transaction, chunks);
+        }
+        if (chainMode == ChainMode.FISCO) {
+            FiscoReceipts.verify(fiscoReceipts);
         }
         step("A2", "verification", story.documents().size() + " versions re-hashed from S3: MATCH with the chain; "
                 + latest.size() + " latest versions searchable (older ones superseded, ADR-0016)");
