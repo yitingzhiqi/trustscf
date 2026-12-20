@@ -1,6 +1,6 @@
 # ADR-0031 演示前端选型
 
-- 状态：已决定（待人评审 PR 后生效）
+- 状态：已决定
 - 日期：2026-12-20
 - 关联任务：[T601](../tasks/T601.md)（[Issue #97](https://github.com/yitingzhiqi/trustscf/issues/97)）
 
