@@ -3,7 +3,8 @@
 Browser demo of the cold-chain story (P6). Vue 3 + Vite + TypeScript + Element Plus, see
 [ADR-0031](../docs/adr/0031-web-demo-frontend.md). T601 is the skeleton: role-button login,
 routing, the API client and one connectivity check. T602 adds the device page (设备与上链) and the
-receivable page (应收与融资); the other story pages arrive in T603–T604.
+receivable page (应收与融资); T603 the reconciliation page (四方对账) and the document Q&A page (文档问答);
+the rest arrive in T604.
 
 ## Pages
 
@@ -11,6 +12,8 @@ receivable page (应收与融资); the other story pages arrive in T603–T604.
 |---|---|---|
 | 设备与上链 `/iot` | Temperature per anchored window (average line, min–max band, 2–8 °C range), the window table, 「校验原文」 per window (recomputes the Merkle root from the original in S3 and compares it with the chain), the window's ledger history | `GET /api/iot/batches/{batch}/windows`, `GET .../windows/{window}/verification`, `GET /api/ledger/history/{key}` |
 | 应收与融资 `/financing` | The P1 stage B story as steps: order, ship, receive, confirm, apply, approve, prepare the payout, operator confirmation, settle. Each step names the party that acts and offers a one-click role switch; 「仍以当前身份尝试」 shows the 403 the wrong party gets. Each command carries an `Idempotency-Key`, reused only when the outcome is unknown (network error, 5xx). The operator step has no button: the internal confirmation is never forwarded by the gateway, so the page shows the command an operator runs inside the network and a refresh button | `/api/scf/orders/**`, `/api/scf/receivables/**`, `/api/ledger/history/{key}` |
+| 四方对账 `/reconcile` | The batch's documents as an order × (order, receipt, invoice, payment) grid, linked the way the reconciler links them (receipts and invoices by order number, payments by invoice number, the rest in a 未关联 row). Cells holding a document of a finding are red, cells a `MISSING_*` finding expects are outlined, the selected finding's documents are framed and their ledger history shown. Each finding can be arbitrated against the chain (TAMPERED / AUTHENTIC / UNDECIDABLE, MATCH or MISMATCH per document). 「重新对账」 is safe to repeat: the same input returns the stored run | `GET /api/reconcile/batches/{b}/documents`, `GET .../runs/latest`, `POST .../runs`, `GET /api/reconcile/discrepancies/{id}/arbitration` |
+| 文档问答 `/knowledge` | Ask about contracts and policies; `[n]` in the answer opens the original with the passage marked at its offsets, and 「核验原文」 re-hashes it against the chain. Citations are laid out side by side per document, refusals say why, warnings (a tampered original, ...) and degraded search steps are listed. The search debug panel (vector and BM25 ranks, RRF, rerank scores) runs one extra search only when opened | `POST /api/knowledge/answer`, `POST /api/knowledge/search` (`debug: true`), `GET /api/knowledge/documents/{id}/versions/{v}/content`, `.../verification` |
 
 The story state (ids and the records scf-core returned, never a token) is kept in `sessionStorage`
 under `trustscf.financing-flow`; 「重新开始」 clears it.

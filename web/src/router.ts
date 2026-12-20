@@ -15,6 +15,8 @@ export const STORY_PAGES = [
 const PAGE_VIEWS: Partial<Record<(typeof STORY_PAGES)[number]['name'], () => Promise<unknown>>> = {
   iot: () => import('./views/IotView.vue'),
   financing: () => import('./views/FinancingView.vue'),
+  reconcile: () => import('./views/ReconcileView.vue'),
+  knowledge: () => import('./views/KnowledgeView.vue'),
 }
 
 export const routes: RouteRecordRaw[] = [

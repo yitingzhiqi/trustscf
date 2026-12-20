@@ -35,6 +35,14 @@ describe('ApiClient.request', () => {
       expect(fetch).not.toHaveBeenCalled()
     })
 
+  it('returns originals as text and asks for text', async () => {
+    const fetch = respond(200, '# 合同\n第一条', { 'Content-Type': 'text/markdown;charset=UTF-8' })
+    const api = createApiClient({ token: () => 'tok', onUnauthorized: vi.fn(), fetch })
+    await expect(api.request('/api/knowledge/documents/d/versions/1/content', { responseType: 'text' }))
+      .resolves.toBe('# 合同\n第一条')
+    expect((fetch.mock.calls[0]![1]!.headers as Record<string, string>).Accept).toBe('text/markdown, text/plain')
+  })
+
   it('turns a problem+json error into ApiError with code and requestId', async () => {
     const fetch = respond(503, '{"type":"about:blank","title":"Service Unavailable","status":503,'
       + '"detail":"A dependency is unavailable","code":"COMMON.DEPENDENCY_UNAVAILABLE","requestId":"req-1"}',
