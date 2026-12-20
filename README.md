@@ -2,11 +2,26 @@
 
 **Trusted supply-chain finance platform with AI.** A Java microservices project that combines IoT data ingestion, consortium-chain anchoring, and AI applications (RAG, risk Agent, LLM gateway). Built as a portfolio project with synthetic data only.
 
-> Status: **P1–P5 delivered**: four end-to-end demos (IoT anchoring and receivable financing, document Q&A, risk Agent, LLM gateway), load tests, observability and a run guide. Build: Maven on JDK 25, versions fixed in [ADR-001](docs/adr/0001-build-tool-and-version-matrix.md).
+> Status: **P1–P6 delivered**: four end-to-end demos (IoT anchoring and receivable financing, document Q&A, risk Agent, LLM gateway), load tests, observability, a run guide and a browser demo (Vue 3, [`web/`](web/README.md)). Build: Maven on JDK 25, versions fixed in [ADR-001](docs/adr/0001-build-tool-and-version-matrix.md).
 
 [![TrustSCF demo video (8:39, Chinese narration and subtitles)](docs/demo/video-cover.jpg)](https://www.youtube.com/watch?v=3yjYNl03ero)
 
-Demo video (8:39, Chinese, AI narration): <https://www.youtube.com/watch?v=3yjYNl03ero>
+Demo video, command line (8:39, Chinese, AI narration): <https://www.youtube.com/watch?v=3yjYNl03ero>
+
+## Browser demo
+
+Browser demo video (5:13, Chinese, AI narration): <https://www.youtube.com/watch?v=HVVjD4-uU7Y>
+
+`make demo-web` starts the backend, gateway-edge and the pages in a throwaway cloud session; the whole story then runs in the browser ([guide](docs/demo/web.md)). Screens from one run (synthetic data, real Qwen answers):
+
+| | |
+|---|---|
+| ![Overview: all seven stages of one shipment done](docs/demo/web-overview.jpg) | ![Receivable and financing: every step by the right party, settled](docs/demo/web-financing.jpg) |
+| Overview: one shipment from shipping to reconciliation | Receivable and financing, each step by its own party |
+| ![Risk Agent: advice with checked evidence, the funder decides](docs/demo/web-risk-agent.jpg) | ![IoT: original readings re-hashed and matched with the chain](docs/demo/web-iot.jpg) |
+| Risk Agent advises; only the funder's confirmation approves | Device readings re-hashed from storage and matched on chain |
+| ![Four-party reconciliation: flagged cells](docs/demo/web-reconcile.jpg) | ![Document Q&A: contract and policy disagree, both cited](docs/demo/web-knowledge.jpg) |
+| Four-party reconciliation with every kind of discrepancy | Document Q&A: conflicting sources cited side by side |
 
 [中文说明](#中文说明)
 
@@ -97,11 +112,11 @@ Never commit secrets. Connection settings live in `.env` (ignored by Git); only 
 
 TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 IoT 数据采集、联盟链存证，以及 RAG、风控 Agent 与 LLM 网关等 AI 应用。本项目为求职作品集，全部使用合成数据。
 
-当前阶段：P1–P5 已交付，包括四场端到端演示（IoT 存证与应收融资、文档问答、风控 Agent、LLM 网关）、压测、可观测性和运行指南。构建用 JDK 25 + Maven，版本矩阵见 ADR-001，常用命令见上方 Quick start。
+当前阶段：P1–P6 已交付，包括四场端到端演示（IoT 存证与应收融资、文档问答、风控 Agent、LLM 网关）、压测、可观测性、运行指南和浏览器演示页（Vue 3，`web/`）。构建用 JDK 25 + Maven，版本矩阵见 ADR-001，常用命令见上方 Quick start。
 
-演示视频（8 分 39 秒，中文 AI 配音与字幕）：<https://www.youtube.com/watch?v=3yjYNl03ero>
+演示视频（中文 AI 配音与字幕）：命令行版 8 分 39 秒 <https://www.youtube.com/watch?v=3yjYNl03ero>；网页版 5 分 13 秒 <https://www.youtube.com/watch?v=HVVjD4-uU7Y>
 
-部署、验证与演示见[运行指南](docs/guide.md)。
+部署、验证与演示见[运行指南](docs/guide.md)。浏览器演示：`make demo-web` 在云端临时会话起好后端、网关与网页，整条故事在浏览器里走完，截图见上方 Browser demo，说明见 [docs/demo/web.md](docs/demo/web.md)。
 
 ### 演示故事
 
