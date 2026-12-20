@@ -154,6 +154,28 @@ describe('ReconcileView', () => {
     expect(wrapper.get('[data-test="no-discrepancy"]').text()).toContain('全部对上')
   })
 
+  it('offers no rerun while another batch is being queried', async () => {
+    let finishQuery!: (v: unknown) => void
+    const { api, request } = fakeApi((path) => {
+      if (path.startsWith('/api/reconcile/batches/BATCH-00009/documents')) return new Promise((resolve) => { finishQuery = resolve })
+      if (path.startsWith('/api/reconcile/batches/BATCH-00009/runs/latest')) return null
+      if (path.endsWith('/documents')) return [order, receipt, invoiceV1, payment, invoiceV2]
+      if (path.endsWith('/runs/latest')) return conflictRun
+      return undefined
+    })
+    const wrapper = await mountPage(ReconcileView, api)
+    await wrapper.get('[data-test="batch-no"]').setValue('BATCH-00009')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-test="run"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="run"]').trigger('click')
+    await flushPromises()
+    expect(request.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false)
+    finishQuery([])
+    await flushPromises()
+    expect(wrapper.find('[data-test="empty"]').exists()).toBe(true)
+  })
+
   it('shows an empty batch and a never-reconciled batch without errors', async () => {
     const notFound = new ApiError({ status: 404, title: 'Not Found' })
     const { api } = fakeApi(() => notFound)

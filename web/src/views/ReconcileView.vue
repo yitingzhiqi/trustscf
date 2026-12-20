@@ -80,6 +80,8 @@ async function load() {
 }
 
 async function reconcileNow() {
+  // While a query is pending, the batch shown is about to be replaced: a rerun now would belong to neither.
+  if (loading.value || !loadedBatch.value) return
   const v = view
   running.value = true
   problem.value = null
@@ -184,7 +186,7 @@ void load()
         </el-button>
         <el-button
           data-test="run"
-          :disabled="!loadedBatch || documents.length === 0"
+          :disabled="loading || !loadedBatch || documents.length === 0"
           :loading="running"
           @click="reconcileNow"
         >
