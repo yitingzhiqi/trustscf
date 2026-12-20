@@ -56,6 +56,12 @@ trustscf:
       ledger:
         path: /api/ledger/**
         uri: ${LEDGER_URI:http://ledger:8080}
+      # Batch temperature windows for the web demo (T602). GET only: iot-ingest also serves device key
+      # registration (PUT /api/iot/devices/...), which must stay internal.
+      iot-ingest:
+        path: /api/iot/batches/**
+        uri: ${IOT_INGEST_URI:http://iot-ingest:8080}
+        methods: [GET]
       # Funders ask for reviews and confirm proposals here (T303); risk-agent checks the FUNDER role itself.
       risk-agent:
         path: /api/risk-agent/**

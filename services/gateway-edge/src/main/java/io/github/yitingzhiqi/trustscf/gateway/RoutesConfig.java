@@ -7,11 +7,12 @@ import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 
 /**
  * Public routes and the per-caller rate limit. Each entry of {@code trustscf.gateway.routes}
  * becomes one route; the path is forwarded unchanged, so a service owns its public prefix
- * (for example scf-core serves {@code /api/scf/**}).
+ * (for example scf-core serves {@code /api/scf/**}). A route may be limited to some HTTP methods.
  */
 @Configuration(proxyBeanMethods = false)
 class RoutesConfig {
@@ -20,8 +21,9 @@ class RoutesConfig {
     RouteLocator publicRoutes(RouteLocatorBuilder builder, GatewayEdgeProperties properties,
             RateLimiter<?> rateLimiter, KeyResolver callerKeyResolver) {
         var routes = builder.routes();
-        properties.routes().forEach((id, route) -> routes.route(id, spec -> spec
-                .path(route.path())
+        properties.routes().forEach((id, route) -> routes.route(id, spec -> (route.methods().isEmpty()
+                ? spec.path(route.path())
+                : spec.path(route.path()).and().method(route.methods().toArray(HttpMethod[]::new)))
                 .filters(f -> f.requestRateLimiter(c -> c
                         .setRateLimiter(rateLimiter)
                         .setKeyResolver(callerKeyResolver)

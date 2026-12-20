@@ -6,6 +6,19 @@ event ID, then waits for Kafka to confirm the write. Rejected and duplicate
 readings are acknowledged. An in-progress claim or a failed write is retried
 in the same lane. Kafka records are keyed by device ID.
 
+## Read-only query API
+
+Both endpoints are GET only. gateway-edge forwards `/api/iot/batches/**` for GET and nothing else (T602,
+ADR-0010), so device key registration stays internal.
+
+| Endpoint | Answer |
+| --- | --- |
+| `GET /api/iot/batches/{batchId}/windows` | Aggregated, anchored windows of a batch from ClickHouse (T302). Needs `TRUSTSCF_IOT_QUERY_CLICKHOUSE_URL`. |
+| `GET /api/iot/batches/{batchId}/windows/{window}/verification` | Recomputes the window's Merkle root from its original in S3 and compares it with the ledger (T602): `MATCH`, `MISMATCH`, `NOT_ANCHORED` or `OBJECT_MISSING`. Also needs `TRUSTSCF_IOT_VERIFY_LEDGER_URL` and `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` (optionally `S3_REGION`, `S3_BUCKET`). See [docs/iot/merkle-batches.md](../../docs/iot/merkle-batches.md#51-经-api-校验t602). |
+
+Without these settings ingestion works as before and the query answers 503. Give iot-ingest an S3 key that
+can only read the IoT bucket.
+
 ## MQTT concurrency
 
 | Spring property | Default | Valid values |

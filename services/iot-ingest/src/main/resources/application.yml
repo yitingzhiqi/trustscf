@@ -37,6 +37,16 @@ trustscf:
       database: ${TRUSTSCF_IOT_QUERY_CLICKHOUSE_DATABASE:trustscf}
       username: ${TRUSTSCF_IOT_QUERY_CLICKHOUSE_USER:iot_query_ro}
       password: ${TRUSTSCF_IOT_QUERY_CLICKHOUSE_PASSWORD:}
+    # Window verification (T602): recompute a window's Merkle root from its original in S3 and ask the ledger.
+    # Optional; without these GET /api/iot/batches/{id}/windows/{window}/verification answers 503.
+    # Give iot-ingest an S3 key that may only read the IoT bucket.
+    verify:
+      ledger-url: ${TRUSTSCF_IOT_VERIFY_LEDGER_URL:}
+      s3-endpoint: ${S3_ENDPOINT:}
+      s3-region: ${S3_REGION:us-east-1}
+      bucket: ${S3_BUCKET:trustscf-iot}
+      access-key: ${S3_ACCESS_KEY:}
+      secret-key: ${S3_SECRET_KEY:}
     mqtt:
       # MQTT client ids are broker-wide: env prefix so dev and CI sharing one EMQX (even on one
       # host) never take over each other's session; the host part stays stable per instance.
