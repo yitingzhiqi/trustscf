@@ -59,3 +59,24 @@ make demo-env-verify-clean   # 可选：核对没有残留
 - `a web demo seems to be running already`：上次没清理，先 `make demo-web-down`。
 - 风控评估超时：risk-agent 同步调用千问，偶尔超过一分钟；冒烟测试给了 5 分钟。看 `target/demo-web/risk-agent.log`。
 - 日志：每个服务在 `target/demo-web/<服务>.log`，网关 `gateway-edge.log`，网页 `web-build.log`、`web-preview.log`。
+
+## 静态演示版（T607）
+
+不起任何后端也能点的版本，用来放进作品集给人随手打开。页面与上面完全相同，只是 `vite build --mode static` 把接口调用换成回放：回放的是在本环境里用真实后端、真实千问录下的接口返回（`web/src/static/fixtures.json`），页面顶部一直显示「静态演示」说明。
+
+- 构建：`make web-static`，产物在 `web/dist-static`（相对路径、hash 路由，任何静态托管都能打开）。
+- 托管：`.github/workflows/static-demo-pages.yml` 在 `web/` 变更合并到 main 后发布到 GitHub Pages（仓库设置 Settings > Pages > Source 选 GitHub Actions，只需设一次）；同一份产物也可以发布成 Claude artifact。
+- 回放规则（`web/src/static/replay.ts`）：录音是一条时间线。改变故事状态的命令（scf-core 的各步、风控评估与资金方决定、运维确认）推动一个进度指针，读请求返回进度之前最后一次录到的结果，所以各页显示的都是访客当前走到的那一步；谁发的请求也算数，买方「仍以当前身份尝试」发货得到的就是录到的 403。放款确认单与风控建议的 `expiresAt` 按录制至今的时间顺延，回放时不会显示过期。
+- 运维复核：真实系统里这一步在内网用运维令牌执行，浏览器做不到；静态版在这一步多一个「模拟运维确认（静态演示）」按钮，回放录到的确认。
+- 限制：文档问答只能问三个示例问题，风控 Agent 只能评估录到的那笔融资和默认问题；没录到的请求显示「静态演示没有录制这个请求」。录制里没有篡改原文的场景（看演示视频）。
+
+重新录制（数据或页面改了之后）：
+
+```bash
+make demo-web
+TRUSTSCF_E2E_HAR=$PWD/target/demo-web/recording.jsonl make demo-web-smoke   # 冒烟测试之后再跑 e2e/static-tour.spec.ts 补点击
+node web/scripts/build-static-fixtures.mjs target/demo-web/recording.jsonl  # 去掉令牌，写 web/src/static/fixtures.json
+make demo-web-down
+```
+
+`recording.jsonl` 里有 15 分钟有效的演示令牌，留在 `target/` 不提交；`fixtures.json` 只记哪个角色发了什么，转换脚本会把令牌换掉，提交前再 `grep -c eyJ web/src/static/fixtures.json` 确认为 0。

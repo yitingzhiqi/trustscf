@@ -75,3 +75,13 @@ make web-dev
 Open http://localhost:5173, click 「买方 BUYER-0001」, then 「查询链上历史」 on the overview page. The
 card shows ledger's answer (`GET /api/ledger/history/{businessKey}`; `[]` for a key nothing was
 anchored under), not a 401. 「退出」 returns to the login page.
+
+## Static demo (T607)
+
+`make web-static` builds `web/dist-static`: the same pages, but every `/api` and `/auth` call is answered from a
+recording of the real backend (`src/static/fixtures.json`, replayed by `src/static/replay.ts`), routes use the hash
+and paths are relative, so any static host can serve it. A banner on every page says it is a static demo; the
+agent and the Q&A do not call the model, and only the recorded story and example questions work. The operator's
+payout confirmation gets a 「模拟运维确认（静态演示）」 button. GitHub Pages deployment:
+`.github/workflows/static-demo-pages.yml`. Recording again: [docs/demo/web.md](../docs/demo/web.md#静态演示版t607).
+`e2e/static.spec.ts` walks the story against `dist-static` with no backend (`TRUSTSCF_E2E_STATIC=1`).

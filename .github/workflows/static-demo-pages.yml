@@ -1,0 +1,49 @@
+# Publishes the static web demo (T607) to GitHub Pages: the pages replay answers recorded from the real backend,
+# so this needs no secret, no backend and no model key. Runs when web/ changes on main, or by hand.
+# One-time setting by the repository owner: Settings > Pages > Source: GitHub Actions.
+name: static-demo-pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/static-demo-pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: static-demo-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint && npm run typecheck && npm test
+      - run: npm run build:static
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist-static
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

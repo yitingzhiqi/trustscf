@@ -11,8 +11,11 @@ const proxy = {
   '/auth': { target: gateway, changeOrigin: true },
 }
 
-export default defineConfig({
+// `--mode static` (T607) builds the pages with the recorded answers instead of a gateway, under relative paths
+// and hash routes, into dist-static: any static host (an artifact, GitHub Pages) can serve it.
+export default defineConfig(({ mode }) => ({
   plugins: [vue()],
+  base: mode === 'static' ? './' : '/',
   server: {
     port: 5173,
     strictPort: true,
@@ -27,9 +30,10 @@ export default defineConfig({
   build: {
     // Element Plus is imported whole (no extra auto-import plugin, ADR-0031): about 1 MB, fine for a demo.
     chunkSizeWarningLimit: 1200,
+    outDir: mode === 'static' ? 'dist-static' : 'dist',
   },
   test: {
     environment: 'jsdom',
     include: ['tests/**/*.spec.ts'],
   },
-})
+}))

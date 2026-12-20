@@ -70,6 +70,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make obs-drill` / `make obs-down` | T502 上游故障演练，使用假上游，跑完清理容器、卷和网络（`KEEP=1` 保留）。在云端临时会话或远程主机运行，约需 6 GB 内存，见 `docs/observability/drill-T502.md` | T502 落地 |
 | `make demo-env` / `make demo-env-check` / `make demo-env-verify-clean` | 串行运行、检查并清理 P1–P4 演示，生成报告。健康检查与清理核对可单独运行，见 `docs/demo/env.md` | T503 落地 |
 | `make web-build` | 演示前端（`web/`，Node 26）：`npm ci`、ESLint、vue-tsc 类型检查、Vitest 单测、`vite build` 产出 `web/dist`；不需要 JDK，也不在 `make verify` 里 | T601 落地 |
+| `make web-static` | 静态演示版网页（T607）：同 `web-build` 的检查后 `vite build --mode static` 产出 `web/dist-static`，回放录制的真实接口返回，不连后端、不调模型，任何静态托管都能打开；重新录制见 `docs/demo/web.md` | T607 落地 |
 | `make web-dev` | 启动演示前端开发服务器（:5173），把 `/api`、`/auth` 代理到 `TRUSTSCF_GATEWAY_URL`（默认 `http://localhost:8080`）的 gateway-edge；登录要网关开 `GATEWAY_DEMO_LOGIN_ENABLED=true`，只在一次性环境开，见 `web/README.md` | T601 落地 |
 | `make demo-web` / `make demo-web-smoke` / `make demo-web-down` | 网页演示环境：一条命令起 demo-p3 的依赖与服务（不跑 P3 故事）、运维令牌、gateway-edge（演示登录，:38086）与构建好的网页（`vite preview`，`127.0.0.1:4173`），保留运行；`demo-web-smoke` 用 Playwright 在浏览器里走完整条故事（真实千问），`demo-web-down` 清理；不能与 demo-p3 同时开；云端会话或约 10 GB 空闲的远程主机，需 demo-p3 的全部条件加 Node 26，见 `docs/demo/web.md` | T605 落地 |
 | `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |

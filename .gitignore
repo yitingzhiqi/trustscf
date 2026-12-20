@@ -59,6 +59,7 @@ tools/observability/results/
 # T601 web demo (npm)
 web/node_modules/
 web/dist/
+web/dist-static/
 web/coverage/
 web/test-results/
 web/playwright-report/

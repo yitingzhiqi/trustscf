@@ -9,6 +9,7 @@ import {
   chainKeys, confirmationExpired, currentStep, emptyFlow, loadFlow, outcomeUnknown, PERSONA_LABEL, personaOf, saveFlow,
   STEPS, stepIndex, type FlowState, type PendingRequest, type StepId,
 } from '../financing/flow'
+import { staticBackend } from '../static/mode'
 import { useSessionStore } from '../stores/session'
 
 const api = useApi()
@@ -211,6 +212,13 @@ function restart() {
   replayNote.value = null
 }
 
+/** Static demo (T607): plays the operator's recorded confirmation, which in the real system never runs in a browser. */
+const replay = staticBackend()
+async function playOperator() {
+  replay?.confirmOperator()
+  await refresh()
+}
+
 const operatorCommand = computed(() => {
   const { receivable, financing, confirmation } = flow.value
   if (!receivable || !financing || !confirmation) return ''
@@ -366,6 +374,14 @@ if (flow.value.financing) void refresh()
               @click="refresh"
             >
               刷新融资状态
+            </el-button>
+            <el-button
+              v-if="replay && !expired"
+              data-test="static-operator"
+              :disabled="busy"
+              @click="playOperator"
+            >
+              模拟运维确认（静态演示）
             </el-button>
             <template v-if="expired">
               <el-button
