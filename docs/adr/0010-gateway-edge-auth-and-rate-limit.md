@@ -62,6 +62,19 @@
 - 开发令牌：`ROLES=BUYER services/gateway-edge/scripts/dev-token.sh BUYER-0001`。
 - 代价：改角色要重新签发令牌（有效期短，影响小）；HS256 密钥泄露的后果从「冒充任意调用方」扩大到「冒充任意调用方并自封任意角色」，密钥保管要求不变。
 
+## 补充：演示登录（T601，2026-12-20）
+
+背景：P6 演示网页（ADR-0031）要「点角色按钮即登录」。P1 起没有 IdP，令牌只能由 `dev-token.sh` 在命令行签发，演示时要复制粘贴。用户在「网关演示 profile 签发」与「手动粘贴令牌」中选了前者。
+
+- 新端点 `POST /auth/demo/token`，请求体 `{"persona":"BUYER"}`，不需要 `Authorization`。成功 200：`{"accessToken","tokenType":"Bearer","expiresIn":900,"callerId","roles"}`，带 `Cache-Control: no-store`。
+- 默认关闭：只有 `GATEWAY_DEMO_LOGIN_ENABLED=true`（`trustscf.gateway.demo-login.enabled`）时才注册签发 bean、路由，并在安全链里放行这条路径；关闭时它和其他未知路径一样被拒（401），不签发任何东西。开启时启动打 WARN：`demo login is enabled; never enable it outside a throwaway environment`。默认配置、`.env.example`、compose 文件都不打开它（T605 决定演示环境怎么开）。
+- 角色表是配置 `trustscf.gateway.demo-login.personas`（persona → `caller-id` + `roles`），默认 `BUYER → BUYER-0001 [BUYER]`、`SUPPLIER → SUPPLIER-0001 [SUPPLIER]`、`FUNDER → FUNDER-0001 [FUNDER]`，与演示数据的当事方 id 一致。浏览器只能选 persona 名，不能自己指定 `sub` 或 `roles`。启动时按本 ADR 的 `sub`、`roles` 规则校验配置，不合法拒绝启动。
+- 签发：同一把 `GATEWAY_JWT_SECRET`、同样的 `iss`/`aud`，HS256，带 `iat`、`exp`、`sub`、`roles`；有效期默认 15 分钟，配置超过 15 分钟拒绝启动。用 Spring Security 自带的 `NimbusJwtEncoder`，不加依赖。签出的令牌走与其他令牌完全相同的校验、限流和转发。
+- 失败：persona 未知、缺失、请求体不是 JSON 或 Content-Type 不对，一律 400 `COMMON.BAD_REQUEST`，不回显输入；其他方法 405 `COMMON.METHOD_NOT_ALLOWED`。
+- 不限流：它不在 `/api/**` 路由上，演示环境只有几个人用。日志只有访问日志的白名单字段，任何级别都不打印令牌。
+- 风险：开启后**任何能访问网关的人都能拿到三种角色的令牌**，等于没有鉴权。所以只能在一次性演示环境（云端临时会话、本地演示）开启，绝不能在共享的 dev-aws、Kamatera 或任何公网可达的网关上开。
+- 验证：`DemoLoginTest`（开启：三种 persona 的令牌被网关接受并以对应 `X-Caller-Id`、`X-Caller-Roles` 转发；`exp - iat = 900`；400、405；`/api/**` 仍要令牌；DEBUG 日志里没有令牌）、`DemoLoginConfigTest`（ttl、`caller-id`、角色、persona 名的启动校验与 WARN）、`GatewayEdgeTest.demoLoginIsOffByDefaultAndMintsNothing`（默认关闭时 401、无令牌）。
+
 ## 后果
 
 - 好处：网关无状态，只依赖 Redis 做计数；鉴权全靠 Spring Security 的成熟实现；以后接 IdP 改动集中在一个 Bean。
