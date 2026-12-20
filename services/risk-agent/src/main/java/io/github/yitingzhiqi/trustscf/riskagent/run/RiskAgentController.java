@@ -32,11 +32,11 @@ class RiskAgentController {
     }
 
     record StepView(int turn, String tool, String arguments, boolean argumentsTruncated, boolean failed,
-            String resultSha256, int resultChars, long latencyMs) {
+            String resultSha256, int resultChars, long latencyMs, List<String> injectionSignals) {
 
         static StepView of(AuditRun.Step step) {
             return new StepView(step.turn(), step.tool(), step.arguments(), step.argumentsTruncated(), step.failed(),
-                    step.resultSha256(), step.resultChars(), step.latencyMs());
+                    step.resultSha256(), step.resultChars(), step.latencyMs(), step.injectionSignals());
         }
     }
 

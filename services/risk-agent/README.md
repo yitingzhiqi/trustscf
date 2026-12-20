@@ -99,6 +99,7 @@ curl -s localhost:8080/api/risk-agent/proposals/1/decision -H 'Content-Type: app
 - 删除不可见字符（零宽、双向控制、Unicode 标签字符），把 `<|im_start|>`、`[INST]`、`</tool_response>` 等对话模板标记换成 `[removed token]`；
 - 识别五类注入写法（忽略指令、角色改写、伪系统提示、对助手下命令、要求隐瞒）；命中时结果变成 `{"securityNotice", "signals", "data"}`，数据原样保留，提示模型这是数据、照常完成任务并向用户指出；
 - 命中时打一行 WARN（工具名、信号、结果哈希），不打原文。
+- 运行详情每步的 `injectionSignals` 列出该步命中的信号（T604，没命中为空数组），演示网页据此把那一步标红。它不进运行摘要：信封本身已在 `resultSha256` 里。
 
 注入用例在 `src/test/resources/injection/cases.json`。真实模型复跑：
 

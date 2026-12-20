@@ -93,11 +93,12 @@ class JdbcRunAuditStore implements RunAuditStore {
         if (!run.steps().isEmpty()) {
             batch.batchUpdate("""
                     INSERT INTO ra_tool_call (run_id, seq, turn, call_id, tool, arguments, arguments_truncated,
-                        arguments_sha256, failed, result_sha256, result_chars, latency_ms)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        arguments_sha256, failed, result_sha256, result_chars, latency_ms, injection_signals)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, run.steps().stream().map(s -> new Object[] {run.runId(), s.seq(), s.turn(), s.callId(),
                             s.tool(), s.arguments(), s.argumentsTruncated(), s.argumentsSha256(), s.failed(),
-                            s.resultSha256(), s.resultChars(), s.latencyMs()}).toList());
+                            s.resultSha256(), s.resultChars(), s.latencyMs(), signalColumn(s.injectionSignals())})
+                            .toList());
         }
         return true;
     }
@@ -155,7 +156,7 @@ class JdbcRunAuditStore implements RunAuditStore {
         }
         List<AuditRun.Step> steps = jdbc.sql("""
                 SELECT seq, turn, call_id, tool, arguments, arguments_truncated, arguments_sha256,
-                    failed, result_sha256, result_chars, latency_ms
+                    failed, result_sha256, result_chars, latency_ms, injection_signals
                 FROM ra_tool_call WHERE run_id = :id ORDER BY seq
                 """).param("id", run.runId()).query(JdbcRunAuditStore::readStep).list();
         return new AuditRun(run.runId(), run.kind(), run.requestedBy(), run.question(), run.questionSha256(),
@@ -181,7 +182,16 @@ class JdbcRunAuditStore implements RunAuditStore {
         return new AuditRun.Step(rs.getInt("seq"), rs.getInt("turn"), rs.getString("call_id"), rs.getString("tool"),
                 rs.getString("arguments"), rs.getBoolean("arguments_truncated"), rs.getString("arguments_sha256"),
                 rs.getBoolean("failed"), rs.getString("result_sha256"), rs.getInt("result_chars"),
-                rs.getLong("latency_ms"));
+                rs.getLong("latency_ms"), signalList(rs.getString("injection_signals")));
+    }
+
+    /** Signal names joined by commas; NULL when there are none (rows written before V3 are NULL too). */
+    static String signalColumn(List<String> signals) {
+        return signals.isEmpty() ? null : String.join(",", signals);
+    }
+
+    static List<String> signalList(String column) {
+        return column == null || column.isEmpty() ? List.of() : List.of(column.split(","));
     }
 
     private static LocalDateTime utc(Instant value) {

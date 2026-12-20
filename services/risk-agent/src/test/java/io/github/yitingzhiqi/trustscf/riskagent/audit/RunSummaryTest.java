@@ -10,7 +10,7 @@ class RunSummaryTest {
 
     private static RunSummary summary(String answerHash, String resultHash) {
         var step = new AuditRun.Step(1, 1, "call-1", "getOrder", "{}", false, "c".repeat(64), false,
-                resultHash, 20, 10);
+                resultHash, 20, 10, List.of());
         return new RunSummary("01234567-89ab-cdef-0123-456789abcdef", AuditRun.Kind.QUESTION, "FUNDER:bank",
                 "a".repeat(64), "QWEN", "千问\"\\\n", "ANSWERED", answerHash, 2, 31, 11,
                 Instant.parse("2026-12-11T08:00:00.123456Z"), Instant.parse("2026-12-11T08:00:01Z"), List.of(step));
