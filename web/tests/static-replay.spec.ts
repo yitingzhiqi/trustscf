@@ -37,6 +37,12 @@ function story(): Fixtures {
       ex({ method: 'MARK', path: '', persona: null, marker: 'operator-confirmation' }),
       ex({ method: 'GET', path: '/api/scf/financings/f1', persona: 'FUNDER', body: '{"status":"DISBURSED"}' }),
       ex({ method: 'POST', path: '/api/knowledge/answer', requestBody: '{"question":"单价？"}', body: '{"answer":"12 元"}' }),
+      ex({ method: 'POST', path: '/api/risk-agent/financing-reviews', persona: 'FUNDER',
+        body: '{"id":"7","status":"PENDING","advice":{"recommendation":"APPROVE"}}' }),
+      ex({ method: 'POST', path: '/api/risk-agent/proposals/7/decision', persona: 'FUNDER',
+        requestBody: '{"decision":"APPROVE","reason":"ok"}', body: '{"id":"7","status":"CONFIRMED"}' }),
+      ex({ method: 'GET', path: '/api/risk-agent/proposals/7', persona: 'FUNDER', body: '{"id":"7","status":"CONFIRMED"}' }),
+      ex({ method: 'GET', path: '/api/scf/receivables/r9', persona: 'FUNDER', body: '{"id":"r9","status":"SETTLED"}' }),
     ],
   }
 }
@@ -173,6 +179,51 @@ describe('static demo replay (T607)', () => {
     const reloaded = createStaticBackend(story(), Date.now, storage)
     const again = await as(reloaded, 'SUPPLIER')
     expect(await again.request('/api/scf/orders/o1')).toEqual({ id: 'o1', status: 'SHIPPED' })
+  })
+
+  it('never shows a future state: a read with nothing recorded yet comes from the command that made the record', async () => {
+    const backend = createStaticBackend(story())
+    const buyer = await as(backend, 'BUYER')
+    // Before the order exists: the only recorded answer is from later in the story.
+    const early = await problemOf(buyer.request('/api/scf/receivables/r9'))
+    expect(early.status).toBe(404)
+    expect(early.code).toBe(NOT_RECORDED_CODE)
+
+    await buyer.request('/api/scf/orders', { method: 'POST', body: { batchNo: 'BATCH-00000' } })
+    const supplier = await as(backend, 'SUPPLIER')
+    await supplier.request('/api/scf/orders/o1/shipment', { method: 'POST' })
+    const funder = await as(backend, 'FUNDER')
+    await funder.request('/api/scf/financings/f1/payout', { method: 'POST' })
+    backend.confirmOperator()
+    await funder.request('/api/risk-agent/financing-reviews', { method: 'POST' })
+    // Reloading the advice before the funder decides: pending, as the review returned it, not the later CONFIRMED.
+    expect(await funder.request('/api/risk-agent/proposals/7')).toEqual({
+      id: '7', status: 'PENDING', advice: { recommendation: 'APPROVE' },
+    })
+    await funder.request('/api/risk-agent/proposals/7/decision', { method: 'POST', body: { decision: 'APPROVE', reason: 'ok' } })
+    expect(await funder.request('/api/risk-agent/proposals/7')).toEqual({ id: '7', status: 'CONFIRMED' })
+  })
+
+  it('refuses a command whose body was not recorded instead of replaying another outcome', async () => {
+    const backend = createStaticBackend(story())
+    const buyer = await as(backend, 'BUYER')
+    await buyer.request('/api/scf/orders', { method: 'POST', body: { batchNo: 'BATCH-00000' } })
+    const supplier = await as(backend, 'SUPPLIER')
+    await supplier.request('/api/scf/orders/o1/shipment', { method: 'POST' })
+    const funder = await as(backend, 'FUNDER')
+    await funder.request('/api/scf/financings/f1/payout', { method: 'POST' })
+    backend.confirmOperator()
+    await funder.request('/api/risk-agent/financing-reviews', { method: 'POST' })
+    const rejected = await problemOf(funder.request('/api/risk-agent/proposals/7/decision', {
+      method: 'POST', body: { decision: 'REJECT', reason: 'no' },
+    }))
+    expect(rejected.code).toBe(NOT_RECORDED_CODE)
+    expect(rejected.title).toContain('默认操作')
+    // Nothing moved: the advice is still pending.
+    expect(await funder.request<{ status: string }>('/api/risk-agent/proposals/7')).toMatchObject({ status: 'PENDING' })
+    // An edited order is refused the same way.
+    const edited = await problemOf(buyer.request('/api/scf/orders', { method: 'POST', body: { batchNo: 'BATCH-00001' } }))
+    expect(edited.code).toBe(NOT_RECORDED_CODE)
   })
 
   it('memory storage behaves like sessionStorage', () => {

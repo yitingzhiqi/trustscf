@@ -86,4 +86,4 @@
 | B：手写 mock（或引入 MSW） | 可以覆盖任意点击 | 数据是编的，和真实系统会悄悄走样；MSW 是新依赖，还要 service worker（artifact 沙箱不允许） |
 | C：公开部署整套后端 | 什么都能点 | 常驻约 10 GB 内存的费用；演示登录把所有角色发给任何人，公开部署不安全 |
 
-决定：A。`vite build --mode static`（`VITE_STATIC_DEMO=true`）时 `main.ts` 动态加载 `src/static/install.ts`，把回放用的 `fetch` 交给 `createApiClient`，路由改用 hash，`base` 改为相对路径，输出到 `dist-static`；普通构建不加载录音。录音由 `web/e2e/record.ts`（`TRUSTSCF_E2E_HAR`）在冒烟测试与 `static-tour.spec.ts` 里记下，`web/scripts/build-static-fixtures.mjs` 去掉令牌。页面顶部常驻「静态演示」说明；运维复核在静态版用「模拟运维确认」按钮回放（真实系统里浏览器做不到这一步，这一点在页面上照旧说明）。沙箱里 `sessionStorage` 不可用时改用内存存储。托管用 GitHub Pages（Actions 工作流，不需要密钥），也可以发布成 Claude artifact。
+决定：A。`vite build --mode static`（页面里以 `import.meta.env.MODE === 'static'` 判断，不依赖 env 文件）时 `main.ts` 动态加载 `src/static/install.ts`，把回放用的 `fetch` 交给 `createApiClient`，路由改用 hash，`base` 改为相对路径，输出到 `dist-static`；普通构建不加载录音。录音由 `web/e2e/record.ts`（`TRUSTSCF_E2E_HAR`）在冒烟测试与 `static-tour.spec.ts` 里记下，`web/scripts/build-static-fixtures.mjs` 去掉令牌。页面顶部常驻「静态演示」说明；运维复核在静态版用「模拟运维确认」按钮回放（真实系统里浏览器做不到这一步，这一点在页面上照旧说明）。沙箱里 `sessionStorage` 不可用时改用内存存储。托管用 GitHub Pages（Actions 工作流，不需要密钥），也可以发布成 Claude artifact。

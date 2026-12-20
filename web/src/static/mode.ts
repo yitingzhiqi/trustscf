@@ -1,7 +1,7 @@
 import type { StaticBackend } from './replay'
 
 /** True in the static build (`vite build --mode static`, T607): no backend, answers replayed from a recording. */
-export const STATIC_DEMO = import.meta.env.VITE_STATIC_DEMO === 'true'
+export const STATIC_DEMO = import.meta.env.MODE === 'static'
 
 let backend: StaticBackend | null = null
 

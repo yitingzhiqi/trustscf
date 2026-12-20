@@ -52,6 +52,10 @@ test('the static demo replays the whole story without a backend', async ({ page 
   await act(page, '确权')
   await act(page, '申请融资')
   await expect(action.getByTestId('step-title')).toHaveText('审批')
+  // Leaving and coming back re-reads the financing: still waiting for approval, never a later recorded state.
+  await page.goto('./#/')
+  await page.goto('./#/financing')
+  await expect(action.getByTestId('step-title')).toHaveText('审批')
 
   await action.getByTestId('switch').click()
   await expect(page.getByText('FUNDER-0001')).toBeVisible()

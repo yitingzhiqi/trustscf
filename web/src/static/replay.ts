@@ -54,6 +54,28 @@ export function isAdvancing(exchange: Pick<RecordedExchange, 'method' | 'path' |
   return exchange.method !== 'GET' && ADVANCING.some((pattern) => pattern.test(exchange.path.split('?')[0]!))
 }
 
+/** Reads of the story's own records (orders, receivables, financings, advice): their answers change as it goes. */
+const STORY_READS = [/^\/api\/scf\//, /^\/api\/risk-agent\/proposals\//]
+
+/** The first object in a JSON value whose `id` is the given one (string or number). */
+function findById(value: unknown, id: string): Record<string, unknown> | null {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findById(item, id)
+      if (found) return found
+    }
+    return null
+  }
+  if (value === null || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  if (String(record.id) === id) return record
+  for (const child of Object.values(record)) {
+    const found = findById(child, id)
+    if (found) return found
+  }
+  return null
+}
+
 function ok(status: number): boolean {
   return status >= 200 && status < 300
 }
@@ -114,10 +136,10 @@ export function createStaticBackend(
     return next ? next.seq : Number.POSITIVE_INFINITY
   }
 
-  function respond(exchange: RecordedExchange): Response {
-    const status = exchange.status
+  function respond(exchange: RecordedExchange, replacement?: string): Response {
+    const status = replacement === undefined ? exchange.status : 200
     if (status === 204 || status === 304) return new Response(null, { status })
-    const body = shiftExpiry(exchange.body, now() - exchange.at)
+    const body = shiftExpiry(replacement ?? exchange.body, now() - exchange.at)
     const headers: Record<string, string> = {}
     if (exchange.contentType) headers['Content-Type'] = exchange.contentType
     return new Response(body, { status, headers })
@@ -165,11 +187,45 @@ export function createStaticBackend(
     }
     // A persona that was refused keeps its refusal; otherwise any persona's answer shows the latest state.
     const mine = candidates.filter((e) => e.persona === persona)
+    const refused = mine.some((e) => !ok(e.status))
     const succeeded = candidates.filter((e) => ok(e.status))
-    const pool = mine.some((e) => !ok(e.status)) ? mine : succeeded.length > 0 ? succeeded : candidates
+    const pool = refused ? mine : succeeded.length > 0 ? succeeded : candidates
     const before = pool.filter((e) => e.seq < limit())
-    const chosen = before.length > 0 ? before[before.length - 1]! : pool[0]!
-    return respond(chosen)
+    const recorded = before.length > 0 ? before[before.length - 1]! : null
+    // A command replayed since may hold a newer state of the same record than any recorded read.
+    const derived = method === 'GET' && !refused ? fromCommands(path) : null
+    if (derived && (!recorded || derived.seq > recorded.seq)) return respond(derived.exchange, derived.body)
+    if (recorded) return respond(recorded)
+    // Nothing recorded yet at this point of the story. For the story's own records, a later answer would show a
+    // future state (an approval before the decision), so say so; other reads do not change with the story.
+    if (STORY_READS.some((pattern) => pattern.test(path))) {
+      return problem(404, '静态演示没有录到这一步时的这条记录', '请按页面上的步骤顺序操作')
+    }
+    return respond(pool[0]!)
+  }
+
+  /**
+   * The latest successful command replayed so far whose answer holds the record a GET asks for (same service, an
+   * object whose id is the path's last segment), e.g. the financing as the apply command returned it.
+   */
+  function fromCommands(path: string): { seq: number, exchange: RecordedExchange, body: string } | null {
+    const bare = path.split('?')[0]!
+    if (!STORY_READS.some((pattern) => pattern.test(bare))) return null
+    const service = bare.split('/').slice(0, 3).join('/') + '/'
+    const id = decodeURIComponent(bare.slice(bare.lastIndexOf('/') + 1))
+    for (let i = timeline.length - 1; i >= 0; i--) {
+      const e = timeline[i]!
+      if (e.seq > cursor || e.marker || !isAdvancing(e) || !ok(e.status) || !e.path.startsWith(service)) continue
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(e.body)
+      } catch {
+        continue
+      }
+      const found = findById(parsed, id)
+      if (found) return { seq: e.seq, exchange: e, body: JSON.stringify(found) }
+    }
+    return null
   }
 
   function command(method: string, path: string, persona: Persona | null, body: string | null): Response {
@@ -180,12 +236,15 @@ export function createStaticBackend(
         ? problem(409, '静态演示没有录制以当前身份执行这一步', '请按页面提示切换到负责这一步的角色')
         : problem(404, '静态演示只能按录制的故事顺序操作', '请点「重新开始」从下单走起')
     }
+    // Only the recorded request: replaying it for another body (a rejection, an edited amount) would show the
+    // recorded outcome as if it were the visitor's.
     const wanted = canonical(body)
-    const ahead = same.filter((e) => e.seq > cursor)
-    // The recorded command with the same body first (a 403 try and the real step differ only by who sends them).
-    const chosen = ahead.find((e) => canonical(e.requestBody) === wanted) ?? ahead[0]
-      // Past the end of the recording (the story was started again): go back to the first time this command ran.
-      ?? same[0]!
+    const matching = same.filter((e) => canonical(e.requestBody) === wanted)
+    if (matching.length === 0) {
+      return problem(409, '静态演示只录制了这一步的默认操作', `录到的请求：${same[0]!.requestBody ?? '（无请求体）'}；其他选择需要运行 make demo-web 连真实后端`)
+    }
+    // The next time this command ran, or, past the end of the recording (the story was started again), the first.
+    const chosen = matching.find((e) => e.seq > cursor) ?? matching[0]!
     if (ok(chosen.status)) moveTo(chosen.seq)
     return respond(chosen)
   }
