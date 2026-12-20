@@ -75,6 +75,15 @@
 - 风险：开启后**任何能访问网关的人都能拿到三种角色的令牌**，等于没有鉴权。所以只能在一次性演示环境（云端临时会话、本地演示）开启，绝不能在共享的 dev-aws、Kamatera 或任何公网可达的网关上开。
 - 验证：`DemoLoginTest`（开启：三种 persona 的令牌被网关接受并以对应 `X-Caller-Id`、`X-Caller-Roles` 转发；`exp - iat = 900`；400、405；`/api/**` 仍要令牌；DEBUG 日志里没有令牌）、`DemoLoginConfigTest`（ttl、`caller-id`、角色、persona 名的启动校验与 WARN）、`GatewayEdgeTest.demoLoginIsOffByDefaultAndMintsNothing`（默认关闭时 401、无令牌）。
 
+## 补充：只读路由（T602，2026-12-20）
+
+背景：P6 设备页要读 iot-ingest 的批次窗口与窗口校验，此前 iot-ingest 只供服务间调用，网关没有它的路由。iot-ingest 同一前缀下还有设备公钥登记（`PUT /api/iot/devices/{id}/public-key`），不能对外。
+
+- 路由配置新增可选的 `methods`（HTTP 方法列表），空表示不限，已有路由不受影响。指定后其他方法找不到路由，按未知路径返回 404，请求到不了上游。
+- 新路由 `iot-ingest`：`path: /api/iot/batches/**`、`methods: [GET]`、`uri: ${IOT_INGEST_URI:http://iot-ingest:8080}`。只放出批次窗口列表与窗口校验两个只读接口；设备公钥登记不在路径里，任何方法都是 404。
+- 鉴权照旧：要合法令牌，按调用方限流。批次温度不分当事方，iot-ingest 不做细粒度授权（与 T302 风控 Agent 的读法一致）。
+- 验证：`GatewayEdgeTest.iotIngestRouteIsReadOnlyAndLimitedToBatchWindows`（GET 转发且路径不变；POST 同路径、PUT/GET 设备公钥都是 404，上游计数不变）。
+
 ## 后果
 
 - 好处：网关无状态，只依赖 Redis 做计数；鉴权全靠 Spring Security 的成熟实现；以后接 IdP 改动集中在一个 Bean。

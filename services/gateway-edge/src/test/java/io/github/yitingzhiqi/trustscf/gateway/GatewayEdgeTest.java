@@ -40,6 +40,7 @@ class GatewayEdgeTest {
     static final StubUpstream SCF = new StubUpstream("scf-core");
     static final StubUpstream RECONCILE = new StubUpstream("reconcile");
     static final StubUpstream LEDGER = new StubUpstream("ledger");
+    static final StubUpstream IOT = new StubUpstream("iot-ingest");
     /** Nothing listens here: the route's upstream is down. */
     static final String DOWN_UPSTREAM = deadAddress();
 
@@ -59,6 +60,7 @@ class GatewayEdgeTest {
         registry.add("trustscf.gateway.routes.scf-core.uri", SCF::uri);
         registry.add("trustscf.gateway.routes.reconcile.uri", RECONCILE::uri);
         registry.add("trustscf.gateway.routes.ledger.uri", LEDGER::uri);
+        registry.add("trustscf.gateway.routes.iot-ingest.uri", IOT::uri);
         registry.add("trustscf.gateway.routes.down.path", () -> "/api/down/**");
         registry.add("trustscf.gateway.routes.down.uri", () -> DOWN_UPSTREAM);
         registry.add("trustscf.gateway.routes.nohost.path", () -> "/api/nohost/**");
@@ -78,6 +80,7 @@ class GatewayEdgeTest {
         SCF.close();
         RECONCILE.close();
         LEDGER.close();
+        IOT.close();
     }
 
     @LocalServerPort
@@ -103,6 +106,19 @@ class GatewayEdgeTest {
                 .contains("\"service\":\"scf-core\"", "\"path\":\"/api/scf/receivables/42?page=1\"");
         assertThat(client.getAs(token, "/api/reconcile/batches").body()).contains("\"service\":\"reconcile\"");
         assertThat(client.getAs(token, "/api/ledger/anchors/abc").body()).contains("\"service\":\"ledger\"");
+    }
+
+    @Test
+    void iotIngestRouteIsReadOnlyAndLimitedToBatchWindows() throws Exception {
+        // T602: the web demo reads batch windows; device key registration must stay internal.
+        var token = TestTokens.valid("partner-a");
+        assertThat(client.getAs(token, "/api/iot/batches/BATCH-00000/windows").body())
+                .contains("\"service\":\"iot-ingest\"", "\"path\":\"/api/iot/batches/BATCH-00000/windows\"");
+        var before = IOT.hits();
+        assertThat(client.sendAs(token, "POST", "/api/iot/batches/BATCH-00000/windows").statusCode()).isEqualTo(404);
+        assertThat(client.sendAs(token, "PUT", "/api/iot/devices/DEV-000000/public-key").statusCode()).isEqualTo(404);
+        assertThat(client.getAs(token, "/api/iot/devices/DEV-000000/public-key").statusCode()).isEqualTo(404);
+        assertThat(IOT.hits()).isEqualTo(before);
     }
 
     @Test

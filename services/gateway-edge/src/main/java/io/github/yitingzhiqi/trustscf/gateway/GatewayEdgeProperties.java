@@ -2,7 +2,9 @@ package io.github.yitingzhiqi.trustscf.gateway;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import org.springframework.http.HttpMethod;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -24,8 +26,15 @@ public record GatewayEdgeProperties(Map<String, Route> routes, Jwt jwt, RateLimi
     /**
      * @param path Ant-style path pattern of the public API, e.g. {@code /api/scf/**}
      * @param uri  upstream base address, e.g. {@code http://scf-core:8080}
+     * @param methods HTTP methods forwarded; empty means all. A request with another method finds no route
+     *                (404), so a read-only route such as iot-ingest's batch windows (T602) cannot reach the
+     *                service's write endpoints under the same prefix.
      */
-    public record Route(String path, URI uri) {
+    public record Route(String path, URI uri, List<HttpMethod> methods) {
+
+        public Route {
+            methods = methods == null ? List.of() : List.copyOf(methods);
+        }
     }
 
     /**
