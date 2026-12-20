@@ -130,6 +130,14 @@ class GatewayEdgeTest {
     }
 
     @Test
+    void demoLoginIsOffByDefaultAndMintsNothing() throws Exception {
+        // T601: without GATEWAY_DEMO_LOGIN_ENABLED=true the path is just another denied, unauthenticated path.
+        var response = client.post("/auth/demo/token", "application/json", "{\"persona\":\"BUYER\"}");
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(response.body()).contains("\"code\":\"COMMON.UNAUTHORIZED\"").doesNotContain("accessToken");
+    }
+
+    @Test
     void internalEndpointsAreNeverForwarded() throws Exception {
         var before = SCF.hits();
         var response = client.getAs(TestTokens.valid("partner-a"), "/api/scf/internal/anything");
