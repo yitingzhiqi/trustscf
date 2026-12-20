@@ -33,9 +33,12 @@ export interface OverviewData {
   proposal: Loaded<Proposal>
 }
 
+const MISMATCH = 'OVERVIEW.MISMATCH'
+
 const RECEIVABLE_CONFIRMED = new Set(['CONFIRMED', 'FINANCING_REQUESTED', 'FINANCED', 'SETTLED'])
 
 export function problemText(problem: ApiProblem): string {
+  if (problem.code === MISMATCH) return `${problem.title}，请核对填写的编号`
   if (problem.status === 403) return '当前角色无权查看（用资金方登录可看全部）'
   if (problem.status === 404) return '没有找到'
   return `读取失败：${problem.title}${problem.status ? `（HTTP ${problem.status}）` : ''}`
@@ -45,7 +48,31 @@ function failed<T>(loaded: Loaded<T>, id: StageId, title: string, page: string):
   return loaded.problem ? { id, title, page, state: 'error', detail: problemText(loaded.problem) } : null
 }
 
-export function buildTimeline(data: OverviewData): Stage[] {
+/**
+ * The ids are typed in separately, so they may name records of different shipments. A receivable of another
+ * order, or a financing of another receivable, is shown as a mismatch instead of being mixed into this story.
+ */
+function linked(data: OverviewData): OverviewData {
+  const order = data.order.value
+  const receivable = data.receivable.value
+  const financing = data.financing.value
+  let result = data
+  if (order && receivable && receivable.orderId !== order.id) {
+    const problem = { status: 0, title: `应收 ${receivable.id} 不属于订单 ${order.id}`, code: MISMATCH }
+    result = { ...result, receivable: { value: null, problem } }
+  }
+  const keptReceivable = result.receivable.value
+  if (financing && (result.receivable.problem?.code === MISMATCH
+    || (keptReceivable !== null && financing.receivableId !== keptReceivable.id))) {
+    const problem = { status: 0, title: `融资 ${financing.id} 不属于这笔应收`, code: MISMATCH }
+    result = { ...result, financing: { value: null, problem } }
+  }
+  return result
+}
+
+
+export function buildTimeline(input: OverviewData): Stage[] {
+  const data = linked(input)
   const order = data.order.value
   const receivable = data.receivable.value
   const financing = data.financing.value
@@ -67,6 +94,13 @@ export function buildTimeline(data: OverviewData): Stage[] {
     }
     const anchored = windows.filter((w) => w.anchorStatus === 'SUCCEEDED').length
     const excursions = windows.reduce((sum, w) => sum + w.excursionReadings, 0)
+    // iot-ingest returns at most a fixed number of windows; a truncated answer cannot prove the whole batch.
+    if (data.windows.value?.truncated) {
+      return {
+        id: 'anchor', title: '读数上链', page: '/iot', state: 'active',
+        detail: `批次过长，只读到前 ${windows.length} 个窗口（其中已上链 ${anchored}，超温读数 ${excursions}），完整情况见设备页`,
+      }
+    }
     return {
       id: 'anchor', title: '读数上链', page: '/iot', state: anchored === windows.length ? 'done' : 'active',
       detail: `${windows.length} 个窗口，已上链 ${anchored}，超温读数 ${excursions}`,

@@ -126,6 +126,11 @@ async function ask() {
   }
 }
 
+// A proposal read back while DECIDING shows the reason it was decided with.
+watch(proposal, (p) => {
+  if (p?.status === 'DECIDING' && p.decisionReason) reason.value = p.decisionReason
+})
+
 const needsReason = computed(() => (d: Decision) => proposal.value !== null
   && reasonRequired(proposal.value.recommendation, d))
 
@@ -136,8 +141,10 @@ const needsReason = computed(() => (d: Decision) => proposal.value !== null
 async function decide(decision: Decision) {
   const current = proposal.value
   if (!current || !canDecide(current, decision, Date.now())) return
-  const text = reason.value.trim()
-  if (reasonRequired(current.recommendation, decision) && text.length === 0) {
+  // A DECIDING proposal retries the decision already recorded, with its stored reason (risk-agent ignores a new one).
+  const retry = current.status === 'DECIDING'
+  const text = retry ? (current.decisionReason ?? '') : reason.value.trim()
+  if (!retry && reasonRequired(current.recommendation, decision) && text.length === 0) {
     problem.value = { status: 0, title: '与建议不同或建议为转人工时必须写理由' }
     return
   }

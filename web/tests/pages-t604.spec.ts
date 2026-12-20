@@ -311,6 +311,25 @@ describe('RiskAgentView', () => {
     expect(wrapper.findAll('[data-test="step"]')).toHaveLength(3)
   })
 
+  it('retries a DECIDING override with its stored reason after a reload', async () => {
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+    const deciding = proposal({
+      recommendation: 'MANUAL_REVIEW', status: 'DECIDING', decision: 'APPROVE', decidedBy: 'FUNDER-0001',
+      decisionReason: '人工核对后批准',
+    })
+    const done = { ...deciding, status: 'CONFIRMED' as const, financingStatusAfterDecision: 'APPROVED', decidedAt: '2026-12-20T08:05:00Z' }
+    sessionStorage.setItem(RISK_STORAGE_KEY, JSON.stringify({ proposalId: '7', runId: RUN_ID }))
+    const { api, request } = fakeApi(riskHandler(deciding, (path) => (path.endsWith('/decision') ? done : undefined)))
+    const wrapper = await mountPage(RiskAgentView, api)
+    expect((wrapper.get('input[data-test="reason"]').element as HTMLInputElement).value).toBe('人工核对后批准')
+    expect(wrapper.get('[data-test="reject"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="approve"]').trigger('click')
+    await flushPromises()
+    expect(decisionCalls(request)).toHaveLength(1)
+    expect(decisionCalls(request)[0]![1]?.body).toEqual({ decision: 'APPROVE', reason: '人工核对后批准' })
+    expect(wrapper.get('[data-test="decided"]').text()).toContain('APPROVED')
+  })
+
   it('tells other personas that only funders may use the agent', async () => {
     const { api, request } = fakeApi(riskHandler(proposal()))
     const wrapper = await mountPage(RiskAgentView, api, ['BUYER'])
@@ -384,6 +403,31 @@ describe('OverviewView', () => {
     expect(Object.fromEntries(stages.map((s) => [s.id, s.state]))).toEqual({
       ship: 'done', anchor: 'active', receive: 'active', confirm: 'todo', finance: 'todo', settle: 'todo', reconcile: 'todo',
     })
+  })
+
+  it('does not mix a receivable or financing of another shipment into the story', async () => {
+    const other = { ...order, id: '50', orderNo: 'PO-50', status: 'PLACED' as const }
+    const { api } = fakeApi(overviewHandler((path) => (path === '/api/scf/orders/50' ? other : undefined)))
+    const wrapper = await mountPage(OverviewView, api)
+    await wrapper.get('input[data-test="order-id"]').setValue('50')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-test="stage-confirm"]').attributes('data-state')).toBe('error')
+    expect(wrapper.get('[data-test="stage-confirm"]').text()).toContain('应收 42 不属于订单 50')
+    expect(wrapper.get('[data-test="stage-finance"]').attributes('data-state')).toBe('error')
+    expect(wrapper.get('[data-test="stage-settle"]').attributes('data-state')).toBe('todo')
+    expect(wrapper.get('[data-test="stage-receive"]').attributes('data-state')).toBe('todo')
+  })
+
+  it('never calls a truncated batch fully anchored', () => {
+    const stages = buildTimeline({
+      order: { value: order }, receivable: { value: null }, financing: { value: null },
+      windows: { value: { batchId: 'BATCH-00000', windows: [window('SUCCEEDED', 3)], truncated: true } },
+      recon: { value: null }, proposal: { value: null },
+    })
+    const anchor = stages.find((s) => s.id === 'anchor')!
+    expect(anchor.state).toBe('active')
+    expect(anchor.detail).toContain('只读到前 1 个窗口')
   })
 
   it('loads any shipment by its ids and drops an answer the page no longer shows', async () => {
