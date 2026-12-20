@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, mark, test } from './record'
 
 /**
  * The cold-chain story in a real browser, against `make demo-web` (T605): every page once, in the order of the
@@ -119,6 +120,7 @@ test('the cold-chain story in the browser', async ({ page, request }) => {
       },
     )
     expect(confirmed.status()).toBe(200)
+    mark('operator-confirmation')
     await action.getByTestId('refresh').click()
     await act(page, '结清')
     await expect(page.getByText('融资已结清')).toBeVisible()
