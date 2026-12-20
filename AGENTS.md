@@ -32,7 +32,8 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 | 时序 | ClickHouse |
 | 对象存储 | SeaweedFS（S3 兼容；代码只用标准 S3 API。原定 MinIO，镜像已下架，见 T005） |
 | 区块链 | FISCO BCOS、Solidity，经 LedgerService 抽象访问 |
-| 测试 | JUnit 5、Testcontainers、k6（压测） |
+| 前端（演示页） | Vue 3 + Vite + TypeScript + Element Plus，Node 26 LTS、npm（`web/`，见 ADR-0031） |
+| 测试 | JUnit 5、Testcontainers、k6（压测）；前端 Vitest |
 | 交付 | Docker、Docker Compose（远程主机）、Jenkins、Kubernetes（远程 k3s）、Helm |
 
 ## 4. 目录结构
@@ -41,6 +42,7 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 services/        各微服务（gateway-edge、iot-ingest、scf-core、reconcile、ledger、knowledge（T203 起）、risk-agent、llm-gateway）
                  与公共模块 common-core / common-web / common-idempotency / common-ai（ModelClient，ADR-0014）、模板 demo-service（ADR-005）
 flink-jobs/      流处理作业（JDK 21）
+web/             浏览器演示页（Vue 3，独立 npm 构建，T601 起，ADR-0031）
 contracts/       Solidity 合约与合约接口说明
 spikes/          一次性验证工程（兼容性、对比实验），不得被 services 依赖
 deploy/          compose、helm、k8s、jenkins 配置
@@ -67,6 +69,8 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make demo-p4` / `make demo-p4-down` | P4 网关端到端演示：云端会话临时启动 Redis、MySQL 和网关，使用真实千问验证转发、降级、熔断、限流、缓存、脱敏、计费和 ModelClient 切换；JDK 25、Docker Compose、curl、jq、`TRUSTSCF_DASHSCOPE_API_KEY`，OpenAI Key 可选；见 `docs/demo/p4.md` | T408 落地 |
 | `make obs-drill` / `make obs-down` | T502 上游故障演练，使用假上游，跑完清理容器、卷和网络（`KEEP=1` 保留）。在云端临时会话或远程主机运行，约需 6 GB 内存，见 `docs/observability/drill-T502.md` | T502 落地 |
 | `make demo-env` / `make demo-env-check` / `make demo-env-verify-clean` | 串行运行、检查并清理 P1–P4 演示，生成报告。健康检查与清理核对可单独运行，见 `docs/demo/env.md` | T503 落地 |
+| `make web-build` | 演示前端（`web/`，Node 26）：`npm ci`、ESLint、vue-tsc 类型检查、Vitest 单测、`vite build` 产出 `web/dist`；不需要 JDK，也不在 `make verify` 里 | T601 落地 |
+| `make web-dev` | 启动演示前端开发服务器（:5173），把 `/api`、`/auth` 代理到 `TRUSTSCF_GATEWAY_URL`（默认 `http://localhost:8080`）的 gateway-edge；登录要网关开 `GATEWAY_DEMO_LOGIN_ENABLED=true`，只在一次性环境开，见 `web/README.md` | T601 落地 |
 | `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse/SeaweedFS 集成测试（Testcontainers，远程或 CI） | 已落地（T007；T104 起指向 `flink-jobs/`） |
 | `make iot-batch-verify` | 校验一个 IoT 批次窗口：从 S3 取原文重算 Merkle Root 与链上比对（`ARGS="--batch <批次> --window 20261209T0800Z"`），见 `docs/iot/merkle-batches.md` | T104 落地 |

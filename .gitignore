@@ -55,3 +55,9 @@ device-sim-state*.properties
 
 # T502 observability drill results
 tools/observability/results/
+
+# T601 web demo (npm)
+web/node_modules/
+web/dist/
+web/coverage/
+.npm-cache/
