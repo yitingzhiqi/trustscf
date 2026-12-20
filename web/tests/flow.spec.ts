@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  chainKeys, currentStep, emptyFlow, FLOW_STORAGE_KEY, loadFlow, outcomeUnknown, personaOf, saveFlow, stepIndex,
+  chainKeys, confirmationExpired, currentStep, emptyFlow, FLOW_STORAGE_KEY, loadFlow, outcomeUnknown, personaOf, saveFlow, stepIndex,
   STEPS, type FlowState,
 } from '../src/financing/flow'
 import { financingAmount, newIdempotencyKey, type FinancingView, type OrderView, type ReceivableView } from '../src/api/scf'
@@ -82,12 +82,21 @@ describe('helpers', () => {
   })
 })
 
+describe('confirmationExpired', () => {
+  it('is true from the deadline on, and false without a confirmation', () => {
+    const state = flow({ confirmation: { id: '44', financingId: '33', expiresAt: '2026-12-20T09:00:00Z' } })
+    expect(confirmationExpired(state, Date.parse('2026-12-20T08:59:59Z'))).toBe(false)
+    expect(confirmationExpired(state, Date.parse('2026-12-20T09:00:00Z'))).toBe(true)
+    expect(confirmationExpired(emptyFlow())).toBe(false)
+  })
+})
+
 describe('flow storage', () => {
   beforeEach(() => sessionStorage.clear())
 
   it('round-trips through sessionStorage and drops a corrupt entry', () => {
-    saveFlow(flow({ order: order('PLACED'), pendingKeys: { ship: 'k1' } }))
-    expect(loadFlow().pendingKeys.ship).toBe('k1')
+    saveFlow(flow({ order: order('PLACED'), pending: { ship: { key: 'k1' } } }))
+    expect(loadFlow().pending.ship?.key).toBe('k1')
     sessionStorage.setItem(FLOW_STORAGE_KEY, '{not json')
     expect(loadFlow()).toEqual(emptyFlow())
     expect(sessionStorage.getItem(FLOW_STORAGE_KEY)).toBeNull()

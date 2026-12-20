@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useApi, type Persona } from '../api/client'
 import { ApiError, describeProblem, type ApiProblem } from '../api/problem'
-import { financingAmount, newIdempotencyKey, scf } from '../api/scf'
+import { financingAmount, newIdempotencyKey, scf, type PlaceOrder } from '../api/scf'
 import ChainTrail from '../components/ChainTrail.vue'
 import {
-  chainKeys, currentStep, emptyFlow, loadFlow, outcomeUnknown, PERSONA_LABEL, personaOf, saveFlow, STEPS,
-  stepIndex, type FlowState, type StepId,
+  chainKeys, confirmationExpired, currentStep, emptyFlow, loadFlow, outcomeUnknown, PERSONA_LABEL, personaOf, saveFlow,
+  STEPS, stepIndex, type FlowState, type PendingRequest, type StepId,
 } from '../financing/flow'
 import { useSessionStore } from '../stores/session'
 
@@ -33,26 +33,30 @@ const problem = ref<ApiProblem | null>(null)
 const replayNote = ref<string | null>(null)
 const chain = ref<InstanceType<typeof ChainTrail> | null>(null)
 
-function keyFor(id: StepId): string {
-  const existing = flow.value.pendingKeys[id]
+/**
+ * The pending request of a step, or a new one. While a request's outcome is unknown, its key and body are
+ * resent unchanged, whatever the form shows now; otherwise a fresh key goes with the current parameters.
+ */
+function requestFor(id: StepId, body?: () => unknown): PendingRequest {
+  const existing = flow.value.pending[id]
   if (existing) return existing
-  const key = newIdempotencyKey()
-  flow.value.pendingKeys[id] = key
-  return key
+  const request: PendingRequest = { key: newIdempotencyKey(), body: body?.() }
+  flow.value.pending[id] = request
+  return request
 }
 
-/** Runs one command with its idempotency key; keeps the key only when the outcome is unknown. */
-async function run(id: StepId, action: (key: string) => Promise<void>) {
+/** Runs one command; keeps its request only when the outcome is unknown, so a retry replays it exactly. */
+async function run(id: StepId, command: Command) {
   busy.value = true
   problem.value = null
-  const key = keyFor(id)
+  const request = requestFor(id, command.body)
   try {
-    await action(key)
-    delete flow.value.pendingKeys[id]
+    await command.send(request.key, request.body)
+    delete flow.value.pending[id]
     void chain.value?.load()
   } catch (e) {
     const p: ApiProblem = e instanceof ApiError ? e.problem : { status: 0, title: String(e) }
-    if (!outcomeUnknown(p.status)) delete flow.value.pendingKeys[id]
+    if (!outcomeUnknown(p.status)) delete flow.value.pending[id]
     problem.value = p
   } finally {
     busy.value = false
@@ -79,54 +83,92 @@ async function refreshFinancing() {
   flow.value.receivable = await scf.getReceivable(api, receivable.id)
 }
 
-const actions: Partial<Record<StepId, (key: string) => Promise<void>>> = {
-  place: async (key) => {
-    flow.value.order = await scf.placeOrder(api, key, {
+/** A command: how to build its parameters (once) and how to send them with a key. */
+interface Command {
+  body?: () => unknown
+  send: (key: string, body: unknown) => Promise<void>
+}
+
+const actions: Partial<Record<StepId, Command>> = {
+  place: {
+    body: (): PlaceOrder => ({
       buyerId: session.callerId ?? '', supplierId: 'SUPPLIER-0001', sku: orderForm.sku,
       quantity: orderForm.quantity, unitPrice: orderForm.unitPrice, currency: 'CNY', paymentTermDays: 90,
       batchNo: orderForm.batchNo,
-    })
-    flow.value.placeKey = key
-    flow.value.receivable = undefined
-    flow.value.financing = undefined
-    flow.value.confirmation = undefined
+    }),
+    send: async (key, body) => {
+      flow.value.order = await scf.placeOrder(api, key, body as PlaceOrder)
+      flow.value.placeKey = key
+      flow.value.receivable = undefined
+      flow.value.financing = undefined
+      flow.value.confirmation = undefined
+    },
   },
-  ship: async (key) => {
-    flow.value.order = await scf.ship(api, key, flow.value.order!.id)
+  ship: {
+    send: async (key) => {
+      flow.value.order = await scf.ship(api, key, flow.value.order!.id)
+    },
   },
-  receive: async (key) => {
-    const receipt = await scf.receive(api, key, flow.value.order!.id, flow.value.order!.quantity)
-    flow.value.receivable = receipt.receivable
-    flow.value.order = await scf.getOrder(api, flow.value.order!.id)
+  receive: {
+    body: () => flow.value.order!.quantity,
+    send: async (key, quantity) => {
+      const receipt = await scf.receive(api, key, flow.value.order!.id, quantity as number)
+      flow.value.receivable = receipt.receivable
+      flow.value.order = await scf.getOrder(api, flow.value.order!.id)
+    },
   },
-  confirm: async (key) => {
-    flow.value.receivable = await scf.confirmReceivable(api, key, flow.value.receivable!.id)
+  confirm: {
+    send: async (key) => {
+      flow.value.receivable = await scf.confirmReceivable(api, key, flow.value.receivable!.id)
+    },
   },
-  apply: async (key) => {
-    const receivable = flow.value.receivable!
-    flow.value.financing = await scf.applyForFinancing(api, key, receivable.id, `APP-${receivable.id}`,
-      financeForm.amount)
-    flow.value.confirmation = undefined
-    flow.value.receivable = await scf.getReceivable(api, receivable.id)
+  apply: {
+    body: () => financeForm.amount,
+    send: async (key, amount) => {
+      const receivable = flow.value.receivable!
+      flow.value.financing = await scf.applyForFinancing(api, key, receivable.id, `APP-${receivable.id}`,
+        amount as number)
+      flow.value.confirmation = undefined
+      flow.value.receivable = await scf.getReceivable(api, receivable.id)
+    },
   },
-  approve: async (key) => {
-    flow.value.financing = await scf.approve(api, key, flow.value.receivable!.id, flow.value.financing!.id)
+  approve: {
+    send: async (key) => {
+      flow.value.financing = await scf.approve(api, key, flow.value.receivable!.id, flow.value.financing!.id)
+    },
   },
-  prepare: async (key) => {
-    flow.value.confirmation = await scf.prepareDisbursement(api, key, flow.value.receivable!.id,
-      flow.value.financing!.id)
-    await refreshFinancing()
+  prepare: {
+    send: async (key) => {
+      flow.value.confirmation = await scf.prepareDisbursement(api, key, flow.value.receivable!.id,
+        flow.value.financing!.id)
+      await refreshFinancing()
+    },
   },
-  settle: async (key) => {
-    flow.value.financing = await scf.settle(api, key, flow.value.receivable!.id, flow.value.financing!.id)
-    flow.value.receivable = await scf.getReceivable(api, flow.value.receivable!.id)
+  settle: {
+    send: async (key) => {
+      flow.value.financing = await scf.settle(api, key, flow.value.receivable!.id, flow.value.financing!.id)
+      flow.value.receivable = await scf.getReceivable(api, flow.value.receivable!.id)
+    },
   },
 }
 
 function act() {
-  const action = actions[step.value]
-  if (action) void run(step.value, action)
+  const command = actions[step.value]
+  if (command) void run(step.value, command)
 }
+
+/**
+ * The operator missed the confirmation's deadline: the funder prepares a new one (scf-core allows it only after
+ * expiry), which the operator must confirm again. Nothing here confirms the payout itself.
+ */
+function prepareAgain() {
+  void run('prepare', actions.prepare!)
+}
+
+const now = ref(Date.now())
+const expired = computed(() => step.value === 'operator' && confirmationExpired(flow.value, now.value))
+const clock = setInterval(() => { now.value = Date.now() }, 1000)
+onUnmounted(() => clearInterval(clock))
 
 async function refresh() {
   busy.value = true
@@ -240,6 +282,7 @@ const keys = computed(() => chainKeys(flow.value))
         <el-form
           v-if="step === 'place'"
           inline
+          :disabled="flow.pending.place !== undefined"
         >
           <el-form-item label="批次号">
             <el-input
@@ -266,6 +309,7 @@ const keys = computed(() => chainKeys(flow.value))
         <el-form
           v-if="step === 'apply'"
           inline
+          :disabled="flow.pending.apply !== undefined"
         >
           <el-form-item label="融资金额（CNY）">
             <el-input-number
@@ -292,15 +336,47 @@ const keys = computed(() => chainKeys(flow.value))
               浏览器里的任何角色都不能完成这一步；运维核对后在内网执行：
             </p>
           </el-alert>
-          <pre data-test="operator-command">{{ operatorCommand }}</pre>
-          <el-button
-            type="primary"
-            data-test="refresh"
-            :loading="busy"
-            @click="refresh"
-          >
-            刷新融资状态
-          </el-button>
+          <el-alert
+            v-if="expired"
+            type="warning"
+            :closable="false"
+            show-icon
+            data-test="expired"
+            title="这张放款确认单已过期，运维无法再用它确认；资金方可重新发起，再交运维复核"
+          />
+          <pre
+            v-else
+            data-test="operator-command"
+          >{{ operatorCommand }}</pre>
+          <div class="buttons">
+            <el-button
+              type="primary"
+              data-test="refresh"
+              :loading="busy"
+              @click="refresh"
+            >
+              刷新融资状态
+            </el-button>
+            <template v-if="expired">
+              <el-button
+                v-if="myPersona !== 'FUNDER'"
+                data-test="switch-funder"
+                :disabled="busy"
+                @click="switchTo('FUNDER')"
+              >
+                切换为资金方
+              </el-button>
+              <el-button
+                v-else
+                type="warning"
+                data-test="prepare-again"
+                :loading="busy"
+                @click="prepareAgain"
+              >
+                重新发起放款确认
+              </el-button>
+            </template>
+          </div>
         </template>
 
         <div
@@ -335,9 +411,10 @@ const keys = computed(() => chainKeys(flow.value))
             {{ info.title }}
           </el-button>
           <span
-            v-if="flow.pendingKeys[step]"
+            v-if="flow.pending[step]"
             class="muted"
-          >上次结果未知，重试会沿用同一幂等键</span>
+            data-test="pending-note"
+          >上次结果未知，重试会原样重发同一请求（同一幂等键、同样参数）</span>
         </div>
       </template>
 

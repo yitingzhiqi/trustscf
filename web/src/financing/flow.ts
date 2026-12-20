@@ -34,14 +34,29 @@ export interface FlowState {
   receivable?: ReceivableView
   financing?: FinancingView
   confirmation?: ConfirmationView
-  /** Idempotency keys of steps whose outcome is unknown (network error, 5xx): a retry reuses them. */
-  pendingKeys: Partial<Record<StepId, string>>
+  /**
+   * Requests whose outcome is unknown (network error, 5xx), by step: a retry resends exactly this key and
+   * body, because scf-core answers a reused key with different parameters with 409 REQUEST_ID_CONFLICT.
+   */
+  pending: Partial<Record<StepId, PendingRequest>>
   /** The key the order was placed with, kept to show that resending it creates no second order. */
   placeKey?: string
 }
 
+export interface PendingRequest {
+  key: string
+  /** The command's parameters as first sent (order form, financing amount, ...); absent for bodiless commands. */
+  body?: unknown
+}
+
 export function emptyFlow(): FlowState {
-  return { pendingKeys: {} }
+  return { pending: {} }
+}
+
+/** The payout confirmation can be prepared again once the current one has expired (FinancingService). */
+export function confirmationExpired(state: FlowState, now: number = Date.now()): boolean {
+  const expiresAt = state.confirmation ? Date.parse(state.confirmation.expiresAt) : Number.NaN
+  return !Number.isNaN(expiresAt) && now >= expiresAt
 }
 
 export function currentStep(state: FlowState): StepId {
@@ -108,7 +123,7 @@ export function loadFlow(storage: Storage = sessionStorage): FlowState {
   if (!raw) return emptyFlow()
   try {
     const value = JSON.parse(raw) as FlowState
-    if (value && typeof value === 'object' && value.pendingKeys && typeof value.pendingKeys === 'object') {
+    if (value && typeof value === 'object' && value.pending && typeof value.pending === 'object') {
       return value
     }
   } catch {

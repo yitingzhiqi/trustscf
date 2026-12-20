@@ -98,12 +98,63 @@ describe('FinancingView', () => {
     const wrapper = await mountPage(FinancingView, api, 'SUPPLIER')
     await wrapper.get('[data-test="act"]').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('重试会沿用同一幂等键')
+    expect(wrapper.text()).toContain('重试会原样重发同一请求')
     await wrapper.get('[data-test="act"]').trigger('click')
     await flushPromises()
     const keys = request.mock.calls.filter(([path]) => path.endsWith('/shipment')).map(([, o]) => o?.headers?.['Idempotency-Key'])
     expect(keys[0]).toBe(keys[1])
     expect(wrapper.get('[data-test="step-title"]').text()).toBe('收货')
+  })
+
+  it('replays the original parameters with the pending key, whatever the form shows now', async () => {
+    let calls = 0
+    const { api, request } = fakeApi((path, options) => {
+      if (path === '/api/scf/orders') {
+        calls++
+        return calls === 1 ? new ApiError({ status: 503, title: 'Service Unavailable' }) : placed
+      }
+      return ledgerEmpty(path, options)
+    })
+    const wrapper = await mountPage(FinancingView, api)
+    await wrapper.get('[data-test="act"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="pending-note"]').exists()).toBe(true)
+    // Reload: the pending request survives in sessionStorage, and the form cannot change what is resent.
+    wrapper.unmount()
+    const again = await mountPage(FinancingView, api)
+    expect(again.find('form').classes().join(' ') + again.html()).toContain('is-disabled')
+    await again.get('[data-test="act"]').trigger('click')
+    await flushPromises()
+    const sent = request.mock.calls.filter(([path]) => path === '/api/scf/orders').map(([, o]) => o)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]?.headers).toEqual(sent[0]?.headers)
+    expect(sent[1]?.body).toEqual(sent[0]?.body)
+    expect(again.get('[data-test="step-title"]').text()).toBe('发货')
+  })
+
+  it('lets the funder prepare a new confirmation once the operator missed the deadline', async () => {
+    saveFlow({
+      ...emptyFlow(),
+      order: { ...placed, status: 'RECEIVED' } as never,
+      receivable: { id: '22', receivableNo: 'RCV-22', amount: 103800, status: 'FINANCING_REQUESTED' } as never,
+      financing: { id: '33', financingNo: 'FIN-33', amount: 83040, status: 'PENDING_CONFIRMATION' } as never,
+      confirmation: { id: '44', financingId: '33', expiresAt: '2000-01-01T00:00:00Z' },
+    })
+    const fresh = { id: '45', financingId: '33', expiresAt: '2999-01-01T00:00:00Z' }
+    const { api, request } = fakeApi((path, options) => {
+      if (path.endsWith('/disbursement-preparation')) return fresh
+      if (path === '/api/scf/receivables/22/financings/33') return { id: '33', financingNo: 'FIN-33', status: 'PENDING_CONFIRMATION' }
+      if (path === '/api/scf/receivables/22') return { id: '22', receivableNo: 'RCV-22', status: 'FINANCING_REQUESTED' }
+      return ledgerEmpty(path, options)
+    })
+    const wrapper = await mountPage(FinancingView, api, 'FUNDER')
+    expect(wrapper.find('[data-test="expired"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="operator-command"]').exists()).toBe(false)
+    await wrapper.get('[data-test="prepare-again"]').trigger('click')
+    await flushPromises()
+    expect(request.mock.calls.some(([path]) => path.endsWith('/disbursement-preparation'))).toBe(true)
+    expect(wrapper.find('[data-test="expired"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="operator-command"]').text()).toContain('"confirmationId":"45"')
   })
 
   it('leaves the payout to the operator: no button, a command without any token', async () => {
