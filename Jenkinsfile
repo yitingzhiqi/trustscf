@@ -63,6 +63,13 @@ pipeline {
                         always { junit allowEmptyResults: true, testResults: '**/target/surefire-reports/*.xml' }
                     }
                 }
+                stage('Web (Node 26)') {
+                    // web/ demo (T601, ADR-0031): plain Node image, no Docker socket, npm cache in the workspace.
+                    agent { docker { label NODE_LABEL; image "${env.REGISTRY_MIRROR ?: ''}node:26.15.1-bookworm"; reuseNode false } }
+                    steps {
+                        sh 'npm_config_cache="$WORKSPACE/.npm-cache" make web-build'
+                    }
+                }
                 stage('Flink job (JDK 21)') {
                     agent { docker { label NODE_LABEL; image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
                     steps {

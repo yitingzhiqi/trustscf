@@ -21,6 +21,22 @@ trustscf:
       secret: ${GATEWAY_JWT_SECRET:}
       issuer: ${GATEWAY_JWT_ISSUER:trustscf-dev}
       audience: ${GATEWAY_JWT_AUDIENCE:trustscf-api}
+    # One-click demo tokens for the web demo (T601, ADR-0010). Off by default: when on, anyone who
+    # can reach the gateway gets every persona below. Throwaway demo environments only.
+    demo-login:
+      enabled: ${GATEWAY_DEMO_LOGIN_ENABLED:false}
+      ttl: 15m
+      # Party ids used by the demo data (docs/demo/).
+      personas:
+        BUYER:
+          caller-id: BUYER-0001
+          roles: [BUYER]
+        SUPPLIER:
+          caller-id: SUPPLIER-0001
+          roles: [SUPPLIER]
+        FUNDER:
+          caller-id: FUNDER-0001
+          roles: [FUNDER]
     rate-limit:
       replenish-rate: ${GATEWAY_RATE_LIMIT_PER_SECOND:20}
       burst-capacity: ${GATEWAY_RATE_LIMIT_BURST:40}

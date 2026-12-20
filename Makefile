@@ -97,6 +97,17 @@ demo-env-check: ## Check the health of demos retained with KEEP=1
 demo-env-verify-clean: ## Check for demo resources left behind after cleanup
 	tools/demo-env/run-demo-env.sh verify-clean
 
+# T601 browser demo (web/, ADR-0031). Needs Node 26 and npm; independent of the Maven build.
+.PHONY: web-build web-dev
+
+TRUSTSCF_GATEWAY_URL ?= http://localhost:8080
+
+web-build: ## Build the web demo: npm ci, lint, type check, unit tests, production bundle in web/dist
+	cd web && npm ci && npm run lint && npm run typecheck && npm run test && npm run build
+
+web-dev: ## Run the web demo dev server on :5173, proxying /api and /auth to TRUSTSCF_GATEWAY_URL
+	cd web && npm ci && TRUSTSCF_GATEWAY_URL=$(TRUSTSCF_GATEWAY_URL) npm run dev
+
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)
 # flink-jobs/ holds the real jobs (T104); the T007 spike still builds with FLINK_POM=spikes/flink-job/pom.xml.

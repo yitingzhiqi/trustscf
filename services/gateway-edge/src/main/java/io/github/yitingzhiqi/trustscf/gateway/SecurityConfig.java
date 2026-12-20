@@ -3,6 +3,7 @@ package io.github.yitingzhiqi.trustscf.gateway;
 import java.util.Base64;
 import java.util.regex.Pattern;
 import javax.crypto.spec.SecretKeySpec;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -46,7 +47,8 @@ class SecurityConfig {
     private static final int MIN_KEY_BYTES = 32;
 
     @Bean
-    SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
+    SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http,
+            @Value("${" + DemoLoginProperties.ENABLED + ":false}") boolean demoLogin) {
         return http
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
@@ -55,13 +57,19 @@ class SecurityConfig {
                 .requestCache(ServerHttpSecurity.RequestCacheSpec::disable)
                 // Stateless: no session, every request carries its own token.
                 .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
-                .authorizeExchange(exchanges -> exchanges
-                        .pathMatchers(HttpMethod.GET, "/livez", "/readyz", "/actuator/health", "/actuator/health/**",
-                                "/actuator/info").permitAll()
-                        // Service-to-service endpoints are never exposed, even to valid tokens.
-                        .pathMatchers("/api/*/internal/**").denyAll()
-                        .pathMatchers("/api/**").authenticated()
-                        .anyExchange().denyAll())
+                .authorizeExchange(exchanges -> {
+                    if (demoLogin) {
+                        // Throwaway demo environments only (ADR-0010, T601): mints tokens without credentials.
+                        exchanges.pathMatchers(DemoLoginConfig.PATH).permitAll();
+                    }
+                    exchanges
+                            .pathMatchers(HttpMethod.GET, "/livez", "/readyz", "/actuator/health", "/actuator/health/**",
+                                    "/actuator/info").permitAll()
+                            // Service-to-service endpoints are never exposed, even to valid tokens.
+                            .pathMatchers("/api/*/internal/**").denyAll()
+                            .pathMatchers("/api/**").authenticated()
+                            .anyExchange().denyAll();
+                })
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> { })
                         .authenticationEntryPoint(ProblemResponses.unauthorized())
@@ -75,6 +83,18 @@ class SecurityConfig {
     @Bean
     ReactiveJwtDecoder jwtDecoder(GatewayEdgeProperties properties) {
         var jwt = properties.jwt();
+        var decoder = NimbusReactiveJwtDecoder.withSecretKey(hmacKey(jwt))
+                .macAlgorithm(MacAlgorithm.HS256)
+                .build();
+        decoder.setJwtValidator(validator(jwt));
+        return decoder;
+    }
+
+    /**
+     * The HS256 key from {@code GATEWAY_JWT_SECRET}, shared by the decoder and the demo login
+     * (T601). Missing, non-Base64 or shorter than 256 bits stops startup.
+     */
+    static SecretKeySpec hmacKey(GatewayEdgeProperties.Jwt jwt) {
         if (jwt == null || jwt.secret() == null || jwt.secret().isBlank()) {
             throw new IllegalStateException("trustscf.gateway.jwt.secret (GATEWAY_JWT_SECRET) is not set");
         }
@@ -87,11 +107,7 @@ class SecurityConfig {
         if (key.length < MIN_KEY_BYTES) {
             throw new IllegalStateException("trustscf.gateway.jwt.secret must decode to at least 256 bits for HS256");
         }
-        var decoder = NimbusReactiveJwtDecoder.withSecretKey(new SecretKeySpec(key, "HmacSHA256"))
-                .macAlgorithm(MacAlgorithm.HS256)
-                .build();
-        decoder.setJwtValidator(validator(jwt));
-        return decoder;
+        return new SecretKeySpec(key, "HmacSHA256");
     }
 
     static OAuth2TokenValidator<Jwt> validator(GatewayEdgeProperties.Jwt jwt) {
