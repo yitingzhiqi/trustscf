@@ -47,28 +47,40 @@ function asProblem(e: unknown): ApiProblem {
   return e instanceof ApiError ? e.problem : { status: 0, title: String(e) }
 }
 
+/**
+ * Bumped by every query. An answer that comes back after the page moved on (another batch, or the same
+ * batch queried again) belongs to a view that is gone, so it is dropped instead of overwriting this one.
+ */
+let view = 0
+
 async function load() {
+  const v = ++view
   loading.value = true
+  running.value = false
+  arbitrating.value = null
   problem.value = null
   selected.value = null
   arbitrations.value = {}
   const batch = batchNo.value.trim()
   try {
     const [docs, latest] = await Promise.all([reconcile.documents(api, batch), reconcile.latestRun(api, batch)])
+    if (v !== view) return
     documents.value = docs
     run.value = latest
     loadedBatch.value = batch
   } catch (e) {
+    if (v !== view) return
     documents.value = []
     run.value = null
     loadedBatch.value = null
     problem.value = asProblem(e)
   } finally {
-    loading.value = false
+    if (v === view) loading.value = false
   }
 }
 
 async function reconcileNow() {
+  const v = view
   running.value = true
   problem.value = null
   const batch = loadedBatch.value!
@@ -76,25 +88,29 @@ async function reconcileNow() {
     // The run covers every document the server holds now, so reload them too; documents arriving
     // between the two calls show up as the stale warning rather than being silently missed.
     const latest = await reconcile.run(api, batch)
-    documents.value = await reconcile.documents(api, batch)
+    const docs = await reconcile.documents(api, batch)
+    if (v !== view) return
+    documents.value = docs
     run.value = latest
     selected.value = null
     arbitrations.value = {}
   } catch (e) {
-    problem.value = asProblem(e)
+    if (v === view) problem.value = asProblem(e)
   } finally {
-    running.value = false
+    if (v === view) running.value = false
   }
 }
 
 async function arbitrate(d: Discrepancy) {
+  const v = view
   arbitrating.value = d.id
   try {
-    arbitrations.value[d.id] = await reconcile.arbitrate(api, d.id)
+    const result = await reconcile.arbitrate(api, d.id)
+    if (v === view) arbitrations.value[d.id] = result
   } catch (e) {
-    arbitrations.value[d.id] = asProblem(e)
+    if (v === view) arbitrations.value[d.id] = asProblem(e)
   } finally {
-    arbitrating.value = null
+    if (v === view) arbitrating.value = null
   }
 }
 

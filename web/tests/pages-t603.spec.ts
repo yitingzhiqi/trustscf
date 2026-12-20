@@ -129,6 +129,31 @@ describe('ReconcileView', () => {
     expect(wrapper.find('[data-test="stale"]').exists()).toBe(false)
   })
 
+  it('drops a rerun that finishes after another batch was queried', async () => {
+    let finishRun!: (v: unknown) => void
+    const otherOrder: ReconDocument = { ...order, id: 9, batchNo: 'BATCH-00009', docNo: 'PO-9', businessKey: 'recon:BATCH-00009:ORDER:PO-9' }
+    const { api } = fakeApi((path, options) => {
+      if (path === '/api/reconcile/batches/BATCH-00000/runs' && options?.method === 'POST') {
+        return new Promise((resolve) => { finishRun = resolve })
+      }
+      if (path.startsWith('/api/reconcile/batches/BATCH-00000/documents')) return [order, receipt, invoiceV1, payment, invoiceV2]
+      if (path.startsWith('/api/reconcile/batches/BATCH-00000/runs/latest')) return conflictRun
+      if (path.startsWith('/api/reconcile/batches/BATCH-00009/documents')) return [otherOrder]
+      if (path.startsWith('/api/reconcile/batches/BATCH-00009/runs/latest')) return { ...conflictRun, batchNo: 'BATCH-00009', documentCount: 1, discrepancyCount: 0, discrepancies: [] }
+      return undefined
+    })
+    const wrapper = await mountPage(ReconcileView, api)
+    await wrapper.get('[data-test="run"]').trigger('click')
+    await wrapper.get('[data-test="batch-no"]').setValue('BATCH-00009')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    finishRun(conflictRun)
+    await flushPromises()
+    expect(wrapper.find('[data-test="cell-PO-9-ORDER"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="cell-PO-1-INVOICE"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="no-discrepancy"]').text()).toContain('全部对上')
+  })
+
   it('shows an empty batch and a never-reconciled batch without errors', async () => {
     const notFound = new ApiError({ status: 404, title: 'Not Found' })
     const { api } = fakeApi(() => notFound)
@@ -282,6 +307,34 @@ describe('KnowledgeView', () => {
     await flushPromises()
     const search = request.mock.calls.find(([p]) => p === '/api/knowledge/search')!
     expect(search[1]).toMatchObject({ body: { query: EXAMPLE_B1, docType: undefined, debug: true } })
+    wrapper.unmount()
+  })
+
+  it('drops a debug search that finishes after a new question was asked', async () => {
+    let finishSearch!: (v: unknown) => void
+    let searches = 0
+    const { api } = fakeApi((path) => {
+      if (path === '/api/knowledge/answer') return answered
+      if (path === '/api/knowledge/search') {
+        searches++
+        if (searches === 1) return new Promise((resolve) => { finishSearch = resolve })
+        return { hits: [], reranked: false, degraded: [], staleDropped: 0, debug: { vector: [], keyword: [], fused: [], reranked: [] } }
+      }
+      return undefined
+    })
+    const wrapper = await mountPage(KnowledgeView, api)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await wrapper.get('[data-test="debug"] .el-collapse-item__header').trigger('click')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    finishSearch({ hits: [], reranked: true, degraded: [], staleDropped: 0, debug: { vector: [{ rank: 1, chunkId: 'old', score: 1 }], keyword: [], fused: [], reranked: [] } })
+    await flushPromises()
+    await wrapper.get('[data-test="debug"] .el-collapse-item__header').trigger('click')
+    await flushPromises()
+    expect(searches).toBe(2)
+    expect(wrapper.get('[data-test="debug-summary"]').text()).toContain('向量路 0 个候选')
     wrapper.unmount()
   })
 

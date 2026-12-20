@@ -49,22 +49,33 @@ function scope(): KnowledgeDocType | undefined {
   return docType.value === 'ALL' ? undefined : docType.value
 }
 
+/**
+ * Bumped by every question. Answers and debug searches that come back for an earlier question are
+ * dropped, so the page never shows one question's results under another.
+ */
+let generation = 0
+
 async function ask() {
+  const g = ++generation
   asking.value = true
   problem.value = null
   answer.value = null
+  asked.value = null
   debug.value = null
+  debugLoading.value = false
   debugProblem.value = null
   debugOpen.value = []
   const q = question.value.trim()
   const docTypeAsked = scope()
   try {
-    answer.value = await knowledge.answer(api, q, docTypeAsked)
+    const result = await knowledge.answer(api, q, docTypeAsked)
+    if (g !== generation) return
+    answer.value = result
     asked.value = { question: q, docType: docTypeAsked }
   } catch (e) {
-    problem.value = asProblem(e)
+    if (g === generation) problem.value = asProblem(e)
   } finally {
-    asking.value = false
+    if (g === generation) asking.value = false
   }
 }
 
@@ -72,14 +83,16 @@ async function ask() {
 async function onDebugToggle(open: string[]) {
   debugOpen.value = open
   if (!open.includes('debug') || debug.value || debugLoading.value || !asked.value) return
+  const g = generation
   debugLoading.value = true
   debugProblem.value = null
   try {
-    debug.value = await knowledge.searchDebug(api, asked.value.question, asked.value.docType)
+    const result = await knowledge.searchDebug(api, asked.value.question, asked.value.docType)
+    if (g === generation) debug.value = result
   } catch (e) {
-    debugProblem.value = asProblem(e)
+    if (g === generation) debugProblem.value = asProblem(e)
   } finally {
-    debugLoading.value = false
+    if (g === generation) debugLoading.value = false
   }
 }
 
