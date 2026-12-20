@@ -17,6 +17,9 @@ declare -Ar COMPONENTS=(
     [p3]='ledger:38080:UP scf-core:38081:UP reconcile:38082:UP iot-ingest:38083:UP knowledge:38084:UP risk-agent:38085:UP emqx::exited'
     [p4]='llm-gateway:38408:UP fault-simulator:39408:cleanup-only'
 )
+# make demo-web (T605): gateway-edge and the pages served by vite preview.
+WEB_DEMO_PORTS=(38086 4173)
+WEB_DEMO_WORK=target/demo-web
 FISCO_LABEL=io.github.yitingzhiqi.trustscf.demo.fisco
 FISCO_P2P=30330 FISCO_RPC=30220
 MODULES=services/ledger,services/scf-core,services/reconcile,services/iot-ingest,services/knowledge,services/risk-agent,services/llm-gateway,tools/device-sim,tools/doc-datagen,tools/demo
@@ -166,6 +169,16 @@ verify_clean() {
             if listening "$port"; then
                 residue "$scope" "FISCO port 127.0.0.1:$port is listening (down targets: demo-p1-down, demo-p2-down, demo-p3-down)"
             fi
+        done
+    fi
+    # The web demo (T605) shares demo-p3's compose project and service ports (checked above under p3); its own
+    # gateway, pages and state files are checked here.
+    if [[ -z $scope || $scope == p3 ]]; then
+        for port in "${WEB_DEMO_PORTS[@]}"; do
+            if listening "$port"; then residue p3 "Web demo port 127.0.0.1:$port is listening (down target: demo-web-down)"; fi
+        done
+        for file in "$WEB_DEMO_WORK"/{pids,secrets.env,fisco}; do
+            if [[ -e $file || -L $file ]]; then residue p3 "Path $file (down target: demo-web-down)"; fi
         done
     fi
     # Catch state under other target/demo-p* directories without opening their files.

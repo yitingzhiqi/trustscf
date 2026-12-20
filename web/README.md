@@ -4,7 +4,8 @@ Browser demo of the cold-chain story (P6). Vue 3 + Vite + TypeScript + Element P
 [ADR-0031](../docs/adr/0031-web-demo-frontend.md). T601 is the skeleton: role-button login,
 routing and the API client. T602 adds the device page (设备与上链) and the receivable page
 (应收与融资); T603 the reconciliation page (四方对账) and the document Q&A page (文档问答); T604 the
-risk agent page (风控 Agent) and the overview timeline (总览).
+risk agent page (风控 Agent) and the overview timeline (总览). T605 adds the one-command demo environment and the
+Playwright smoke test.
 
 ## Pages
 
@@ -40,6 +41,19 @@ Needs Node 26 (`.nvmrc`) and npm. No JDK.
 - The token is kept in `sessionStorage` (gone when the tab closes) and expires after 15 minutes.
 - `src/api/client.ts` adds the bearer token, accepts only relative `/api/` paths, and turns errors
   into the platform shape (`title`, `code`, `requestId`); a 401 ends the session.
+
+## Demo environment and smoke test (T605)
+
+`make demo-web` starts every backend the pages need, gateway-edge with the demo login on `:38086`, and the built
+pages served by `vite preview` on http://127.0.0.1:4173 (same `/api`, `/auth` proxy as the dev server, see
+`vite.config.ts`). `make demo-web-smoke` runs the Playwright story in `e2e/` against it, `make demo-web-down`
+removes it. Details, data and prerequisites: [docs/demo/web.md](../docs/demo/web.md).
+
+| Command | What it does |
+|---|---|
+| `npm run e2e` | Playwright (`e2e/playwright.config.ts`); needs `TRUSTSCF_E2E_OPERATOR_TOKEN`, which `make demo-web-smoke` passes |
+
+The smoke test is not part of `make web-build`: it needs the whole backend and the real model.
 
 ## Trying it end to end (cloud session)
 

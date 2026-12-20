@@ -10,6 +10,11 @@
 #   KEEP=1 make demo-p3          # leave everything running afterwards (stop with: make demo-p3-down)
 #   SKIP_BUILD=1 make demo-p3    # reuse the jars of the previous build
 #
+# WEB_DEMO=1 is set by tools/demo/run-web-demo.sh (make demo-web, T605) and only by it: work directory
+# target/demo-web, also builds gateway-edge and recon-datagen, gives scf-core an operator token, imports revised
+# contract versions and the planted policy, then stops before the P3 story and keeps everything running, so the
+# whole story is still to be walked through in the browser.
+#
 # Where: a cloud session or a remote host with ~10 GB free memory and Docker. Never on a laptop (AGENTS.md
 # 5.1), and not on dev-aws or dev-kamatera next to their resident stacks.
 # Needs JDK 25 in JAVA_HOME (services), JDK 21 in JAVA21_HOME (Flink job, ADR-0003), docker compose, curl, jq,
@@ -22,7 +27,13 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 DEMO=$ROOT/tools/demo
-WORK=${DEMO_WORK:-$ROOT/target/demo-p3}
+WEB_DEMO=${WEB_DEMO:-0}
+if [[ "$WEB_DEMO" == 1 ]]; then
+  WORK=${DEMO_WORK:-$ROOT/target/demo-web}
+  KEEP=1
+else
+  WORK=${DEMO_WORK:-$ROOT/target/demo-p3}
+fi
 MVN=${MVN:-$ROOT/mvnw}
 JAVA21_HOME=${JAVA21_HOME:-${JAVA_HOME:-}}
 IOT_ENV=dev
@@ -38,6 +49,8 @@ SECRET_VARS=(DEMO_MYSQL_ROOT_PASSWORD DEMO_MYSQL_LEDGER_PASSWORD DEMO_MYSQL_SCF_
              DEMO_MYSQL_RECONCILE_PASSWORD DEMO_MYSQL_KNOWLEDGE_PASSWORD DEMO_MYSQL_RISK_AGENT_PASSWORD
              DEMO_S3_ACCESS_KEY DEMO_S3_SECRET_KEY DEMO_CLICKHOUSE_PASSWORD DEMO_CLICKHOUSE_IOT_QUERY_PASSWORD
              DEMO_ELASTIC_PASSWORD DEMO_MILVUS_ROOT_PASSWORD)
+# The web demo's own secrets: the operator token scf-core checks for the payout confirmation, the gateway's JWT key.
+[[ "$WEB_DEMO" != 1 ]] || SECRET_VARS+=(DEMO_SCF_OPERATOR_TOKEN DEMO_GATEWAY_JWT_SECRET)
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
@@ -89,7 +102,9 @@ PIDS=()
 cleanup() {
   local status=$?
   if [[ "${KEEP:-0}" == 1 && $status == 0 ]]; then
-    printf '\nKEEP=1: services and dependencies keep running (pids in %s/pids). Stop: make demo-p3-down\n' "$WORK"
+    local stop=demo-p3-down
+    [[ "$WEB_DEMO" != 1 ]] || stop=demo-web-down
+    printf '\nKEEP=1: services and dependencies keep running (pids in %s/pids). Stop: make %s\n' "$WORK" "$stop"
     [[ "$CHAIN_MODE" != fisco ]] || info "The temporary FISCO chain is still running"
     for pid in "${PIDS[@]}"; do kill -0 "$pid" 2>/dev/null && echo "$pid $(start_time "$pid")"; done > "$WORK/pids"
     return
@@ -102,7 +117,7 @@ cleanup() {
   rm -f "$WORK/secrets.env"
   [[ $status == 0 ]] || printf 'Logs are in %s\n' "$WORK" >&2
   if (( chain_status != 0 )); then
-    printf 'FISCO cleanup failed, retry make demo-p3-down\n' >&2
+    printf 'FISCO cleanup failed, retry make %s\n' "$([[ "$WEB_DEMO" == 1 ]] && echo demo-web-down || echo demo-p3-down)" >&2
     (( status != 0 )) || exit "$chain_status"
   fi
 }
@@ -111,7 +126,9 @@ trap cleanup EXIT
 # ---------------------------------------------------------------------------------------------- build
 if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
   say "0. Build (services on JDK 25, Flink job on JDK 21)"
-  "$MVN" -B -ntp -q install -DskipTests -pl services/ledger,services/scf-core,services/reconcile,services/iot-ingest,services/knowledge,services/risk-agent,tools/device-sim,tools/doc-datagen,tools/demo -am
+  modules=services/ledger,services/scf-core,services/reconcile,services/iot-ingest,services/knowledge,services/risk-agent,tools/device-sim,tools/doc-datagen,tools/demo
+  [[ "$WEB_DEMO" != 1 ]] || modules+=,services/gateway-edge,tools/recon-datagen
+  "$MVN" -B -ntp -q install -DskipTests -pl "$modules" -am
   JAVA_HOME=$JAVA21_HOME "$MVN" -B -ntp -q -f "$ROOT/flink-jobs/pom.xml" package -DskipTests
   JAVA_HOME=$JAVA21_HOME "$MVN" -B -ntp -q -f "$ROOT/flink-jobs/pom.xml" dependency:build-classpath \
     -Dmdep.includeScope=provided -Dmdep.outputFile="$WORK/flink.classpath"
@@ -125,7 +142,8 @@ umask 077
   for v in "${SECRET_VARS[@]}"; do
     case "$v" in
       DEMO_S3_ACCESS_KEY) echo "$v=demo$(rand 12)" ;;
-      DEMO_S3_SECRET_KEY) echo "$v=$(rand 32)" ;;
+      DEMO_S3_SECRET_KEY|DEMO_SCF_OPERATOR_TOKEN) echo "$v=$(rand 32)" ;;
+      DEMO_GATEWAY_JWT_SECRET) echo "$v=$(head -c 32 /dev/urandom | base64 | tr -d '\n')" ;; # 256 bits (ADR-0010)
       *) echo "$v=$(rand)" ;;
     esac
   done
@@ -186,9 +204,14 @@ say "2. Services: ledger ($CHAIN_MODE chain), iot-ingest (with the read-only que
 # shellcheck disable=SC2046
 start_service ledger $PORT_LEDGER $(mysql_env trustscf_ledger "$DEMO_MYSQL_LEDGER_PASSWORD") \
   "${LEDGER_ENV[@]}"
+INGEST_EXTRA=()
+# The web demo's 「校验原文」 recomputes a window's Merkle root from the original in S3 (T602).
+[[ "$WEB_DEMO" != 1 ]] || INGEST_EXTRA=(TRUSTSCF_IOT_VERIFY_LEDGER_URL=$LEDGER_URL S3_ENDPOINT=http://127.0.0.1:38333
+  S3_ACCESS_KEY="$DEMO_S3_ACCESS_KEY" S3_SECRET_KEY="$DEMO_S3_SECRET_KEY")
 start_service iot-ingest $PORT_INGEST TRUSTSCF_ENV=$IOT_ENV SPRING_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:39092 \
   TRUSTSCF_IOT_MQTT_HOST=127.0.0.1 TRUSTSCF_IOT_MQTT_PORT=31883 \
-  TRUSTSCF_IOT_QUERY_CLICKHOUSE_URL=http://127.0.0.1:38123 TRUSTSCF_IOT_QUERY_CLICKHOUSE_PASSWORD="$DEMO_CLICKHOUSE_IOT_QUERY_PASSWORD"
+  TRUSTSCF_IOT_QUERY_CLICKHOUSE_URL=http://127.0.0.1:38123 TRUSTSCF_IOT_QUERY_CLICKHOUSE_PASSWORD="$DEMO_CLICKHOUSE_IOT_QUERY_PASSWORD" \
+  "${INGEST_EXTRA[@]}"
 # shellcheck disable=SC2046
 start_service knowledge $PORT_KNOWLEDGE $(mysql_env trustscf_knowledge "$DEMO_MYSQL_KNOWLEDGE_PASSWORD") \
   TRUSTSCF_ENV=demo TRUSTSCF_KNOWLEDGE_LEDGER_BASE_URL=$LEDGER_URL \
@@ -241,7 +264,9 @@ info "stopped the Flink job and EMQX (iot-ingest keeps answering the agent's win
 # ---------------------------------------------------------------------------------------------- documents
 say "4. Contracts and policies: doc-datagen imports them into knowledge (originals to S3, hashes on chain)"
 rm -rf "$WORK/docs"
-"$JAVA25" -Dstdout.encoding=UTF-8 -jar "$(jar_of tools/doc-datagen)" --contracts 1 --policies 1 --revise 0 \
+REVISE=0
+[[ "$WEB_DEMO" != 1 ]] || REVISE=1 # a revised contract version, so the Q&A page can show a conflict side by side
+"$JAVA25" -Dstdout.encoding=UTF-8 -jar "$(jar_of tools/doc-datagen)" --contracts 1 --policies 1 --revise $REVISE \
   --out "$WORK/docs" --knowledge-url "http://127.0.0.1:$PORT_KNOWLEDGE" > "$WORK/doc-datagen.log" 2>&1 \
   || die "doc-datagen failed, see $WORK/doc-datagen.log"
 info "$(jq '.documents | length' "$WORK/docs/manifest.json") documents imported"
@@ -249,8 +274,12 @@ info "$(jq '.documents | length' "$WORK/docs/manifest.json") documents imported"
 # ---------------------------------------------------------------------------------------------- business
 say "5. Services: scf-core, reconcile, risk-agent (Qwen, nine read-only tools)"
 # shellcheck disable=SC2046
+SCF_EXTRA=()
+# Only the web demo confirms payouts (the operator step of its financing page); demo-p3 leaves it disabled.
+[[ "$WEB_DEMO" != 1 ]] || SCF_EXTRA=(TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN="$DEMO_SCF_OPERATOR_TOKEN")
 start_service scf-core $PORT_SCF $(mysql_env trustscf_scf_core "$DEMO_MYSQL_SCF_CORE_PASSWORD") \
-  TRUSTSCF_ENV=$IOT_ENV SPRING_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:39092 TRUSTSCF_SCF_LEDGER_BASE_URL=$LEDGER_URL
+  TRUSTSCF_ENV=$IOT_ENV SPRING_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:39092 TRUSTSCF_SCF_LEDGER_BASE_URL=$LEDGER_URL \
+  "${SCF_EXTRA[@]}"
 # shellcheck disable=SC2046
 start_service reconcile $PORT_RECONCILE $(mysql_env trustscf_reconcile "$DEMO_MYSQL_RECONCILE_PASSWORD") \
   TRUSTSCF_ENV=$IOT_ENV SPRING_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:39092 TRUSTSCF_RECONCILE_LEDGER_BASE_URL=$LEDGER_URL
@@ -269,6 +298,11 @@ driver() { "$JAVA25" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar "$(jar
   --reconcile-url "http://127.0.0.1:$PORT_RECONCILE" --ledger-url "$LEDGER_URL" \
   --knowledge-url "http://127.0.0.1:$PORT_KNOWLEDGE" --agent-url "http://127.0.0.1:$PORT_AGENT" \
   --batch-ok $BATCH_OK --batch-hot $BATCH_HOT --state "$WORK/state.json" "$@"; }
+if [[ "$WEB_DEMO" == 1 ]]; then
+  driver --phase plant || die "could not import the planted policy"
+  say "Backend ready for the web demo (tools/demo/run-web-demo.sh continues)"
+  exit 0
+fi
 driver --phase story || die "story steps failed"
 
 # The guard logs categories and a hash, never the text (T305).
