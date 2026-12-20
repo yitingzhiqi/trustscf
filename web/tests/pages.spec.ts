@@ -163,9 +163,14 @@ describe('FinancingView', () => {
       order: { ...placed, status: 'RECEIVED' } as never,
       receivable: { id: '22', receivableNo: 'RCV-22', amount: 103800, status: 'FINANCING_REQUESTED' } as never,
       financing: { id: '33', financingNo: 'FIN-33', amount: 83040, status: 'PENDING_CONFIRMATION' } as never,
-      confirmation: { id: '44', financingId: '33', expiresAt: '2026-12-20T09:00:00Z' },
+      confirmation: { id: '44', financingId: '33', expiresAt: '2999-01-01T00:00:00Z' },
     })
-    const { api } = fakeApi(ledgerEmpty)
+    // On entry the page reads the financing again; scf-core still has it waiting for the operator.
+    const { api } = fakeApi((path, options) => {
+      if (path === '/api/scf/receivables/22/financings/33') return { id: '33', financingNo: 'FIN-33', amount: 83040, status: 'PENDING_CONFIRMATION' }
+      if (path === '/api/scf/receivables/22') return { id: '22', receivableNo: 'RCV-22', amount: 103800, status: 'FINANCING_REQUESTED' }
+      return ledgerEmpty(path, options)
+    })
     const wrapper = await mountPage(FinancingView, api, 'FUNDER')
     expect(wrapper.find('[data-test="act"]').exists()).toBe(false)
     const command = wrapper.get('[data-test="operator-command"]').text()
@@ -173,6 +178,24 @@ describe('FinancingView', () => {
     expect(command).toContain('"confirmationId":"44"')
     expect(command).toContain('$TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN')
     expect(command).not.toContain('tok-')
+  })
+
+  it('reads the financing again on entry, so an approval made on the risk agent page shows up', async () => {
+    saveFlow({
+      ...emptyFlow(),
+      order: { ...placed, status: 'RECEIVED' } as never,
+      receivable: { id: '22', receivableNo: 'RCV-22', amount: 103800, status: 'FINANCING_REQUESTED' } as never,
+      financing: { id: '33', financingNo: 'FIN-33', amount: 83040, status: 'REQUESTED' } as never,
+    })
+    const { api, request } = fakeApi((path, options) => {
+      if (path === '/api/scf/receivables/22/financings/33') return { id: '33', financingNo: 'FIN-33', amount: 83040, status: 'APPROVED' }
+      if (path === '/api/scf/receivables/22') return { id: '22', receivableNo: 'RCV-22', amount: 103800, status: 'FINANCING_REQUESTED' }
+      return ledgerEmpty(path, options)
+    })
+    const wrapper = await mountPage(FinancingView, api, 'FUNDER')
+    expect(request).toHaveBeenCalledWith('/api/scf/receivables/22/financings/33')
+    expect(wrapper.get('[data-test="step-title"]').text()).toBe('确认放款')
+    expect(request.mock.calls.some(([path]) => String(path).endsWith('/approval'))).toBe(false)
   })
 
   it('shows that resending the order with the same key creates no second order', async () => {

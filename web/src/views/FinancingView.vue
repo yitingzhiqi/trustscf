@@ -224,6 +224,9 @@ const operatorCommand = computed(() => {
 })
 
 const keys = computed(() => chainKeys(flow.value))
+
+// The financing may have moved on elsewhere (the risk agent page approves or rejects it): read it again on entry.
+if (flow.value.financing) void refresh()
 </script>
 
 <template>
@@ -277,6 +280,13 @@ const keys = computed(() => chainKeys(flow.value))
         </div>
         <p class="muted">
           {{ info.description }}
+        </p>
+        <p
+          v-if="step === 'approve'"
+          class="muted"
+          data-test="agent-hint"
+        >
+          也可以先到「风控 Agent」页请 Agent 评估，资金方确认后由 risk-agent 审批；回到本页会重新读取融资状态。
         </p>
 
         <el-form

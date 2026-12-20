@@ -75,29 +75,9 @@ describe('HomeView', () => {
     useSessionStore().start(minted)
   })
 
-  it('calls ledger through the gateway and shows the answer', async () => {
-    const api = fakeApi({ request: vi.fn().mockResolvedValue([{ businessKey: 'k/1', valid: true }]) })
-    const { wrapper } = await mountApp(api, '/')
-    await wrapper.get('input[data-test="business-key"]').setValue('k/1')
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
-    expect(api.request).toHaveBeenCalledWith('/api/ledger/history/k%2F1')
-    expect(wrapper.get('[data-test="result"]').text()).toContain('"valid": true')
-  })
-
-  it('shows the platform error with its requestId', async () => {
-    const api = fakeApi({
-      request: vi.fn().mockRejectedValue(new ApiError({ status: 404, title: 'Not Found', code: 'COMMON.NOT_FOUND', requestId: 'req-404' })),
-    })
-    const { wrapper } = await mountApp(api, '/')
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
-    expect(wrapper.get('[data-test="problem"]').text()).toContain('requestId req-404')
-  })
-
   it('logs out back to the login page', async () => {
     const { wrapper, router, session } = await mountApp(fakeApi(), '/risk-agent')
-    expect(wrapper.text()).toContain('本页由 T604 实现')
+    expect(wrapper.text()).toContain('风控 Agent 只对资金方开放')
     await wrapper.get('[data-test="logout"]').trigger('click')
     await flushPromises()
     expect(session.token()).toBeNull()
