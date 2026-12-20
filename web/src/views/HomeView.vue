@@ -69,6 +69,7 @@ async function logout() {
       <el-main>
         <router-view />
         <el-card
+          v-if="route.name === 'overview'"
           class="check"
           shadow="never"
         >

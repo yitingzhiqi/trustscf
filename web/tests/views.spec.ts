@@ -96,8 +96,8 @@ describe('HomeView', () => {
   })
 
   it('logs out back to the login page', async () => {
-    const { wrapper, router, session } = await mountApp(fakeApi(), '/iot')
-    expect(wrapper.text()).toContain('本页由 T602 实现')
+    const { wrapper, router, session } = await mountApp(fakeApi(), '/reconcile')
+    expect(wrapper.text()).toContain('本页由 T603 实现')
     await wrapper.get('[data-test="logout"]').trigger('click')
     await flushPromises()
     expect(session.token()).toBeNull()
