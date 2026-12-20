@@ -183,7 +183,10 @@ start_service() { # name port extra-env...
   local name=$1 port=$2; shift 2
   local jvm=()
   [[ "$name" != ledger ]] || jvm=("${LEDGER_JVM[@]}")
-  env SERVER_PORT="$port" SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT=36379 "$@" \
+  local bind=()
+  # The web demo also opens scf-core's operator endpoint and a gateway with the demo login: loopback only.
+  [[ "$WEB_DEMO" != 1 ]] || bind=(SERVER_ADDRESS=127.0.0.1)
+  env "${bind[@]}" SERVER_PORT="$port" SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT=36379 "$@" \
     "$JAVA25" -Xmx384m "${jvm[@]}" -jar "$(jar_of "services/$name")" > "$WORK/$name.log" 2>&1 &
   PIDS+=($!)
 }

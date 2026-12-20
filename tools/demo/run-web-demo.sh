@@ -16,8 +16,8 @@
 #
 # Where: a cloud session or a remote host with ~10 GB free memory and Docker. Never on a laptop (AGENTS.md
 # 5.1). Needs what demo-p3 needs (JDK 25, JAVA21_HOME, docker compose, curl, jq, TRUSTSCF_DASHSCOPE_API_KEY)
-# plus Node 26 and npm. The demo login hands out every role to anyone who reaches the gateway: everything
-# listens on 127.0.0.1 only. Secrets stay in target/demo-web/secrets.env (600) and are never printed.
+# plus Node 26 and npm. The demo login hands out every role to anyone who reaches the gateway: the gateway, the
+# pages and (in this mode) the six services listen on 127.0.0.1 only. Secrets stay in target/demo-web/secrets.env (600) and are never printed.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -83,7 +83,8 @@ say "6. Reconciliation data: recon-datagen anchors and submits $RECON_BATCH with
 info "$RECON_BATCH reconciled; the 四方对账 page shows its findings"
 
 say "7. gateway-edge on :$PORT_GATEWAY with the demo login (throwaway environments only)"
-env SERVER_PORT=$PORT_GATEWAY SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT=36379 \
+# Loopback only: the demo login hands out every role to anyone who reaches this port (ADR-0010).
+env SERVER_ADDRESS=127.0.0.1 SERVER_PORT=$PORT_GATEWAY SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT=36379 \
   GATEWAY_JWT_SECRET="$DEMO_GATEWAY_JWT_SECRET" GATEWAY_DEMO_LOGIN_ENABLED=true \
   LEDGER_URI=http://127.0.0.1:38080 SCF_CORE_URI=http://127.0.0.1:38081 RECONCILE_URI=http://127.0.0.1:38082 \
   IOT_INGEST_URI=http://127.0.0.1:38083 KNOWLEDGE_URI=http://127.0.0.1:38084 RISK_AGENT_URI=http://127.0.0.1:38085 \
