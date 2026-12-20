@@ -71,8 +71,13 @@ async function load() {
 async function reconcileNow() {
   running.value = true
   problem.value = null
+  const batch = loadedBatch.value!
   try {
-    run.value = await reconcile.run(api, loadedBatch.value!)
+    // The run covers every document the server holds now, so reload them too; documents arriving
+    // between the two calls show up as the stale warning rather than being silently missed.
+    const latest = await reconcile.run(api, batch)
+    documents.value = await reconcile.documents(api, batch)
+    run.value = latest
     selected.value = null
     arbitrations.value = {}
   } catch (e) {

@@ -20,7 +20,8 @@ const question = ref(EXAMPLES[0]!)
 /** 'ALL' rather than '': Element Plus shows an empty-string value as no selection. */
 const docType = ref<KnowledgeDocType | 'ALL'>('ALL')
 const asking = ref(false)
-const asked = ref<string | null>(null)
+/** The question and scope the shown answer came from; the debug panel explains that search, not the form's current state. */
+const asked = ref<{ question: string; docType: KnowledgeDocType | undefined } | null>(null)
 const answer = ref<Answer | null>(null)
 const problem = ref<ApiProblem | null>(null)
 
@@ -56,9 +57,10 @@ async function ask() {
   debugProblem.value = null
   debugOpen.value = []
   const q = question.value.trim()
+  const docTypeAsked = scope()
   try {
-    answer.value = await knowledge.answer(api, q, scope())
-    asked.value = q
+    answer.value = await knowledge.answer(api, q, docTypeAsked)
+    asked.value = { question: q, docType: docTypeAsked }
   } catch (e) {
     problem.value = asProblem(e)
   } finally {
@@ -73,7 +75,7 @@ async function onDebugToggle(open: string[]) {
   debugLoading.value = true
   debugProblem.value = null
   try {
-    debug.value = await knowledge.searchDebug(api, asked.value, scope())
+    debug.value = await knowledge.searchDebug(api, asked.value.question, asked.value.docType)
   } catch (e) {
     debugProblem.value = asProblem(e)
   } finally {
@@ -84,6 +86,7 @@ async function onDebugToggle(open: string[]) {
 async function openOriginal(citation: Citation) {
   viewer.value = { citation, original: null, problem: null }
   verification.value = null
+  verifying.value = false
   viewerOpen.value = true
   try {
     const original = await knowledge.content(api, citation.docId, citation.version)
@@ -108,12 +111,15 @@ function openNumber(n: number) {
 async function verifyOriginal() {
   const c = viewer.value!.citation
   verifying.value = true
+  // A late answer for a document the drawer no longer shows must not be shown under another one.
+  const stillShown = () => viewer.value?.citation === c
   try {
-    verification.value = await knowledge.verify(api, c.docId, c.version)
+    const result = await knowledge.verify(api, c.docId, c.version)
+    if (stillShown()) verification.value = result
   } catch (e) {
-    verification.value = asProblem(e)
+    if (stillShown()) verification.value = asProblem(e)
   } finally {
-    verifying.value = false
+    if (stillShown()) verifying.value = false
   }
 }
 

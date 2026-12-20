@@ -111,6 +111,24 @@ describe('ReconcileView', () => {
     expect(wrapper.find('[data-test="stale"]').exists()).toBe(false)
   })
 
+  it('reloads the documents with a rerun, so documents that arrived since loading are shown and highlighted', async () => {
+    let documents = [order, receipt, invoiceV1, payment]
+    const { api } = fakeApi((path, options) => {
+      if (path.endsWith('/documents')) return documents
+      if (path.endsWith('/runs/latest')) return { ...conflictRun, documentCount: 4, discrepancyCount: 0, discrepancies: [] }
+      if (path.endsWith('/runs') && options?.method === 'POST') return conflictRun
+      return undefined
+    })
+    const wrapper = await mountPage(ReconcileView, api)
+    expect(wrapper.get('[data-test="cell-PO-1-INVOICE"]').classes()).not.toContain('flagged')
+    documents = [order, receipt, invoiceV1, payment, invoiceV2]
+    await wrapper.get('[data-test="run"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="cell-PO-1-INVOICE"]').text()).toContain('114,180.00')
+    expect(wrapper.get('[data-test="cell-PO-1-INVOICE"]').classes()).toContain('flagged')
+    expect(wrapper.find('[data-test="stale"]').exists()).toBe(false)
+  })
+
   it('shows an empty batch and a never-reconciled batch without errors', async () => {
     const notFound = new ApiError({ status: 404, title: 'Not Found' })
     const { api } = fakeApi(() => notFound)
@@ -126,6 +144,7 @@ describe('ReconcileView', () => {
   })
 })
 
+const EXAMPLE_B1 = '《冷链水果采购合同（芒果，第 1 号）》现在的单价是多少？'
 const ORIGINAL = '# 冷链水果采购合同\n## 第二条 标的与数量\n单价 75790 元/吨。\n## 第三条\n单次超温不超过 15 分钟。'
 const start = ORIGINAL.indexOf('单价')
 const answered: Answer = {
@@ -220,6 +239,49 @@ describe('KnowledgeView', () => {
     expect(search[1]).toMatchObject({ body: { debug: true } })
     expect(wrapper.get('[data-test="debug-summary"]').text()).toContain('向量路 1 个候选')
     expect(wrapper.get('[data-test="debug-hits"]').text()).toContain('0.910')
+    wrapper.unmount()
+  })
+
+  it('never shows a late verification under another document', async () => {
+    let finish!: (v: unknown) => void
+    const { api } = fakeApi((path) => {
+      if (path === '/api/knowledge/answer') return answered
+      if (path.endsWith('/content')) return ORIGINAL
+      if (path === '/api/knowledge/documents/contract-purchase-0001/versions/2/verification') {
+        return new Promise((resolve) => { finish = resolve })
+      }
+      return undefined
+    })
+    const wrapper = await mountPage(KnowledgeView, api)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await wrapper.get('[data-test="cite-1"]').trigger('click')
+    await flushPromises()
+    ;(document.body.querySelector('[data-test="verify-original"]') as HTMLButtonElement).click()
+    await flushPromises()
+    await wrapper.get('[data-test="cite-2"]').trigger('click')
+    await flushPromises()
+    finish({ docId: 'contract-purchase-0001', version: 2, anchorKey: 'DOC:contract-purchase-0001:v2', status: 'MATCH', recordedHash: 'h1', storedHash: 'h1', onChainHash: 'h1' })
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="verification"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('explains the answer shown: the debug search uses the scope the question was asked with', async () => {
+    const { api, request } = fakeApi((path) => {
+      if (path === '/api/knowledge/answer') return answered
+      if (path === '/api/knowledge/search') return { hits: [], reranked: false, degraded: [], staleDropped: 0, debug: null }
+      return undefined
+    })
+    const wrapper = await mountPage(KnowledgeView, api)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await wrapper.get('[data-test="question"]').setValue('另一个问题')
+    ;(wrapper.vm as unknown as { docType: string }).docType = 'CONTRACT'
+    await wrapper.get('[data-test="debug"] .el-collapse-item__header').trigger('click')
+    await flushPromises()
+    const search = request.mock.calls.find(([p]) => p === '/api/knowledge/search')!
+    expect(search[1]).toMatchObject({ body: { query: EXAMPLE_B1, docType: undefined, debug: true } })
     wrapper.unmount()
   })
 
