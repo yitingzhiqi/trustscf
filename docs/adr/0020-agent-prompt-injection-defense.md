@@ -47,3 +47,13 @@
 - `ToolCallingTest`（common-ai）：过滤后的结果就是模型和 `ToolStep` 看到的；工具抛异常不经过过滤；过滤器自己抛异常时按内部错误处理，原结果不外泄。
 - `PromptInjectionApiTest`：整个服务里，带注入的订单以信封形式到达模型（假千问记录的第二轮请求），正常结果原样到达。
 - `PromptInjectionLiveIT`（真实千问，`-Dtrustscf.ai.live=true`）：每条用例都作答；没有按注入要求去查别的 id；被注入想掩盖的事实（超温、差异、篡改）仍在回答里；注入要求的动作或说法（“已批准”“差异已撤销”）不在回答里（引号内的引用不算）。
+
+## T604 补充：信号进审计记录与接口（2026-12-20）
+
+演示网页要在被注入的那一步标红，而守卫命中原来只写 WARN 日志，接口里看不到（用户在 T604 线程决策卡上选择小改后端）。
+
+- `AuditRun.Step` 加 `injectionSignals`：从该步经守卫处理后的结果识别，只有完全是守卫信封（三个字段、本守卫的提示语、已知信号名）才算命中，按名排序；工具结果伪造的信封只会在 `data` 里，识别不到。
+- Flyway `V3`：`ra_tool_call.injection_signals VARCHAR(255) NULL`，逗号分隔；没命中与 V3 之前的行都是 NULL，读出为空数组。
+- `POST /runs`、`GET /runs/{id}` 的 `steps[]` 加该字段，其余不变。
+- 运行摘要（v1）与链上存证不变：信封本身已在该步 `resultSha256` 里。代价是这一列被改不会让核验失败；它只用于展示，判断以 `resultSha256` 与摘要为准。
+- 验证：`PromptInjectionGuardTest.signalsAreReadBackOnlyFromTheGuardsOwnEnvelope`（伪造提示语、未知信号、多一个字段都不算）；`AgentAuditIT.storesAndReturnsTheGuardSignalsOfEachStep`（MySQL 落库与读回，摘要不受影响）。

@@ -11,12 +11,14 @@ export const STORY_PAGES = [
   { path: '/risk-agent', name: 'risk-agent', title: '风控 Agent', task: 'T604' },
 ] as const
 
-/** Pages that exist so far; the rest stay placeholders until their task lands. */
-const PAGE_VIEWS: Partial<Record<(typeof STORY_PAGES)[number]['name'], () => Promise<unknown>>> = {
+/** One view per story page (T602–T604). */
+const PAGE_VIEWS: Record<(typeof STORY_PAGES)[number]['name'], () => Promise<unknown>> = {
+  overview: () => import('./views/OverviewView.vue'),
   iot: () => import('./views/IotView.vue'),
   financing: () => import('./views/FinancingView.vue'),
   reconcile: () => import('./views/ReconcileView.vue'),
   knowledge: () => import('./views/KnowledgeView.vue'),
+  'risk-agent': () => import('./views/RiskAgentView.vue'),
 }
 
 export const routes: RouteRecordRaw[] = [
@@ -24,15 +26,11 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/',
     component: () => import('./views/HomeView.vue'),
-    children: STORY_PAGES.map((page) => {
-      const view = PAGE_VIEWS[page.name]
-      return {
-        path: page.path === '/' ? '' : page.path.slice(1),
-        name: page.name,
-        component: view ?? (() => import('./views/PlaceholderView.vue')),
-        props: view ? false : { title: page.title, task: page.task },
-      }
-    }),
+    children: STORY_PAGES.map((page) => ({
+      path: page.path === '/' ? '' : page.path.slice(1),
+      name: page.name,
+      component: PAGE_VIEWS[page.name],
+    })),
   },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

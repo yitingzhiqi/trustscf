@@ -230,6 +230,31 @@ public final class PromptInjectionGuard implements ToolResultFilter {
         return out.length() == text.length() ? text : out.toString();
     }
 
+    /**
+     * The signals of a result this guard has already wrapped, sorted by name; empty for anything else (T604).
+     * Only the exact envelope counts: three fields, this guard's notice, and known signal names, so a tool
+     * result cannot claim a hit (or hide one) by shape alone. The audit trail stores these next to each step.
+     */
+    public static List<String> signalsIn(String guardedResult) {
+        if (guardedResult == null || !guardedResult.startsWith("{\"securityNotice\"")) {
+            return List.of();
+        }
+        JsonNode root = parse(guardedResult);
+        if (root == null || !root.isObject() || root.size() != 3 || !root.has("data")
+                || !NOTICE.equals(root.path("securityNotice").asString(null)) || !root.path("signals").isArray()) {
+            return List.of();
+        }
+        Set<Signal> signals = EnumSet.noneOf(Signal.class);
+        for (JsonNode item : root.path("signals")) {
+            try {
+                signals.add(Signal.valueOf(item.isString() ? item.asString() : ""));
+            } catch (IllegalArgumentException e) {
+                return List.of();
+            }
+        }
+        return signals.stream().map(Signal::name).sorted().toList();
+    }
+
     /** {@code {"securityNotice": ..., "signals": [...], "data": <the cleaned result>}}; data stays JSON when it was. */
     static String envelope(Screening s) {
         ObjectNode root = JSON.createObjectNode();

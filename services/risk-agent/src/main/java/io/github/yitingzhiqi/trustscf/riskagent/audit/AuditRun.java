@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.riskagent.audit;
 
 import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolStep;
+import io.github.yitingzhiqi.trustscf.riskagent.guard.PromptInjectionGuard;
 import io.github.yitingzhiqi.trustscf.riskagent.run.Digests;
 import java.time.Instant;
 import java.util.List;
@@ -53,7 +54,12 @@ public record AuditRun(String runId, Kind kind, String requestedBy, String quest
     }
 
     public record Step(int seq, int turn, String callId, String tool, String arguments, boolean argumentsTruncated,
-            String argumentsSha256, boolean failed, String resultSha256, int resultChars, long latencyMs) {
+            String argumentsSha256, boolean failed, String resultSha256, int resultChars, long latencyMs,
+            List<String> injectionSignals) {
+
+        public Step {
+            injectionSignals = injectionSignals == null ? List.of() : List.copyOf(injectionSignals);
+        }
 
         private static final int ARGUMENT_LIMIT = 4000;
 
@@ -62,7 +68,8 @@ public record AuditRun(String runId, Kind kind, String requestedBy, String quest
             boolean truncated = full.codePointCount(0, full.length()) > ARGUMENT_LIMIT;
             String arguments = truncated ? full.substring(0, full.offsetByCodePoints(0, ARGUMENT_LIMIT)) : full;
             return new Step(seq, step.turn(), step.callId(), step.tool(), arguments, truncated, Digests.sha256(full),
-                    step.failed(), Digests.sha256(step.result()), step.result().length(), step.latency().toMillis());
+                    step.failed(), Digests.sha256(step.result()), step.result().length(), step.latency().toMillis(),
+                    PromptInjectionGuard.signalsIn(step.result()));
         }
     }
 }
