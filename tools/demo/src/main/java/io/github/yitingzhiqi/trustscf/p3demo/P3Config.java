@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 record P3Config(URI scfUrl, URI reconcileUrl, URI ledgerUrl, URI knowledgeUrl, URI agentUrl, String batchOk,
         String batchHot, String runId, Phase phase, Path state, Duration waitFor) {
 
-    enum Phase { STORY, TAMPERED }
+    enum Phase { STORY, TAMPERED, PLANT }
 
     static final String USAGE = """
             Usage: java -jar demo.jar p3 [options]   (normally started by tools/demo/run-p3-demo.sh)
@@ -33,7 +33,8 @@ record P3Config(URI scfUrl, URI reconcileUrl, URI ledgerUrl, URI knowledgeUrl, U
               --batch-ok ID        batch without excursions (default BATCH-00000)
               --batch-hot ID       batch with a warm spell (default BATCH-00001)
               --run-id ID          prefix of every Idempotency-Key (default: a new one per start)
-              --phase NAME         story (default) or tampered
+              --phase NAME         story (default), tampered, or plant (only import the planted
+                                   policy: the web demo, T605)
               --state FILE         run ids written by story, read by tampered (required)
               --wait DUR           indexing, events and anchoring (default PT300S)
             """;
@@ -62,7 +63,8 @@ record P3Config(URI scfUrl, URI reconcileUrl, URI ledgerUrl, URI knowledgeUrl, U
         Phase phase = switch (o.getOrDefault("--phase", "story")) {
             case "story" -> Phase.STORY;
             case "tampered" -> Phase.TAMPERED;
-            default -> throw new IllegalArgumentException("--phase must be story or tampered");
+            case "plant" -> Phase.PLANT;
+            default -> throw new IllegalArgumentException("--phase must be story, tampered or plant");
         };
         String batchOk = matching(o, "--batch-ok", "BATCH-00000", BATCH);
         String batchHot = matching(o, "--batch-hot", "BATCH-00001", BATCH);

@@ -45,6 +45,8 @@ import tools.jackson.databind.JsonNode;
  *       anchored and verifies (E1). The run ids go to the state file.</li>
  *   <li>{@code tampered}: after the script edited one stored answer in MySQL, that run's verification must fail
  *       and the untouched one must still pass (E2).</li>
+ *   <li>{@code plant}: only import the planted policy, so that the web demo (T605) can show story D in the
+ *       browser while every financing is still to be walked through there.</li>
  * </ol>
  *
  * The model's wording and even its recommendation may vary between runs, so the driver asserts what must hold
@@ -119,10 +121,10 @@ public final class P3Demo {
     }
 
     void run() {
-        if (config.phase() == P3Config.Phase.STORY) {
-            story();
-        } else {
-            tampered();
+        switch (config.phase()) {
+            case STORY -> story();
+            case TAMPERED -> tampered();
+            case PLANT -> plantPolicy();
         }
     }
 

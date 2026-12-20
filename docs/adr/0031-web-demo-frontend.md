@@ -57,3 +57,20 @@
 - `make web-build`：ESLint 0 问题、vue-tsc 0 错误、Vitest 31 个用例全过、`vite build` 成功。
 - gateway-edge 的演示登录见 ADR-0010 补充节的验证。
 - 端到端（浏览器经开发代理登录并调到 ledger）记录在 `docs/tasks/T601.md`。
+
+## 补充：演示环境托管与冒烟测试（T605）
+
+- 日期：2026-12-20，任务来源：Issue #105
+- 问题：决策一节留下的「构建产物如何托管」，以及怎样在真实浏览器里回归整条故事。
+
+**托管方式**
+
+| 方案 | 优点 | 缺点 |
+|---|---|---|
+| A：`vite preview` 托管 `web/dist`，沿用同一份 `/api`、`/auth` 代理（选中） | 不改网关、不加镜像和依赖；与开发时同源方式一致，网关仍无 CORS | 只适合一次性演示环境，不是生产级静态服务器（无缓存头、压缩策略） |
+| B：gateway-edge 托管静态文件 | 一个进程一个端口 | 前端产物混进网关 jar，网关多一类职责；改网关要过它自己的安全评审 |
+| C：nginx 容器 | 生产常见做法 | 多一个镜像要跟版本与通告；容器里反代宿主机上的服务还要处理网络 |
+
+决定：A。`make demo-web` 在 `127.0.0.1:4173` 起 `vite preview`（`vite.config.ts` 的 `preview` 与 `server` 共用同一个代理表）。要公开部署时按本 ADR「重新评估」一条重新看，届时倾向 C。
+
+**冒烟测试**：新增开发依赖 `@playwright/test`（精确版本 1.66.1，Playwright 小版本会换浏览器构建，固定版本避免 CI 与本地拿到不同的 Chromium），用例在 `web/e2e/`，不进 `make web-build`（要整套后端与真实模型），由 `make demo-web-smoke` 对运行中的演示环境运行。机器上已有 Chromium 时用 `TRUSTSCF_E2E_CHROMIUM` 指定，否则 `npx playwright install chromium`。失败时 trace 留在 `target/demo-web/e2e/`，其中有 15 分钟有效的演示令牌，不提交、不外传。

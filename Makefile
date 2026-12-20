@@ -108,6 +108,20 @@ web-build: ## Build the web demo: npm ci, lint, type check, unit tests, producti
 web-dev: ## Run the web demo dev server on :5173, proxying /api and /auth to TRUSTSCF_GATEWAY_URL
 	cd web && npm ci && TRUSTSCF_GATEWAY_URL=$(TRUSTSCF_GATEWAY_URL) npm run dev
 
+# T605 web demo environment: the demo-p3 backend (without its story), gateway-edge with the demo login and the
+# built pages on 127.0.0.1:4173. Cloud session or a remote host with ~10 GB free; needs what demo-p3 needs plus
+# Node 26. See docs/demo/web.md.
+.PHONY: demo-web demo-web-smoke demo-web-down
+
+demo-web: ## Start the backend, gateway-edge (demo login) and the built pages on :4173 and keep them running (see docs/demo/web.md)
+	MVN=$(MVN) JAVA21_HOME=$(JAVA21_HOME) tools/demo/run-web-demo.sh up
+
+demo-web-smoke: ## Playwright smoke test of the whole story against a running make demo-web (real Qwen)
+	tools/demo/run-web-demo.sh smoke
+
+demo-web-down: ## Stop everything make demo-web started and delete its containers
+	MVN=$(MVN) tools/demo/run-web-demo.sh down
+
 # Flink jobs build on JDK 21 (ADR-0003) and have their own Maven build, outside the JDK 25 reactor.
 JAVA21_HOME ?= $(JAVA_HOME)
 # flink-jobs/ holds the real jobs (T104); the T007 spike still builds with FLINK_POM=spikes/flink-job/pom.xml.

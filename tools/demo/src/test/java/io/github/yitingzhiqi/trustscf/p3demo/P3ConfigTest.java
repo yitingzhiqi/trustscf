@@ -32,11 +32,17 @@ class P3ConfigTest {
     }
 
     @Test
+    void acceptsThePlantPhaseOfTheWebDemo() {
+        assertThat(P3Config.parse(new String[] {"--state", "s", "--phase", "plant"}).phase())
+                .isEqualTo(P3Config.Phase.PLANT);
+    }
+
+    @Test
     void rejectsBadInput() {
         assertThatThrownBy(() -> P3Config.parse(new String[] {})).hasMessageContaining("--state");
         assertThatThrownBy(() -> P3Config.parse(new String[] {"--state"})).hasMessageContaining("missing value");
         assertThatThrownBy(() -> P3Config.parse(new String[] {"--state", "s", "--phase", "x"}))
-                .hasMessageContaining("story or tampered");
+                .hasMessageContaining("story, tampered or plant");
         assertThatThrownBy(() -> P3Config.parse(new String[] {"--state", "s", "--agent-url", "ftp://x"}))
                 .hasMessageContaining("http");
         assertThatThrownBy(() -> P3Config.parse(new String[] {"--state", "s", "--wait", "PT0S"}))

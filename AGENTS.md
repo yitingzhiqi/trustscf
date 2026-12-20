@@ -71,6 +71,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make demo-env` / `make demo-env-check` / `make demo-env-verify-clean` | 串行运行、检查并清理 P1–P4 演示，生成报告。健康检查与清理核对可单独运行，见 `docs/demo/env.md` | T503 落地 |
 | `make web-build` | 演示前端（`web/`，Node 26）：`npm ci`、ESLint、vue-tsc 类型检查、Vitest 单测、`vite build` 产出 `web/dist`；不需要 JDK，也不在 `make verify` 里 | T601 落地 |
 | `make web-dev` | 启动演示前端开发服务器（:5173），把 `/api`、`/auth` 代理到 `TRUSTSCF_GATEWAY_URL`（默认 `http://localhost:8080`）的 gateway-edge；登录要网关开 `GATEWAY_DEMO_LOGIN_ENABLED=true`，只在一次性环境开，见 `web/README.md` | T601 落地 |
+| `make demo-web` / `make demo-web-smoke` / `make demo-web-down` | 网页演示环境：一条命令起 demo-p3 的依赖与服务（不跑 P3 故事）、运维令牌、gateway-edge（演示登录，:38086）与构建好的网页（`vite preview`，`127.0.0.1:4173`），保留运行；`demo-web-smoke` 用 Playwright 在浏览器里走完整条故事（真实千问），`demo-web-down` 清理；不能与 demo-p3 同时开；云端会话或约 10 GB 空闲的远程主机，需 demo-p3 的全部条件加 Node 26，见 `docs/demo/web.md` | T605 落地 |
 | `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse/SeaweedFS 集成测试（Testcontainers，远程或 CI） | 已落地（T007；T104 起指向 `flink-jobs/`） |
 | `make iot-batch-verify` | 校验一个 IoT 批次窗口：从 S3 取原文重算 Merkle Root 与链上比对（`ARGS="--batch <批次> --window 20261209T0800Z"`），见 `docs/iot/merkle-batches.md` | T104 落地 |
