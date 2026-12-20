@@ -19,6 +19,8 @@ export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
   headers?: Record<string, string>
+  /** 'text' for originals such as knowledge documents (text/markdown); default 'json'. */
+  responseType?: 'json' | 'text'
 }
 
 export interface ApiClient {
@@ -50,7 +52,8 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       if (!path.startsWith('/api/') || path.includes('//') || path.includes('..')) {
         throw new Error(`API paths must be relative and start with /api/: ${path}`)
       }
-      const headers: Record<string, string> = { Accept: 'application/json', ...options.headers }
+      const accept = options.responseType === 'text' ? 'text/markdown, text/plain' : 'application/json'
+      const headers: Record<string, string> = { Accept: accept, ...options.headers }
       const token = deps.token()
       if (token) headers.Authorization = `Bearer ${token}`
       let body: string | undefined
@@ -64,7 +67,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
         if (response.status === 401) deps.onUnauthorized()
         throw new ApiError(problem)
       }
-      return json<T>(response)
+      return options.responseType === 'text' ? ((await response.text()) as T) : json<T>(response)
     },
 
     async login(persona: Persona): Promise<DemoTokenResponse> {
