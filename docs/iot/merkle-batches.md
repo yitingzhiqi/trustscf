@@ -93,6 +93,19 @@ make iot-batch-verify ARGS="--batch BATCH-00000 --window 20261209T0800Z"
 
 只调换行的顺序仍是 `MATCH`：叶子顺序由读数本身决定，与文件行序无关，内容没有变。工具不验设备签名（需要设备公钥，属于 iot-ingest 的职责），但签名字节在叶子里，换签名同样报 `MISMATCH`。
 
+### 5.1 经 API 校验（T602）
+
+网页演示用 iot-ingest 的只读接口做同样的检查，不需要 JDK 21 与命令行：
+
+```
+GET /api/iot/batches/{batchId}/windows/{window}/verification     # window 写 20261209T0800Z
+```
+
+- 先在 ClickHouse 的窗口记录里找到这个窗口（找不到 404 `IOT.WINDOW_NOT_FOUND`），用记录的起止时间检查每行是否落在窗口内；再按第 3 节推出对象键与业务键，从 S3 取原文，按第 2 节规则重算根，调 ledger 比对。结果 200，`status` 与上表一致（`MATCH`、`MISMATCH`、`NOT_ANCHORED`、`OBJECT_MISSING`），并带 `recomputedRoot`、`onChainRoot`、`readings`、`problems`。
+- 重算代码是 `services/iot-ingest/.../verify/BatchFile.java`、`MerkleTree.java`，与 flink-jobs 是两份实现（flink-jobs 是 JDK 21 独立构建，服务不能依赖它，ADR-0003）。两边用同一组固定向量钉住：`MerkleTreeTest` 的两个向量相同，`BatchFileTest` 的根由 Python 按本页规则独立算出；端到端由 P1 演示的真实 Flink 产物验证（见 `docs/tasks/T602.md`）。
+- 唯一有意的差别：iot-ingest 用 Jackson 3，JSON 行末尾多余的内容按无效行处理（Jackson 2 会忽略），所以被追加过内容的文件在 API 上报 `MISMATCH`，只会更严，不会把被改过的文件判成 `MATCH`。
+- 配置（都可选，缺了只有这个接口返回 503 `IOT.VERIFY_UNAVAILABLE`，接收读数不受影响）：`TRUSTSCF_IOT_VERIFY_LEDGER_URL`，以及与 flink-jobs 相同的 `S3_ENDPOINT`、`S3_REGION`、`S3_BUCKET`、`S3_ACCESS_KEY`、`S3_SECRET_KEY`。给 iot-ingest 的 S3 账号只开这个桶的读权限。
+
 ## 6. 测试与验证
 
 | 测试 | 覆盖 |
