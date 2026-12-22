@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.llmgateway;
 
 import static io.github.yitingzhiqi.trustscf.llmgateway.FakeUpstream.JSON;
 import static io.github.yitingzhiqi.trustscf.llmgateway.PromptRedactorTest.BANK_CARD;
+import static io.github.yitingzhiqi.trustscf.llmgateway.PromptRedactorTest.CREDIT_CODE;
 import static io.github.yitingzhiqi.trustscf.llmgateway.PromptRedactorTest.EMAIL;
 import static io.github.yitingzhiqi.trustscf.llmgateway.PromptRedactorTest.ID_CARD;
 import static io.github.yitingzhiqi.trustscf.llmgateway.PromptRedactorTest.PHONE;
@@ -35,6 +36,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.util.unit.DataSize;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 class ProxyRedactionTest {
@@ -43,10 +45,10 @@ class ProxyRedactionTest {
     private static final String CACHE_HEADER = "X-Gateway-Cache";
     private static final String CALLER = "fixture";
     private static final String PREFIX = "redaction-test";
-    private static final String ALL_TYPES_SEGMENT = "chat-rfd33fde1";
-    private static final String PHONE_SEGMENT = "chat-rc647ed23";
-    private static final String ALL = String.join(" ", PHONE, ID_CARD, BANK_CARD, EMAIL);
-    private static final String MASKED = "[PHONE_1] [ID_CARD_1] [BANK_CARD_1] [EMAIL_1]";
+    private static final String ALL_TYPES_SEGMENT = "chat-r17fcc4f9";
+    private static final String PHONE_SEGMENT = "chat-r97d9f1fe";
+    private static final String ALL = String.join(" ", PHONE, ID_CARD, CREDIT_CODE, BANK_CARD, EMAIL);
+    private static final String MASKED = "[PHONE_1] [ID_CARD_1] [CREDIT_CODE_1] [BANK_CARD_1] [EMAIL_1]";
     private static final String CHAT_REPLY = """
             {"choices":[{"message":{"content":"%s"}}],"usage":{"total_tokens":17}}
             """.formatted(MASKED);
@@ -64,36 +66,37 @@ class ProxyRedactionTest {
         try (var gateway = gateway(PromptRedactor.DEFAULT_TYPES, incoming -> reply(200, CHAT_REPLY))) {
             var first = gateway.send(CHAT, request);
             assertThat(first.getStatus()).isEqualTo(200);
-            assertThat(first.getHeader(HEADER)).isEqualTo("4");
+            assertThat(first.getHeader(HEADER)).isEqualTo("5");
             assertThat(first.getHeader(CACHE_HEADER)).isEqualTo("miss");
             assertThat(message(responseJson(first)).path("content").stringValue()).isEqualTo(ALL);
             assertThat(responseJson(first).at("/usage/total_tokens").intValue()).isEqualTo(17);
 
             var hit = gateway.send(CHAT, request);
             assertThat(hit.getHeader(CACHE_HEADER)).isEqualTo("hit");
-            assertThat(hit.getHeader(HEADER)).isEqualTo("4");
+            assertThat(hit.getHeader(HEADER)).isEqualTo("5");
             assertThat(hit.getContentAsByteArray()).isEqualTo(first.getContentAsByteArray());
 
             assertThat(gateway.primary.requests()).singleElement().satisfies(incoming -> {
                 assertThat(incoming.body().at("/messages/0/content").stringValue()).isEqualTo(MASKED);
-                assertThat(incoming.body().toString()).doesNotContain(PHONE, ID_CARD, BANK_CARD, EMAIL);
+                assertThat(incoming.body().toString()).doesNotContain(PHONE, ID_CARD, CREDIT_CODE, BANK_CARD, EMAIL);
             });
 
             var entry = memory.lookup(expectedKey(request, ALL_TYPES_SEGMENT));
             assertThat(entry).isNotNull();
             assertThat(new String(entry.body(), StandardCharsets.UTF_8)).isEqualTo(CHAT_REPLY)
-                    .doesNotContain(PHONE, ID_CARD, BANK_CARD, EMAIL);
+                    .doesNotContain(PHONE, ID_CARD, CREDIT_CODE, BANK_CARD, EMAIL);
 
             assertThat(capture.list).hasSize(2).allSatisfy(event -> {
                 var fields = event.getKeyValuePairs();
                 assertThat(fields).extracting(pair -> pair.key).containsSubsequence("cache", "redactions");
                 assertThat(fields).anySatisfy(pair -> {
                     assertThat(pair.key).isEqualTo("redactions");
-                    assertThat(pair.value).isEqualTo(Map.of("PHONE", 1, "ID_CARD", 1, "BANK_CARD", 1, "EMAIL", 1));
+                    assertThat(pair.value).isEqualTo(Map.of(
+                            "PHONE", 1, "ID_CARD", 1, "CREDIT_CODE", 1, "BANK_CARD", 1, "EMAIL", 1));
                 });
                 assertThat(event.getFormattedMessage() + fields + event.getThrowableProxy())
-                        .doesNotContain(PHONE, ID_CARD, BANK_CARD, EMAIL,
-                                "[PHONE_1]", "[ID_CARD_1]", "[BANK_CARD_1]", "[EMAIL_1]");
+                        .doesNotContain(PHONE, ID_CARD, CREDIT_CODE, BANK_CARD, EMAIL,
+                                "[PHONE_1]", "[ID_CARD_1]", "[CREDIT_CODE_1]", "[BANK_CARD_1]", "[EMAIL_1]");
             });
         } finally {
             logger.detachAppender(capture);
@@ -129,7 +132,7 @@ class ProxyRedactionTest {
             assertThat(memory.lookup(expectedKey(request, PHONE_SEGMENT))).isNotNull();
             assertThat(gateway.send(CHAT, request).getHeader(CACHE_HEADER)).isEqualTo("hit");
         }
-        try (var gateway = gateway("EMAIL,PHONE,BANK_CARD,ID_CARD", incoming -> reply(200, CHAT_REPLY))) {
+        try (var gateway = gateway("EMAIL,PHONE,BANK_CARD,ID_CARD,CREDIT_CODE", incoming -> reply(200, CHAT_REPLY))) {
             assertThat(gateway.send(CHAT, request).getHeader(CACHE_HEADER)).isEqualTo("hit");
             assertThat(gateway.primary.requests()).isEmpty();
         }
@@ -158,11 +161,12 @@ class ProxyRedactionTest {
             assertThat(outbound.at("/messages/0/content/2/text").stringValue()).isEqualTo(PHONE);
             assertThat(outbound.at("/messages/0/tool_calls/0/function/arguments").stringValue())
                     .isEqualTo("{\"email\":\"[EMAIL_1]\"}");
-            for (String field : List.of("name", "tool_call_id", "reasoning_content")) {
+            for (String field : List.of("name", "tool_call_id")) {
                 assertThat(outbound.at("/messages/0/" + field).stringValue()).isEqualTo(PHONE);
             }
             assertThat(outbound.at("/messages/0/tool_calls/0/function/name").stringValue()).isEqualTo(PHONE);
-            assertThat(outbound.path("tools")).isEqualTo(request.path("tools"));
+            assertThat(outbound.at("/messages/0/reasoning_content").stringValue()).isEqualTo("[PHONE_1]");
+            assertThat(outbound.at("/tools/0/function/description").stringValue()).isEqualTo("[PHONE_1]");
             var message = message(responseJson(response));
             assertThat(message.path("name").stringValue()).isEqualTo("[PHONE_1]");
             assertThat(message.path("reasoning_content").stringValue()).isEqualTo(PHONE);
@@ -174,13 +178,49 @@ class ProxyRedactionTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"qwen/test", "openai/fixture"})
+    void agentToolLoopKeepsIdentifiersInsideAndHandsOriginalsToTheCaller(String model) throws Exception {
+        // Second round of an agent: the caller sends back a tool call and the tool's JSON result.
+        ObjectNode request = chat(model, "Check supplier " + CREDIT_CODE);
+        var messages = (ArrayNode) request.path("messages");
+        messages.addObject().put("role", "assistant").putArray("tool_calls").addObject()
+                .put("id", "call_1").put("type", "function").putObject("function").put("name", "findSupplier")
+                .put("arguments", "{\"creditCode\":\"" + CREDIT_CODE + "\",\"phone\":" + PHONE + "}");
+        messages.addObject().put("role", "tool").put("tool_call_id", "call_1")
+                .put("content", "{\"contact\":\"line\\n" + PHONE + "\",\"card\":\"4000 0000 0000 0002\"}");
+        String arguments = """
+                {"card":"[BANK_CARD_1]","creditCode":"[CREDIT_CODE_1]"}""".replace("\"", "\\\"");
+        String upstreamReply = model.startsWith("openai/") ? """
+                {"id":"resp_fixture","status":"completed","model":"fixture","output":[{"type":"function_call",
+                 "call_id":"call_2","name":"pay","arguments":"%s"}]}
+                """.formatted(arguments) : """
+                {"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_2","type":"function",
+                 "function":{"name":"pay","arguments":"%s"}}]}}]}
+                """.formatted(arguments);
+        try (var gateway = gateway(PromptRedactor.DEFAULT_TYPES, incoming -> reply(200, upstreamReply))) {
+            var response = gateway.send(CHAT, request);
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.getHeader(HEADER)).isEqualTo("3");
+            var outbound = gateway.primary.requests().getFirst().body();
+            assertThat(outbound.toString()).doesNotContain(CREDIT_CODE, PHONE, "4000 0000");
+            var sent = model.startsWith("openai/") ? outbound.at("/input/1/arguments")
+                    : outbound.at("/messages/1/tool_calls/0/function/arguments");
+            assertThat(JSON.readTree(sent.stringValue())).isEqualTo(JSON.readTree(
+                    "{\"creditCode\":\"[CREDIT_CODE_1]\",\"phone\":\"[PHONE_1]\"}"));
+            var call = message(responseJson(response)).at("/tool_calls/0/function/arguments").stringValue();
+            assertThat(JSON.readTree(call)).isEqualTo(JSON.readTree(
+                    "{\"card\":\"4000 0000 0000 0002\",\"creditCode\":\"" + CREDIT_CODE + "\"}"));
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {400, 500})
     void upstreamErrorsKeepOriginalBytes(int status) throws Exception {
         try (var gateway = gateway(PromptRedactor.DEFAULT_TYPES, incoming -> reply(status, CHAT_REPLY))) {
             var response = gateway.send(CHAT, chat("qwen/test", ALL));
             assertThat(response.getStatus()).isEqualTo(status);
             assertThat(response.getContentAsString()).isEqualTo(CHAT_REPLY);
-            assertThat(response.getHeader(HEADER)).isEqualTo("4");
+            assertThat(response.getHeader(HEADER)).isEqualTo("5");
         }
     }
 
@@ -231,12 +271,12 @@ class ProxyRedactionTest {
         try (var gateway = gateway(PromptRedactor.DEFAULT_TYPES, incoming -> reply(200, upstreamReply))) {
             var response = gateway.send(CHAT, chat("openai/fixture", ALL));
             assertThat(response.getStatus()).isEqualTo(200);
-            assertThat(response.getHeader(HEADER)).isEqualTo("4");
+            assertThat(response.getHeader(HEADER)).isEqualTo("5");
             assertThat(message(responseJson(response)).path("content").stringValue()).isEqualTo(ALL);
             assertThat(gateway.primary.requests()).singleElement().satisfies(incoming -> {
                 assertThat(incoming.path()).isEqualTo("/v1/responses");
                 assertThat(incoming.body().at("/input/0/content").stringValue()).isEqualTo(MASKED);
-                assertThat(incoming.body().toString()).doesNotContain(PHONE, ID_CARD, BANK_CARD, EMAIL);
+                assertThat(incoming.body().toString()).doesNotContain(PHONE, ID_CARD, CREDIT_CODE, BANK_CARD, EMAIL);
             });
         }
     }
@@ -251,7 +291,7 @@ class ProxyRedactionTest {
             assertThat(gateway.primary.requests()).isEmpty();
             var failure = gateway.send(CHAT, request);
             assertThat(failure.getStatus()).isEqualTo(502);
-            assertThat(failure.getHeader(HEADER)).isEqualTo("4");
+            assertThat(failure.getHeader(HEADER)).isEqualTo("5");
         }
     }
 
