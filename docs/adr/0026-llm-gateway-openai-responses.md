@@ -21,7 +21,7 @@ P3 的 Agent 评测缺少 OpenAI 候选数据（R19）。规划者用 `gpt-5.5` 
 
 ## 错误与回退
 
-请求仅接受 Issue #69 第 3 节的字段。未映射的顶层字段，例如 `logprobs`、`top_logprobs`、`audio`、`modalities`、`prediction`、`seed`、`stop`、`frequency_penalty`、`presence_penalty`、`logit_bias`、`stream_options`、`functions`、`function_call`，以及 `n` 不等于 1、未知消息角色、非文本内容部件、非函数工具，都会在该次尝试返回 400 `unsupported_parameter`。错误消息只包含字段名，该尝试不访问上游，也不继续降级。现有流式拒绝规则继续生效。
+请求仅接受 Issue #69 第 3 节的字段。未映射的顶层字段，例如 `logprobs`、`top_logprobs`、`audio`、`modalities`、`prediction`、`seed`、`stop`、`frequency_penalty`、`presence_penalty`、`logit_bias`、`stream_options`、`functions`、`function_call`，以及 `n` 不等于 1、未知消息角色、非文本内容部件、非函数工具，都会在该次尝试返回 400 `unsupported_parameter`。错误消息只包含字段名，该尝试不访问上游，也不继续降级。现有流式拒绝规则继续生效。（T622 起流式请求整段取回后一次发出，`stream_options` 由网关处理，见 [ADR-0046](0046-streaming-answers.md)。）
 
 上游非 2xx 仍透传原始错误，降级、熔断和响应体限制沿用 ADR-0023。上游 2xx 的正文若无法解析为 JSON 对象或 `status=failed`，返回 502 `upstream_invalid_response`，不降级。转换后的 `usage.total_tokens` 供现有 T403 配额逻辑读取。
 

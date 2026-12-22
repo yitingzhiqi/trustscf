@@ -99,7 +99,11 @@ test('the static demo replays the whole story without a backend', async ({ page 
   await page.goto('./#/knowledge')
   await page.getByTestId('example-1').click()
   await page.getByTestId('ask').click()
+  // The recorded answer is played back piece by piece, as the backend streams it (T622).
+  await expect(page.getByTestId('draft')).toBeVisible()
+  await shot(page, 'knowledge-draft')
   await expect(page.getByTestId('answer')).toBeVisible()
+  await expect(page.getByTestId('draft')).toHaveCount(0)
   await shot(page, 'knowledge-answer')
   await page.getByTestId('question').fill('随便问一个没录过的问题')
   await page.getByTestId('ask').click()

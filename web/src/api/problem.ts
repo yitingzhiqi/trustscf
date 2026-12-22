@@ -58,6 +58,9 @@ export async function readProblem(response: Response): Promise<ApiProblem> {
 
 export const NETWORK_PROBLEM: ApiProblem = { status: 0, title: '无法连接网关，请检查服务是否启动' }
 
+/** The connection closed before the last event of a stream. */
+export const BROKEN_STREAM_PROBLEM: ApiProblem = { status: 0, title: '连接中断，回答没有传完，请重新提问' }
+
 /** One line for a message box: title, code and requestId (so a failure can be found in the logs). */
 export function describeProblem(problem: ApiProblem): string {
   const parts = [`${problem.title}`]

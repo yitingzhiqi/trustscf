@@ -123,10 +123,42 @@ export interface StaticBackend {
 /** Where the cursor survives a reload of the tab, next to the story state the financing page keeps. */
 export const CURSOR_KEY = 'trustscf.static-demo-cursor'
 
+/** The page asks for the answer as a stream (T622); the recording holds the finished answer under ANSWER_PATH. */
+const ANSWER_PATH = '/api/knowledge/answer'
+const ANSWER_STREAM_PATH = `${ANSWER_PATH}/stream`
+const PIECE_LENGTH = 3
+
+/** Plays a recorded answer back in small pieces, in knowledge's event format. The pace is made up, the text is not. */
+async function streamed(recorded: Response, pieceDelay: number, signal: AbortSignal | null | undefined): Promise<Response> {
+  if (!recorded.ok) return recorded
+  const answer = JSON.parse(await recorded.text()) as { answered: boolean, answer: string }
+  const events: string[] = []
+  const text = answer.answered ? [...answer.answer] : []
+  for (let i = 0; i < text.length; i += PIECE_LENGTH) {
+    events.push(`event: delta\ndata: ${JSON.stringify({ text: text.slice(i, i + PIECE_LENGTH).join('') })}\n\n`)
+  }
+  events.push(`event: result\ndata: ${JSON.stringify(answer)}\n\n`)
+  const encoder = new TextEncoder()
+  let next = 0
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      await new Promise((resolve) => setTimeout(resolve, pieceDelay))
+      if (signal?.aborted) {
+        controller.error(new DOMException('The question was dropped', 'AbortError'))
+        return
+      }
+      controller.enqueue(encoder.encode(events[next++]!))
+      if (next === events.length) controller.close()
+    },
+  })
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+}
+
 export function createStaticBackend(
   fixtures: Fixtures,
   now: () => number = Date.now,
   storage: Pick<Storage, 'getItem' | 'setItem'> | null = null,
+  pieceDelay = 40,
 ): StaticBackend {
   const timeline = [...fixtures.exchanges].sort((a, b) => a.seq - b.seq)
   const saved = Number(storage?.getItem(CURSOR_KEY) ?? Number.NaN)
@@ -270,11 +302,14 @@ export function createStaticBackend(
     const persona = personaOf(new Headers(init?.headers))
     if (persona === null) return problem(401, '请先登录')
     if (admin.handles(url.pathname)) return admin.respond(method, url, persona, body)
-    if (persona === OPERATOR) {
-      // The real services refuse an operator the parties' records and the agent; the rest answers any login.
-      if (STORY_ONLY.some((pattern) => pattern.test(path))) return problem(403, '运维角色不能查看或操作业务单据')
-      return read(method, path, null, body)
+    const operator = persona === OPERATOR
+    // The real services refuse an operator the parties' records and the agent; the rest answers any login.
+    if (operator && STORY_ONLY.some((pattern) => pattern.test(path))) return problem(403, '运维角色不能查看或操作业务单据')
+    const reader = operator ? null : persona
+    if (path === ANSWER_STREAM_PATH && method === 'POST') {
+      return streamed(read(method, ANSWER_PATH, reader, body), pieceDelay, init?.signal)
     }
+    if (operator) return read(method, path, reader, body)
     return isAdvancing({ method, path })
       ? command(method, path, persona, body)
       : read(method, path, persona, body)

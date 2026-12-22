@@ -44,6 +44,13 @@ final class BillingUsage {
 
     UsageRecord prepare(String caller, String endpoint, String provider, String model, ModelTarget served,
             int status, JsonNode usage, String cache, ProxyService.Result result, long latencyMs) {
+        return prepare(caller, endpoint, provider, model, served, status, usage, cache, result, latencyMs, false);
+    }
+
+    /** @param interrupted a stream broke off: the vendor charges for what it wrote, but never said how much */
+    UsageRecord prepare(String caller, String endpoint, String provider, String model, ModelTarget served,
+            int status, JsonNode usage, String cache, ProxyService.Result result, long latencyMs,
+            boolean interrupted) {
         // The proxy sets the requested target after validating the caller, body, and model.
         // Streaming validation and local throttling can still reject before a cache hit or routing result.
         if (!settings.enabled() || provider == null
@@ -55,7 +62,8 @@ final class BillingUsage {
             served = null;
         }
         boolean success = status / 100 == 2;
-        var tokens = success ? UsageRecord.Tokens.parse(usage) : UsageRecord.Tokens.ZERO;
+        var tokens = success ? UsageRecord.Tokens.parse(usage)
+                : interrupted ? UsageRecord.Tokens.MISSING : UsageRecord.Tokens.ZERO;
         boolean usageMissing = tokens == UsageRecord.Tokens.MISSING;
         var price = prices.get(served);
         boolean priceMissing = success && served != null && price == null;
@@ -65,7 +73,7 @@ final class BillingUsage {
         }
         boolean hit = cache.equals("hit");
         BigDecimal estimated = price == null || usageMissing || !success ? null : cost(tokens, price);
-        BigDecimal cost = !success || hit ? ZERO : estimated;
+        BigDecimal cost = interrupted ? null : !success || hit ? ZERO : estimated;
         LocalDateTime created = LocalDateTime.ofInstant(now.truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
         return new UsageRecord(UUID.randomUUID().toString(), created, created.toLocalDate(), caller,
                 ChatRoutes.CHAT.equals(endpoint) ? "chat" : endpoint.substring(1),

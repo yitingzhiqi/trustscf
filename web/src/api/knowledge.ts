@@ -1,4 +1,5 @@
 import type { ApiClient } from './client'
+import { ApiError, BROKEN_STREAM_PROBLEM, type ApiProblem } from './problem'
 
 /** knowledge's public API through gateway-edge (T205, T206, T209; services/knowledge/README.md). */
 export type KnowledgeDocType = 'CONTRACT' | 'POLICY' | 'OTHER'
@@ -95,9 +96,25 @@ function question(text: string): string {
 }
 
 export const knowledge = {
-  /** Read-only, so no idempotency key: asking twice changes nothing (AnswerController). */
-  answer: (api: ApiClient, text: string, docType?: KnowledgeDocType) =>
-    api.request<Answer>('/api/knowledge/answer', { method: 'POST', body: { question: question(text), docType } }),
+  /**
+   * Read-only, so no idempotency key: asking twice changes nothing (AnswerController). `onText` gets the answer's
+   * pieces while the model writes them; the returned answer replaces them, as it may turn out to be a refusal.
+   */
+  async answer(api: ApiClient, text: string, docType: KnowledgeDocType | undefined, onText: (piece: string) => void,
+    signal?: AbortSignal): Promise<Answer> {
+    let result: Answer | undefined
+    await api.stream('/api/knowledge/answer/stream', {
+      body: { question: question(text), docType },
+      signal,
+      onEvent({ name, data }) {
+        if (name === 'delta') onText((JSON.parse(data) as { text: string }).text)
+        else if (name === 'result') result = JSON.parse(data) as Answer
+        else if (name === 'error') throw new ApiError(JSON.parse(data) as ApiProblem)
+      },
+    })
+    if (!result) throw new ApiError({ ...BROKEN_STREAM_PROBLEM })
+    return result
+  },
   /** The same search the answer starts with, with every route's candidates (T209 debug output). */
   searchDebug: (api: ApiClient, text: string, docType?: KnowledgeDocType) =>
     api.request<SearchResult>('/api/knowledge/search', {

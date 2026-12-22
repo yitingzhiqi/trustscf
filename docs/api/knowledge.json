@@ -89,6 +89,66 @@
         }
       }
     },
+    "/api/knowledge/answer/stream" : {
+      "post" : {
+        "tags" : [ "Answers" ],
+        "summary" : "Ask a question and get the answer while it is written",
+        "description" : "As `POST /api/knowledge/answer`, as server-sent events. `delta` events carry pieces of the answer (`{\"text\"}`), starting with its first citation. The last event is `result`, the same object the other endpoint returns; it replaces the text so far, which may turn out to be a refusal. If the model fails midway the last event is `error` (`{status, title, detail, code, requestId}`) instead, and the text so far must be discarded.",
+        "operationId" : "askQuestionAndGetAnswerWhileItIsWritten",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AnswerBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "`delta` events, then one `result` or `error` event",
+            "content" : {
+              "text/event-stream" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Empty or oversized question",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The keyword index or the model cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/knowledge/documents/{docId}" : {
       "get" : {
         "tags" : [ "Documents" ],

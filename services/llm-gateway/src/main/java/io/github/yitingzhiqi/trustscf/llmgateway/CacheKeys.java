@@ -41,8 +41,14 @@ final class CacheKeys {
         MessageDigest digest = sha256();
         digest.update("v1\n".getBytes(StandardCharsets.UTF_8));
         var output = new DigestOutputStream(OutputStream.nullOutputStream(), digest);
+        // How the answer is delivered does not change it: streamed and whole answers share one entry (ADR-0046).
+        ObjectNode question = body;
+        if (ChatRoutes.CHAT.equals(endpoint) && (body.has(ChatStream.FIELD) || body.has(ChatStream.OPTIONS))) {
+            question = body.deepCopy();
+            ChatStream.askForWholeAnswer(question);
+        }
         try (JsonGenerator writer = CANONICAL_JSON.createGenerator(output)) {
-            writeCanonical(writer, body);
+            writeCanonical(writer, question);
         }
         String endpointName = cacheSegment != null ? cacheSegment
                 : ChatRoutes.CHAT.equals(endpoint) ? "chat" : endpoint.substring(1);

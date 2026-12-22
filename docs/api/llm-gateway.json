@@ -203,7 +203,7 @@
       "post" : {
         "tags" : [ "Models" ],
         "summary" : "Create a chat completion",
-        "description" : "OpenAI Chat Completions format; fields not listed are passed on. Falls back to another vendor on 429, 5xx, timeout or an open circuit.",
+        "description" : "OpenAI Chat Completions format; fields not listed are passed on. Falls back to another vendor on 429, 5xx, timeout or an open circuit. With `stream: true` the answer comes as `text/event-stream` in the OpenAI chunk format, ended by `[DONE]`; if the vendor fails after the first chunk, the last event is an `error` object instead.",
         "operationId" : "createChatCompletion",
         "requestBody" : {
           "content" : {
@@ -246,11 +246,16 @@
                 "schema" : {
                   "$ref" : "#/components/schemas/ChatCompletion"
                 }
+              },
+              "text/event-stream" : {
+                "schema" : {
+                  "type" : "string"
+                }
               }
             }
           },
           "400" : {
-            "description" : "Not a JSON object, unknown provider or model format, or streaming requested",
+            "description" : "Not a JSON object, or unknown provider or model format",
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -853,7 +858,7 @@
           },
           "stream" : {
             "type" : "boolean",
-            "description" : "Must be absent or false"
+            "description" : "true sends the answer as server-sent events"
           }
         },
         "required" : [ "messages", "model" ]

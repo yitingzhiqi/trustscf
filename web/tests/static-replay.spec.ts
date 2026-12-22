@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createApiClient } from '../src/api/client'
+import { knowledge } from '../src/api/knowledge'
 import { ApiError } from '../src/api/problem'
 import {
   createStaticBackend, CURSOR_KEY, NOT_RECORDED_CODE, shiftExpiry, type Fixtures, type RecordedExchange,
@@ -170,6 +171,35 @@ describe('static demo replay (T607)', () => {
     const unknown = await problemOf(buyer.request('/api/iot/batches/X/windows'))
     expect(unknown.status).toBe(404)
     expect(unknown.code).toBe(NOT_RECORDED_CODE)
+  })
+
+  it('plays a recorded answer back as a stream', async () => {
+    const fixtures = story()
+    const answers = [
+      { question: '温度？', body: { answered: true, answer: '单价 12 元😀[1]' } },
+      { question: '保险？', body: { answered: false, answer: '无法回答' } },
+    ]
+    for (const { question, body } of answers) {
+      fixtures.exchanges.push(ex({ method: 'POST', path: '/api/knowledge/answer',
+        requestBody: JSON.stringify({ question }), body: JSON.stringify(body) }))
+    }
+    const buyer = await as(createStaticBackend(fixtures, Date.now, null, 0), 'BUYER')
+    const pieces: string[] = []
+    const answer = await knowledge.answer(buyer, '温度？', undefined, (p) => pieces.push(p))
+    expect(answer).toEqual(answers[0]!.body)
+    expect(pieces.length).toBeGreaterThan(2)
+    expect(pieces.join('')).toBe(answers[0]!.body.answer)
+
+    pieces.length = 0
+    expect(await knowledge.answer(buyer, '保险？', undefined, (p) => pieces.push(p))).toEqual(answers[1]!.body)
+    expect(pieces).toEqual([])
+
+    const other = await problemOf(knowledge.answer(buyer, '别的？', undefined, () => {}))
+    expect(other.title).toContain('示例问题')
+
+    const leaving = new AbortController()
+    const left = problemOf(knowledge.answer(buyer, '温度？', undefined, () => leaving.abort(), leaving.signal))
+    expect((await left).title).toContain('连接中断')
   })
 
   it('starts the story again when the first command is sent after the end', async () => {

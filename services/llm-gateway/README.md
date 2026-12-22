@@ -17,6 +17,26 @@ preserves upstream status, body, and Content-Type, with Retry-After included for
 Successful OpenAI Responses calls return a converted JSON body. Tool execution stays
 in the calling service.
 
+## Streaming
+
+Chat accepts `stream: true` and answers with OpenAI-style chunks as the vendor writes them
+([ADR-0046](../../docs/adr/0046-streaming-answers.md)). Other endpoints reject it.
+
+- Nothing is sent before the vendor's first chunk, so failures up to then fall back or
+  return an HTTP error as usual. A later failure ends the stream with
+  `data: {"error":{...}}` and no `data: [DONE]`, without fallback.
+- The gateway always asks the vendor for usage. It bills and charges the quota from the
+  last chunk and passes usage on only with `stream_options.include_usage`. If the stream
+  breaks off, the usage row has status 502, a null cost and `usageMissing`.
+- When the caller disconnects, the gateway still reads the answer to its end, so that it
+  is billed and cached correctly.
+- A placeholder split over several chunks is held back until it can be restored.
+- Streamed and whole answers share cache entries. A hit is replayed as chunks.
+- Answers through the OpenAI Responses API arrive in one piece.
+- `read-timeout` and `max-response-body` limit the whole stream.
+
+The request log adds `stream`, `firstChunkMs` and `callerGone`.
+
 ## Configuration
 
 Run `make dev-run S=llm-gateway` from the repository root with JDK 25. The service needs no
@@ -111,7 +131,7 @@ function tools together with `reasoning_effort` on `gpt-5.5`.
 | `reasoning_effort`, `max_completion_tokens` or `max_tokens` | `reasoning.effort` and `max_output_tokens` |
 | `response_format` | `text.format` for JSON object or schema |
 | `temperature`, `top_p`, `user` | Passed through |
-| `stream:false`, `n:1`, `store` | Dropped. Each request sets `store:false`. |
+| `stream`, `stream_options`, `n:1`, `store` | Dropped. A streamed request is fetched whole and sent on in one piece. Each request sets `store:false`. |
 | `choices[0]` and `usage` | Built from Responses output items, finish status, and token counts |
 
 Unsupported request parameters, roles, parts, and tool types produce HTTP 400
@@ -201,7 +221,7 @@ alongside the separate charge warning.
 `X-Gateway-Attempts` counts upstream attempts, including failed connections. A target
 skipped for a missing key or open circuit adds zero. `X-Gateway-Served-Model` identifies
 the target that determines the result, in `provider/model` form. Rejected requests
-such as invalid JSON, an invalid caller, an unsupported stream or a request exceeding
+such as invalid JSON, an invalid caller, a stream on an endpoint without one, or a request exceeding
 the body limit carry attempts `0` and omit the served-model header.
 
 The request INFO log includes the original `provider` and `model`, final
@@ -217,7 +237,7 @@ The gateway's own errors use `{"error":{"message":"...","type":"...","code":"...
 | 401 | `invalid_caller_id` | Missing or invalid `X-Caller-Id` |
 | 400 | `invalid_json`, `invalid_model` | Body is not a JSON object or model is missing or malformed |
 | 400 | `unknown_provider`, `provider_unsupported` | Unknown provider, unsupported endpoint for that provider, or Claude |
-| 400 | `stream_unsupported` | `stream: true` |
+| 400 | `stream_unsupported` | `stream: true` on embeddings or reranks |
 | 413 | `body_too_large` | Request body exceeds the limit |
 | 429 | `rate_limited` | Caller's request limit for this minute is exceeded |
 | 429 | `quota_exceeded` | Caller's token quota for this UTC day is exhausted |
@@ -238,7 +258,7 @@ Keys have the form `<key-prefix>:cache:<chat|embeddings|reranks>:<caller-id>:<sh
 The digest covers `v1\n` followed by compact JSON from the client request, before
 routing rewrites the model. Object keys are sorted recursively and arrays keep their
 order. Strings are compared after decoding escapes. Numbers use plain decimal
-notation with trailing zeros removed. Redis stores only the hash and caller
+notation with trailing zeros removed. `stream` and `stream_options` are left out. Redis stores only the hash and caller
 namespace in the key. The value contains the status, content type, served model,
 base64 response bytes and creation time.
 

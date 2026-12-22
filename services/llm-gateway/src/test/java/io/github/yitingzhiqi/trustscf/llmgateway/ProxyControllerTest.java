@@ -106,7 +106,7 @@ class ProxyControllerTest {
                 Arguments.of(CHAT, "{\"model\":\"unknown/name\"}", "unknown_provider"),
                 Arguments.of(EMBED, "{\"model\":\"deepseek/name\"}", "provider_unsupported"),
                 Arguments.of(RERANK, "{\"model\":\"openai/name\"}", "provider_unsupported"),
-                Arguments.of(CHAT, "{\"model\":\"qwen/name\",\"stream\":true}", "stream_unsupported"));
+                Arguments.of(EMBED, "{\"model\":\"qwen/name\",\"stream\":true}", "stream_unsupported"));
     }
 
     @Test

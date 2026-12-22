@@ -24,7 +24,7 @@ final class OpenAiShapes {
             @Schema(description = "0 makes the answer eligible for the cache") Double temperature,
             Integer max_tokens,
             @Schema(description = "OpenAI function tools") List<Map<String, Object>> tools,
-            @Schema(description = "Must be absent or false") Boolean stream) {
+            @Schema(description = "true sends the answer as server-sent events") Boolean stream) {
     }
 
     @Schema(name = "ChatMessage")

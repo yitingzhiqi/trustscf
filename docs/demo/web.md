@@ -70,6 +70,7 @@ make demo-env-verify-clean   # 可选：核对没有残留
 
 - 构建：`make web-static`，产物在 `web/dist-static`（相对路径、hash 路由，任何静态托管都能打开）。
 - 托管：`.github/workflows/static-demo-pages.yml` 在 `web/` 或 `docs/api/` 变更合并到 main 后发布到 GitHub Pages（仓库设置 Settings > Pages > Source 选 GitHub Actions，只需设一次）；同一份产物也可以发布成 Claude artifact。
+- 文档问答的逐字显示是把录下的完整答案切成小段放出来，文字是真的，节奏是假的（T622）。
 - 回放规则（`web/src/static/replay.ts`）：录音是一条时间线。改变故事状态的命令（scf-core 的各步、风控评估与资金方决定、运维确认）推动一个进度指针，读请求返回进度之前最后一次录到的结果，所以各页显示的都是访客当前走到的那一步；谁发的请求也算数，买方「仍以当前身份尝试」发货得到的就是录到的 403。放款确认单与风控建议的 `expiresAt` 按录制至今的时间顺延，回放时不会显示过期。
 - 运维复核：真实系统里这一步在内网用运维令牌执行，浏览器做不到；静态版在这一步多一个「模拟运维确认（静态演示）」按钮，回放录到的确认。
 - 后台管理页例外：它用 `web/src/static/admin.ts` 里虚构的示例数据，日期跟着当天走，重放与丢弃只改浏览器内存里的副本，页面上有说明。

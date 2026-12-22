@@ -1,5 +1,7 @@
 package io.github.yitingzhiqi.trustscf.common.ai;
 
+import java.util.function.Consumer;
+
 /**
  * The only way business code calls a model (AGENTS.md section 7, ADR-0014). Implementations hide
  * which vendor and which wire protocol is used; in P4 the implementation switches to llm-gateway
@@ -12,6 +14,19 @@ package io.github.yitingzhiqi.trustscf.common.ai;
 public interface ModelClient {
 
     ChatResult chat(ChatRequest request);
+
+    /**
+     * As {@link #chat}, but also hands the answer over in pieces while the model writes it (ADR-0046). The pieces
+     * add up to {@link ChatResult#text()}. {@code onText} runs on the calling thread; an exception it throws ends
+     * the call and reaches the caller unchanged. When this method throws, the pieces so far are not an answer.
+     *
+     * <p>An implementation that cannot stream hands over the whole text at once.
+     */
+    default ChatResult chatStream(ChatRequest request, Consumer<String> onText) {
+        ChatResult result = chat(request);
+        onText.accept(result.text());
+        return result;
+    }
 
     EmbeddingResult embed(EmbeddingRequest request);
 

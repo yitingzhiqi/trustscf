@@ -6,12 +6,19 @@ import static org.awaitility.Awaitility.await;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.storage.ObjectStore;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -145,6 +152,37 @@ class AnswerIT extends ContainersIT {
                 .isEqualTo(versions.findVersion(contract, 1).orElseThrow().contentHash())
                 .isEqualTo(LEDGER.anchored("DOC:" + contract + ":v1"));
         assertThat(model.lastChat().system()).contains("NO_ANSWER");
+    }
+
+    @Test
+    void theAnswerArrivesWhileTheModelIsStillBusy() throws Exception {
+        String question = "付款期限是验收合格后多少日内";
+        var body = Map.of("question", question, "docIds", List.of(contract));
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/knowledge/answer/stream"))
+                .timeout(WAIT).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))).build();
+        var gate = new CountDownLatch(1);
+        model.holdStream(gate);
+        try (var client = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
+                var in = new BufferedReader(new InputStreamReader(
+                        client.send(request, HttpResponse.BodyHandlers.ofInputStream()).body(),
+                        StandardCharsets.UTF_8))) {
+            assertThat(in.readLine()).isEqualTo("event: delta");
+            String text = JSON.readTree(in.readLine().substring("data: ".length())).path("text").asString();
+            // The model's call has not returned: this can only have come through piece by piece.
+            assertThat(gate.getCount()).isEqualTo(1);
+            assertThat(text).endsWith("[1]");
+            gate.countDown();
+
+            assertThat(in.readLine()).isEmpty();
+            assertThat(in.readLine()).isEqualTo("event: result");
+            JsonNode result = JSON.readTree(in.readLine().substring("data: ".length()));
+            assertThat(result.path("answer").asString()).isEqualTo(text);
+            assertThat(result).isEqualTo(ask(question, contract));
+        } finally {
+            gate.countDown();
+            model.holdStream(null);
+        }
     }
 
     @Test
