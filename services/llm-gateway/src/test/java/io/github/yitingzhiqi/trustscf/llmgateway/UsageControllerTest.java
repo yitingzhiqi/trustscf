@@ -39,7 +39,7 @@ class UsageControllerTest {
         }
     };
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(
-            new UsageController(new BillingSettings(true, 1, Set.of("ops"), null), Optional.of(store))).build();
+            new UsageController(new BillingSettings(true, 1, null, Set.of("ops"), null), Optional.of(store))).build();
 
     @Test
     void restrictsNormalCallersAndValidatesHeader() throws Exception {
