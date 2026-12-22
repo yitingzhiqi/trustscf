@@ -31,3 +31,9 @@ T009 要求流水线包含依赖扫描，并“选一个工具说明理由”。
 
 - `-Pdependency-scan` 的插件配置已通过 `help:effective-pom` 解析；插件参数名按 13.0.0 的 `help` 输出核对。
 - 真实扫描尚未运行：需要 NVD API Key，在 Jenkins 首次构建时验证并回填结果。
+
+## 更新（2026-12-22，T609）
+
+- **数据来源**：没有 `NVD_API_KEY` 时，`make dependency-scan` 改读 NVD 官方公开的年度数据文件（`nvdcve-2.0-*.json.gz`，Dependency-Check 13 自带支持），不再依赖 Key。起因是 Jenkins #34 因 Key 为空而失败。有 Key 时行为不变。
+- **运行位置**：除 Jenkins 外，GitHub Actions 每周一、以及 PR 改到 POM 时跑同一个 `make` 目标，报告作为构建产物保存。定时跑是因为新 CVE 会在代码不变时出现。
+- **没有选 Dependabot 告警**：理由同上表 C，且两套工具会各报一份、各要维护一份忽略清单。

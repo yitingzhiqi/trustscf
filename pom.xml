@@ -61,6 +61,9 @@
     <httpclient5.version>5.6.5</httpclient5.version>
     <httpcore5.version>5.4.4</httpcore5.version>
 
+    <!-- Coverage agent, only used by the coverage profile (T609, ADR-0032). -->
+    <jacoco.version>0.8.16</jacoco.version>
+
     <!-- Integration tests (*IT) are skipped by `make verify` and run by `make test-integration`. -->
     <skipITs>false</skipITs>
     <!-- Default empty so @{argLine} resolves even without a coverage agent. -->
@@ -231,9 +234,39 @@
 
   <profiles>
     <!--
+      Test coverage (T609, ADR-0032): JaCoCo agent on every test JVM plus one aggregate report in
+      tools/coverage/target/site/jacoco-aggregate. Run with `make coverage`. A profile, so that
+      `make verify` stays as fast as before; reports only, no minimum that fails the build.
+    -->
+    <profile>
+      <id>coverage</id>
+      <modules>
+        <module>tools/coverage</module>
+      </modules>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>${jacoco.version}</version>
+            <executions>
+              <execution>
+                <id>prepare-agent</id>
+                <goals>
+                  <!-- Sets ${argLine}, which the surefire and failsafe configurations already include. -->
+                  <goal>prepare-agent</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <!--
       Dependency vulnerability scan (T009): OWASP Dependency-Check against the NVD. Not part of
-      `make verify` because it needs an NVD API key and a local vulnerability database; run with
-      `make dependency-scan` (CI runs it on every build). Fails on CVSS >= 7.
+      `make verify` because it needs a local vulnerability database (first download takes minutes); run with
+      `make dependency-scan` (Jenkins on every build, GitHub Actions weekly). With NVD_API_KEY it uses
+      the NVD API, without it the Makefile points it at NVD's public data feed files. Fails on CVSS >= 7.
     -->
     <profile>
       <id>dependency-scan</id>
