@@ -9,8 +9,10 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -83,9 +85,22 @@ public final class RagEval {
             throw new IllegalStateException("manifest not found: " + config.manifest()
                     + " (run make doc-datagen first, see tools/rag-eval/README.md)");
         }
-        List<EvalQuestion> questions = QuestionSetBuilder.build(
-                JSON.readTree(Files.readString(config.manifest(), StandardCharsets.UTF_8)),
-                QuestionSetBuilder.defaultUnanswerable());
+        JsonNode manifest = JSON.readTree(Files.readString(config.manifest(), StandardCharsets.UTF_8));
+        List<EvalQuestion> questions = new ArrayList<>();
+        if (config.set() != EvalConfig.QuestionSet.HARD) {
+            questions.addAll(QuestionSetBuilder.build(manifest, QuestionSetBuilder.defaultUnanswerable()));
+        }
+        if (config.set() != EvalConfig.QuestionSet.BASE) {
+            List<EvalQuestion> hard = QuestionSetBuilder.hard(manifest, QuestionSetBuilder.defaultHard());
+            if (hard.isEmpty()) {
+                String why = "the hard questions fit only the default doc-datagen data (seed 42, --revise 1)";
+                if (config.set() == EvalConfig.QuestionSet.HARD) {
+                    throw new IllegalStateException(why);
+                }
+                out.println("Skipped the hard set: " + why);
+            }
+            questions.addAll(hard);
+        }
         Files.createDirectories(config.out());
         Files.writeString(config.out().resolve("questions.json"), JSON.writeValueAsString(questions),
                 StandardCharsets.UTF_8);

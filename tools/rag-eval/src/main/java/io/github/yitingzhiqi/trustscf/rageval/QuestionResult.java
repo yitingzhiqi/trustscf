@@ -14,6 +14,10 @@ import java.util.List;
  *                       satisfies the matchers) in each retrieval route's own candidates, from the search debug
  *                       output (T209); null when no gold chunk is among that route's candidates
  * @param goldFusedRank the same in the RRF-fused list (version fence applied), before reranking
+ *                       For a hard question (T610) each of these ranks is the position by which every evidence statement
+ *                       has been seen; null when one is missing
+ * @param evidenceRanks hard questions: for each evidence statement the rank of the first hit containing it, 0 when no
+ *                      returned hit does; empty otherwise
  * @param allDocsFound CROSS only: every expected document appears among the hits
  * @param ruleCorrect answerable: answered and every matcher found; unanswerable: refused
  * @param citesExpected answered answerable questions: at least one citation is from an expected document version
@@ -24,19 +28,20 @@ import java.util.List;
  */
 public record QuestionResult(String id, Category category, String question, String expectedAnswer,
         List<DocRef> expectedDocs, Double topRerankScore, boolean reranked, Integer goldRank, Integer goldVectorRank,
-        Integer goldKeywordRank, Integer goldFusedRank, Boolean allDocsFound, long searchMillis, boolean answered,
+        Integer goldKeywordRank, Integer goldFusedRank, List<Integer> evidenceRanks, Boolean allDocsFound, long searchMillis, boolean answered,
         String refusalReason,
         String answer, List<Judge.Passage> citations, List<String> warnings, long answerMillis, boolean ruleCorrect,
         Boolean citesExpected, Double citationPrecision, Boolean judgeCorrect, Judge.Verdict judge, String error) {
 
     public QuestionResult {
         expectedDocs = List.copyOf(expectedDocs);
+        evidenceRanks = List.copyOf(evidenceRanks);
         citations = List.copyOf(citations);
         warnings = List.copyOf(warnings);
     }
 
     public boolean answerable() {
-        return category != Category.UNANSWERABLE;
+        return category.answerable();
     }
 
     /** Refused before the model was called because the best rerank score was under the threshold. */

@@ -1,6 +1,7 @@
 package io.github.yitingzhiqi.trustscf.rageval;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -11,7 +12,7 @@ import java.util.regex.Pattern;
  * digits made ASCII), then every
  * matcher must occur. A matcher that starts with a digit must not be glued to a digit or a decimal point on its
  * left, so {@code 5日} is not found inside {@code 15日}, nor follow a minus sign, so {@code 7℃} is not found in
- * {@code -7℃}.
+ * {@code -7℃}. A matcher may list alternatives separated by {@code |}; one of them is enough.
  */
 public final class AnswerMatcher {
 
@@ -51,7 +52,7 @@ public final class AnswerMatcher {
         }
         String t = normalise(text);
         for (String matcher : matchers) {
-            if (!containsAtBoundary(t, normalise(matcher))) {
+            if (Arrays.stream(matcher.split("\\|")).noneMatch(m -> containsAtBoundary(t, normalise(m)))) {
                 return false;
             }
         }

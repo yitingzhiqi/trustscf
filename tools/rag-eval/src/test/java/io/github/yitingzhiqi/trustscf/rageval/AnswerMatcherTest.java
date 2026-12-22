@@ -57,4 +57,13 @@ class AnswerMatcherTest {
         assertThat(AnswerMatcher.matches("任何回答", List.of())).isFalse();
         assertThat(AnswerMatcher.matches(null, List.of("x"))).isFalse();
     }
+
+    @Test
+    void alternativesNeedOnlyOneMatchButKeepNumberBoundaries() {
+        List<String> rent = List.of("2027-06-28|2027-06-27");
+
+        assertThat(AnswerMatcher.matches("租期到 2027年6月27日 结束", rent)).isTrue();
+        assertThat(AnswerMatcher.matches("租期到 2027年7月27日 结束", rent)).isFalse();
+        assertThat(AnswerMatcher.matches("需要 13 人审批", List.of("3人|三人"))).isFalse();
+    }
 }
