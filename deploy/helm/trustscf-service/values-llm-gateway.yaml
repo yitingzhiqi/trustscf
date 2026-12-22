@@ -1,0 +1,10 @@
+# llm-gateway. Internal only: no route in gateway-edge. Secret llm-gateway-env: SPRING_DATASOURCE_PASSWORD,
+# TRUSTSCF_DASHSCOPE_API_KEY and optionally the other vendors' keys.
+image:
+  repository: trustscf/llm-gateway
+replicaCount: 1
+env:
+  SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_llm_gateway
+  SPRING_DATASOURCE_USERNAME: trustscf_llm_gateway
+  SPRING_DATA_REDIS_HOST: redis
+envFromSecrets: [llm-gateway-env]

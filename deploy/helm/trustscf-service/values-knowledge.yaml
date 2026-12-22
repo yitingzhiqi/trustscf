@@ -1,0 +1,15 @@
+# knowledge. Needs SeaweedFS, Milvus and Elasticsearch reachable under these names (ADR-0017 leaves open how).
+# Secret knowledge-env: SPRING_DATASOURCE_PASSWORD, S3_ACCESS_KEY, S3_SECRET_KEY, MILVUS_TOKEN, ELASTIC_PASSWORD,
+# TRUSTSCF_DASHSCOPE_API_KEY.
+image:
+  repository: trustscf/knowledge
+replicaCount: 1
+env:
+  TRUSTSCF_ENV: dev
+  SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_knowledge
+  SPRING_DATASOURCE_USERNAME: trustscf_knowledge
+  TRUSTSCF_KNOWLEDGE_LEDGER_BASE_URL: http://ledger:8080
+  S3_ENDPOINT: http://seaweedfs:8333
+  MILVUS_URL: http://milvus:19530
+  ELASTICSEARCH_URL: http://elasticsearch:9200
+envFromSecrets: [knowledge-env]

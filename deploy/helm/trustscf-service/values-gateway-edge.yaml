@@ -1,0 +1,7 @@
+# gateway-edge: the only service meant to be reached from outside the cluster (ADR-0010). Upstreams default to
+# http://<service>:8080. Secret gateway-edge-env: GATEWAY_JWT_SECRET. The demo login stays off.
+image:
+  repository: trustscf/gateway-edge
+env:
+  SPRING_DATA_REDIS_HOST: redis
+envFromSecrets: [gateway-edge-env]

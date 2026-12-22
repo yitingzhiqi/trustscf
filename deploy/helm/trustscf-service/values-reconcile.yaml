@@ -1,0 +1,11 @@
+# reconcile. Secret reconcile-env: SPRING_DATASOURCE_PASSWORD.
+image:
+  repository: trustscf/reconcile
+replicaCount: 1
+env:
+  TRUSTSCF_ENV: dev
+  SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_reconcile
+  SPRING_DATASOURCE_USERNAME: trustscf_reconcile
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  TRUSTSCF_RECONCILE_LEDGER_BASE_URL: http://ledger:8080
+envFromSecrets: [reconcile-env]

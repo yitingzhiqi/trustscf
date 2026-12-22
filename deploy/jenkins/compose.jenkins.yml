@@ -20,6 +20,10 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:?set in .env}
       DOCKER_GID: ${DOCKER_GID:?set in .env}
       REGISTRY_MIRROR: ${REGISTRY_MIRROR:-}
+      # Deploy stage (T010, docs/k8s-deploy.md); off by default.
+      IMAGE_REGISTRY: ${IMAGE_REGISTRY:-}
+      IMAGE_PULL_SECRET: ${IMAGE_PULL_SECRET:-}
+      DEPLOY_ENABLED: ${DEPLOY_ENABLED:-false}
     group_add:
       - "${DOCKER_GID:?set in .env}"
     volumes:

@@ -78,6 +78,9 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse/SeaweedFS 集成测试（Testcontainers，远程或 CI） | 已落地（T007；T104 起指向 `flink-jobs/`） |
 | `make iot-batch-verify` | 校验一个 IoT 批次窗口：从 S3 取原文重算 Merkle Root 与链上比对（`ARGS="--batch <批次> --window 20261209T0800Z"`），见 `docs/iot/merkle-batches.md` | T104 落地 |
 | `make dependency-scan` | OWASP Dependency-Check（两套构建），CVSS ≥ 7 失败；有环境变量 `NVD_API_KEY` 时走 NVD API，没有时读 NVD 公开数据文件，首次下载要几分钟 | 已落地（T009；免 Key T609） |
+| `make k8s-lint` | 用每个服务的 values 检查并渲染 Helm chart（`deploy/helm/trustscf-service`），需 Helm 4，不需要集群 | T010 落地 |
+| `make service-image`（`S=<服务> TAG=<标签>`） | 在 Docker 主机把已构建的服务 jar 打成 `trustscf/<服务>:<标签>` 镜像 | T010 落地 |
+| `make k8s-deps` / `make k8s-deploy`（`S=<服务> TAG=<标签>`） / `make k8s-smoke` / `make k8s-down` | 在当前 kubectl 指向的 k3s 上：建命名空间 `trustscf-dev`、随机密钥与 MySQL/Redis/Kafka；用 Helm 部署一个服务并冒烟，失败回滚；经网关走一笔订单到存证；**删除整个命名空间**。只对远程 k3s 或云端临时集群执行，见 `docs/k8s-deploy.md` | T010 落地 |
 | `make clean` | 清理构建产物 | 已落地（T003） |
 | `make up-base` / `make up-data` / `make up-search` / `make down` | 启停远程依赖（分组），作用于远程主机；`up-search` 只起 ES 与 Milvus（常驻 dev-kamatera），要求 `.env` 有 `MILVUS_ROOT_PASSWORD` | 已落地（T005；`up-search` T202） |
 | `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` / `make mysql-accounts` / `make clickhouse-accounts` | 生成 `.env`、查看状态与日志、校验 compose、备份数据、补建每服务 MySQL 账号（T102）、补建 ClickHouse 只读账号 `iot_query_ro`（T307）；同样只在远程主机执行 | 已落地（T005） |

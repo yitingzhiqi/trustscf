@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down demo-p4 demo-p4-down dependency-scan coverage coverage-badge clean perf-jar perf-image perf-baseline perf-pc2 perf-pc2-down ai-probe rag-eval agent-eval
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down demo-p4 demo-p4-down dependency-scan coverage coverage-badge clean perf-jar perf-image perf-baseline perf-pc2 perf-pc2-down ai-probe rag-eval agent-eval k8s-lint service-image k8s-deps k8s-deploy k8s-smoke k8s-down
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -198,6 +198,33 @@ agent-eval: ## Run live risk-agent evaluation, e.g. ARGS="--models qwen,deepseek
 	$(MVN) $(MVN_FLAGS) -pl services/risk-agent -am verify -Dtest='!*' -Dsurefire.failIfNoSpecifiedTests=false \
 	  -Dit.test=AgentEvalIT -Dfailsafe.failIfNoSpecifiedTests=false -Dtrustscf.ai.live=true \
 	  -Dtrustscf.agent-eval.root="$(CURDIR)" -Dtrustscf.agent-eval.args="$(ARGS)"
+
+# ---- Kubernetes (T010, docs/k8s-deploy.md) ----
+# Everything but k8s-lint and service-image acts on the current kubectl context: the remote k3s or a throwaway
+# one in a cloud session, never a cluster on a laptop (AGENTS.md 5.1).
+HELM ?= helm
+CHART := deploy/helm/trustscf-service
+TAG ?= dev
+SERVICE_RUNTIME_IMAGE ?= eclipse-temurin:25.0.5.1_2-jre-noble
+
+k8s-lint: ## Lint and render the Helm chart with every service's values (needs Helm 4, no cluster)
+	HELM="$(HELM)" deploy/k8s/lint.sh
+
+service-image: ## Package the built jar of services/$(S) into trustscf/$(S):$(TAG) (Docker host; build the jar first)
+	docker build -f deploy/docker/spring-boot-service.Dockerfile --build-arg JAR=$(S)-0.1.0-SNAPSHOT.jar \
+	  --build-arg RUNTIME_IMAGE=$(SERVICE_RUNTIME_IMAGE) -t trustscf/$(S):$(TAG) services/$(S)/target
+
+k8s-deps: ## Create the trustscf-dev namespace, its secrets, MySQL, Redis and Kafka on the current cluster
+	deploy/k8s/deps.sh up
+
+k8s-deploy: ## Deploy services/$(S) with image tag $(TAG): Helm upgrade, smoke test, rollback on failure
+	HELM="$(HELM)" deploy/k8s/deploy-service.sh $(S) $(TAG)
+
+k8s-smoke: ## One order through gateway-edge, scf-core and ledger on the current cluster
+	deploy/k8s/smoke.sh
+
+k8s-down: ## DELETE the trustscf-dev namespace with all its services, secrets and data
+	deploy/k8s/deps.sh down
 
 clean: ## Remove build output
 	$(MVN) $(MVN_FLAGS) clean

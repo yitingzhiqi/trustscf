@@ -1,0 +1,11 @@
+# ledger with the in-memory chain: hashes live in the pod, so exactly one replica, and a restart empties the chain
+# (the message table in MySQL stays). FISCO mode also needs the SDK config and certificates mounted, which this chart
+# does not do yet (docs/k8s-deploy.md). Secret ledger-env: SPRING_DATASOURCE_PASSWORD.
+image:
+  repository: trustscf/ledger
+replicaCount: 1
+env:
+  TRUSTSCF_LEDGER_CHAIN_MODE: IN_MEMORY
+  SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_ledger
+  SPRING_DATASOURCE_USERNAME: trustscf_ledger
+envFromSecrets: [ledger-env]

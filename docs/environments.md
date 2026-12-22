@@ -52,7 +52,7 @@
 | Elasticsearch 9.5.7 | 1 GB（堆 512 MB） | 9200 | 用户 `elastic` / `ELASTIC_PASSWORD` | 单节点，关闭 ML、HTTP 不加 TLS（只经隧道），中文用内置 `cjk` 分析器（ADR-0016） |
 | Milvus 2.6.27 | 2 GB | 19530（gRPC 与 REST）、9091（健康检查） | 用户 `root` / `MILVUS_ROOT_PASSWORD`，令牌 `root:<密码>` | 密码只在初始化空数据卷时生效 |
 
-同机常驻：Jenkins 控制器约 0.9 GB（127.0.0.1:8080）；k3s 目前没有常驻运行。实测占用见下文“部署记录”。
+同机常驻：Jenkins 控制器约 0.9 GB（127.0.0.1:8080）；k3s 已安装但默认停止，2026-12-22 实跑后关闭（`docs/k8s-deploy.md` 第 7 节），连同三个服务运行时约占 2.3 GB。实测占用见下文“部署记录”。
 
 **主机准备（管理员 `ubuntu`，一次）**：ES 需要 `vm.max_map_count ≥ 262144`（系统默认 65530）：
 
@@ -80,7 +80,7 @@ ELASTICSEARCH_URL=http://127.0.0.1:9200
 ELASTIC_PASSWORD=<ELASTIC_PASSWORD>
 ```
 
-开发与 CI 共用这一套时，用 `trustscf.knowledge.index.prefix` 区分集合名与索引名（ADR-0016）。k3s 里的 pod 访问不到宿主机回环端口，knowledge 部署进 k3s 时另行决定（ADR-0017）。索引都能从 S3 原文重建，所以不备份。
+开发与 CI 共用这一套时，用 `trustscf.knowledge.index.prefix` 区分集合名与索引名（ADR-0016）。k3s 里的 pod 访问不到宿主机回环端口，knowledge 部署进 k3s 时另行决定（ADR-0017）；k3s 开发命名空间自带 MySQL、Redis、Kafka（`docs/k8s-deploy.md`）。索引都能从 S3 原文重建，所以不备份。
 
 **部署记录（2026-12-10 15:0x UTC，提交 9e18898）**：`vm.max_map_count` 已持久化到 `/etc/sysctl.d/99-trustscf-es.conf`；镜像事先已在本机，没有下载；`make up-search` 用时 82 秒，两项 healthy。冒烟：ES 匿名访问 401，`cjk` 切词正确；Milvus 不带令牌、用默认密码都返回 1800，用生成的密码建集合、写入、检索命中，测完删掉集合；从 Windows 经 SSH 隧道访问结果相同。只监听 127.0.0.1:9200、19530、9091。
 

@@ -1,0 +1,11 @@
+# scf-core. Secret scf-core-env: SPRING_DATASOURCE_PASSWORD and, to allow payout confirmation,
+# TRUSTSCF_SCF_FINANCING_OPERATOR_TOKEN.
+image:
+  repository: trustscf/scf-core
+env:
+  TRUSTSCF_ENV: dev
+  SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_scf_core
+  SPRING_DATASOURCE_USERNAME: trustscf_scf_core
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  TRUSTSCF_SCF_LEDGER_BASE_URL: http://ledger:8080
+envFromSecrets: [scf-core-env]

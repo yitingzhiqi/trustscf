@@ -1,0 +1,13 @@
+# risk-agent. Secret risk-agent-env: SPRING_DATASOURCE_PASSWORD, TRUSTSCF_DASHSCOPE_API_KEY.
+image:
+  repository: trustscf/risk-agent
+replicaCount: 1
+env:
+  SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_risk_agent
+  SPRING_DATASOURCE_USERNAME: trustscf_risk_agent
+  TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL: http://scf-core:8080
+  TRUSTSCF_RISK_AGENT_RECONCILE_BASE_URL: http://reconcile:8080
+  TRUSTSCF_RISK_AGENT_LEDGER_BASE_URL: http://ledger:8080
+  TRUSTSCF_RISK_AGENT_KNOWLEDGE_BASE_URL: http://knowledge:8080
+  TRUSTSCF_RISK_AGENT_IOT_INGEST_BASE_URL: http://iot-ingest:8080
+envFromSecrets: [risk-agent-env]

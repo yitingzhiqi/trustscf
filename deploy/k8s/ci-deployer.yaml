@@ -1,0 +1,24 @@
+# Least-privilege identity for the Jenkins deploy stage (T010): may manage workloads in trustscf-dev and nothing
+# else in the cluster. The built-in "edit" role covers what Helm needs (Deployments, Services, ConfigMaps, Pods,
+# and Secrets for its release records) but no RBAC, quotas or other namespaces.
+# deploy/k8s/ci-kubeconfig.sh applies this and writes the kubeconfig for the Jenkins credential.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-deployer
+  namespace: trustscf-dev
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-deployer-edit
+  namespace: trustscf-dev
+subjects:
+  - kind: ServiceAccount
+    name: ci-deployer
+    namespace: trustscf-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit
