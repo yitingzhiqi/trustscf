@@ -58,7 +58,7 @@ TrustSCF 是公开的求职作品集与学习项目，所有数据都是合成�
 
 - Maven 依赖版本统一在根 `pom.xml` 管理（ADR-001），不得使用版本范围、`LATEST`/`RELEASE` 或 `-SNAPSHOT` 第三方依赖；Maven 插件也要固定版本。
 - 新增依赖必须有任务或 ADR 批准（`AGENTS.md` 第 8 节），评审时检查它是否有已公开的高危漏洞（CVE）、是否仍在维护。
-- 计划接入 OWASP Dependency-Check（或同类工具）对依赖做已知漏洞扫描，**目前尚未接入 `make verify`**；接入属于单独任务，需更新 ADR-001 与 `Makefile`。接入后，CVSS ≥ 7 的结果按阻塞处理，误报要在抑制文件中写明理由。
+- OWASP Dependency-Check 对依赖做已知漏洞扫描（`make dependency-scan`，ADR-0009）：Jenkins 每次构建跑，GitHub Actions 每周一以及 PR 改到 POM 时跑，不在 `make verify` 里。CVSS ≥ 7 的结果按阻塞处理，误报要在抑制文件 `deploy/jenkins/dependency-check-suppressions.xml` 中写明理由。
 - 合约工具链（Solidity 编译器、npm 包）同样固定版本，提交 lock 文件。
 
 ### 3.6 区块链（FISCO BCOS）

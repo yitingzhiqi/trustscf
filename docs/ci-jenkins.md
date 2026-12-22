@@ -26,13 +26,13 @@ GitHub（公开仓库） ←每 5 分钟扫描─ Jenkins 控制器（远程交�
 
 流水线只调用 `make` 目标，CI 不自带构建逻辑：开发者本地跑过的命令，CI 跑的是同一套。
 
-GitHub 上另有公开的 `ci` 工作流（`.github/workflows/ci.yml`，T608），跑与 Verify 阶段相同的三个 `make` 目标；集成测试、依赖扫描与镜像构建仍只在 Jenkins。
+GitHub 上另有公开的 `ci` 工作流（`.github/workflows/ci.yml`，T608），跑与 Verify 阶段相同的检查，其中服务作业用 `make coverage`（即 `make verify` 加覆盖率统计，T609，ADR-0032），main 上再把徽章推到 `badges` 分支。`.github/workflows/dependency-scan.yml`（T609）每周一以及 PR 改到 POM 时跑 `make dependency-scan`，不需要 Key。集成测试与镜像构建仍只在 Jenkins。
 
 ## 2. 首次部署（在远程交付主机上，由你执行）
 
 1. 准备 `.env`（不提交），至少包含：
    - `JENKINS_ADMIN_PASSWORD`：管理员密码（强口令）
-   - `NVD_API_KEY`：在 NVD 官网免费申请的 API Key（没有它首次下载漏洞库要数小时）
+   - `NVD_API_KEY`（可选）：在 NVD 官网免费申请的 API Key。留空时扫描改读 NVD 公开数据文件（T609）
    - `GITHUB_TOKEN`：GitHub fine-grained 令牌，Repository access 选 Public repositories（只读），不勾其他权限。匿名访问每小时只有 60 次，一次分支扫描就用完
    - `DOCKER_GID`：`getent group docker | cut -d: -f3`
    - `REGISTRY_MIRROR`（可选）：镜像仓库前缀，以 `/` 结尾；留空表示直接用 Docker Hub

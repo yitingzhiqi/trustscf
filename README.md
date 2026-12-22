@@ -1,6 +1,7 @@
 # TrustSCF
 
 [![CI](https://github.com/yitingzhiqi/trustscf/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yitingzhiqi/trustscf/actions/workflows/ci.yml)
+[![Unit test coverage](https://raw.githubusercontent.com/yitingzhiqi/trustscf/badges/coverage.svg)](https://github.com/yitingzhiqi/trustscf/actions/workflows/ci.yml?query=branch%3Amain)
 [![Live demo](https://github.com/yitingzhiqi/trustscf/actions/workflows/static-demo-pages.yml/badge.svg?branch=main)](https://yitingzhiqi.github.io/trustscf/)
 
 **Trusted supply-chain finance platform with AI.** Java microservices that combine IoT data ingestion, consortium-chain anchoring and AI applications (RAG, risk Agent, LLM gateway). A portfolio project; all data is synthetic.
@@ -112,6 +113,8 @@ Prerequisite: JDK 25 on `PATH`. Maven is fetched by the wrapper (`./mvnw`).
 ```bash
 make help              # list targets
 make verify            # compile, unit tests, static checks (no containers); CI runs it on every pull request
+make coverage          # make verify plus the unit test coverage report of services/ (JaCoCo)
+make dependency-scan   # known vulnerabilities (OWASP Dependency-Check); also runs weekly on GitHub Actions
 make test-integration  # + integration tests with Testcontainers; run on the remote/CI host only
 ```
 
@@ -134,6 +137,8 @@ TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 Io
 - 文档问答：75 道可答题 Recall@5 1.00（Recall@1 0.67），15 道无答案题全部拒答，见 [RAG 评测](docs/eval/p2-rag-2026-12-10-t209.md)。
 - 风控 Agent：20 个任务各跑 3 次，千问按规则判分通过 58/60，见 [Agent 评测](docs/eval/p3-agent-2026-12-11.md)。
 - IoT 接入：每秒 100 条读数下，由单线程改为按设备分 8 道后，p99 从 10.7 秒降到 0.49 秒，丢失从 7.5% 降到 0，见[压测报告](docs/perf/pc2-baseline.md)。
+
+顶部的覆盖率徽章只统计 `services/` 的单元测试，不含 Testcontainers 集成测试；分模块表在 [CI 运行页](https://github.com/yitingzhiqi/trustscf/actions/workflows/ci.yml?query=branch%3Amain)。
 
 当前阶段：P1–P6 已交付，包括四场端到端演示（IoT 存证与应收融资、文档问答、风控 Agent、LLM 网关）、压测、可观测性、运行指南和浏览器演示页（Vue 3，`web/`）。构建用 JDK 25 + Maven，版本矩阵见 ADR-001，常用命令见上方 Quick start。
 

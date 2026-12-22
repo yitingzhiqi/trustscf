@@ -119,7 +119,7 @@ main 规则集只保护 `main`，不挡 `test/*` 分支。
 
 编译、单元测试、集成测试（在远程环境运行，可用 Testcontainers）、静态检查、依赖漏洞扫描、镜像构建。任何一步失败都不得合并。
 
-GitHub Actions（`.github/workflows/ci.yml`，T608）在每个 PR 和 main 上另跑 `make verify`、`make verify-flink`、`make web-build`，结果公开可见，README 徽章取 main 的状态。它不起容器、不用任何密钥，不能代替 Jenkins 的集成测试、依赖扫描与镜像构建。
+GitHub Actions（`.github/workflows/ci.yml`，T608）在每个 PR 和 main 上另跑 `make coverage`（`make verify` 加覆盖率，T609）、`make verify-flink`、`make web-build`，结果公开可见，README 徽章取 main 的状态。依赖漏洞扫描（`dependency-scan.yml`，T609）每周一以及 PR 改到 POM 时跑。两者都不起容器、不用任何密钥，不能代替 Jenkins 的集成测试与镜像构建。
 
 ## 5. 学习环节
 
