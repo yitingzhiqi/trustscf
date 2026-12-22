@@ -65,7 +65,8 @@ The hard set (T610, ADR-0034) is hand-written in `src/main/resources/hard-questi
   unusable reply is retried once, then recorded as a judge failure; the run goes on.
 - Hard set, reported under `hard` and never mixed into the numbers above: a question lists every statement its answer
   needs. `allEvidence@k` counts questions with all of them in the first k hits, `evidenceRecall@k` counts statements,
-  and the route numbers use the same all-evidence rule. A matcher may list alternatives (`a|b`). Trust the judge over
+  and the route numbers use the same all-evidence rule. Questions whose evidence could not be looked up
+  are left out of these and counted in `retrievalUnmeasured`. A matcher may list alternatives (`a|b`). Trust the judge over
   the rules here: an answer can contain the right numbers and the wrong conclusion.
 - Threshold sweep: replays `min-rerank-score` from 0.00 to 0.80 on the recorded best rerank scores. Questions the run
   itself refused before the model are counted as unknown at lower thresholds, not guessed.

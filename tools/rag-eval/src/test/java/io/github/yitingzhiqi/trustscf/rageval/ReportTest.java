@@ -131,6 +131,20 @@ class ReportTest {
                 .contains("## 难题集").contains("| allEvidence@5 | 0.500 |").contains("`m2`").doesNotContain("{questions");
     }
 
+    @Test
+    void aHardQuestionWithoutResolvedEvidenceIsUnmeasuredNotMissed() {
+        List<QuestionResult> rs = List.of(hard("m1", Category.MULTI_HOP, List.of(1, 2), true),
+                hard("broken", Category.MULTI_HOP, List.of(), false));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> hard = (Map<String, Object>) Report.summary(rs, false).get("hard");
+
+        assertThat(hard).containsEntry("retrievalUnmeasured", 1).containsEntry("evidenceRecall@3", 1.0)
+                .containsEntry("allEvidence@3", 1.0).containsEntry("vectorRoute@5", 1.0)
+                .containsEntry("keywordRoute@5", 1.0).containsEntry("fused@5", 1.0)
+                .containsEntry("answerableRuleCorrect", 0.5);
+    }
+
     private static QuestionResult hard(String id, Category category, List<Integer> ranks, boolean answered) {
         Integer covered = Evaluator.covered(ranks);
         return new QuestionResult(id, category, "q", "e", List.of(), 0.8, true, covered, covered, covered, covered,

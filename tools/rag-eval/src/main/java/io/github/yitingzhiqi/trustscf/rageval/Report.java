@@ -95,19 +95,22 @@ public final class Report {
         Map<String, Object> s = new LinkedHashMap<>();
         List<QuestionResult> answerable = filter(hard, QuestionResult::answerable);
         List<QuestionResult> none = filter(hard, r -> !r.answerable());
-        List<Integer> evidence = answerable.stream().flatMap(r -> r.evidenceRanks().stream()).toList();
+        // Without the evidence's chunks (lookup failed, or the search did) a rank is unknown, not a miss.
+        List<QuestionResult> measured = filter(answerable, r -> !r.evidenceRanks().isEmpty());
+        List<Integer> evidence = measured.stream().flatMap(r -> r.evidenceRanks().stream()).toList();
         s.put("questions", hard.size());
         s.put("errors", count(hard, r -> r.error() != null));
+        s.put("retrievalUnmeasured", answerable.size() - measured.size());
         for (int k : new int[] {1, 3, 5, 8, 20}) {
             s.put("evidenceRecall@" + k, ratio((int) evidence.stream().filter(r -> r > 0 && r <= k).count(),
                     evidence.size()));
-            s.put("allEvidence@" + k, ratio(count(answerable, r -> within(r.goldRank(), k)), answerable.size()));
+            s.put("allEvidence@" + k, ratio(count(measured, r -> within(r.goldRank(), k)), measured.size()));
         }
         for (int k : new int[] {5, 10, 30}) {
-            s.put("vectorRoute@" + k, ratio(count(answerable, r -> within(r.goldVectorRank(), k)), answerable.size()));
-            s.put("keywordRoute@" + k, ratio(count(answerable, r -> within(r.goldKeywordRank(), k)),
-                    answerable.size()));
-            s.put("fused@" + k, ratio(count(answerable, r -> within(r.goldFusedRank(), k)), answerable.size()));
+            s.put("vectorRoute@" + k, ratio(count(measured, r -> within(r.goldVectorRank(), k)), measured.size()));
+            s.put("keywordRoute@" + k, ratio(count(measured, r -> within(r.goldKeywordRank(), k)),
+                    measured.size()));
+            s.put("fused@" + k, ratio(count(measured, r -> within(r.goldFusedRank(), k)), measured.size()));
         }
         s.put("answerableAnswered", ratio(count(answerable, QuestionResult::answered), answerable.size()));
         s.put("answerableRuleCorrect", ratio(count(answerable, QuestionResult::ruleCorrect), answerable.size()));
