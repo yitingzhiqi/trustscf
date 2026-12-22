@@ -105,7 +105,7 @@ public interface LedgerService {
 
 ### 可观测
 
-Servlet 服务经 common-web 在服务原端口提供 Prometheus 指标。临时演练栈用 Grafana 查看请求、积压、连接池与网关上游状态，再通过请求 ID 和计费行 ID 定位故障。参见 [指标口径](observability/metrics.md) 和 [ADR-0029](adr/0029-observability-stack.md)。
+Servlet 服务经 common-web 在服务原端口提供 Prometheus 指标。临时演练栈用 Grafana 查看请求、积压、连接池与网关上游状态，再通过请求 ID 和计费行 ID 定位故障。参见 [指标口径](observability/metrics.md) 和 [ADR-0029](adr/0029-observability-stack.md)。gateway-edge、risk-agent、llm-gateway 另接入分布式追踪，一次 Agent 请求在 Jaeger 里是一条 trace，参见 [调用链追踪](observability/tracing.md) 和 [ADR-0038](adr/0038-distributed-tracing.md)。
 
 ## 6. 运行时与部署
 

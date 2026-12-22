@@ -40,7 +40,7 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 
 ```
 services/        各微服务（gateway-edge、iot-ingest、scf-core、reconcile、ledger、knowledge（T203 起）、risk-agent、llm-gateway）
-                 与公共模块 common-core / common-web / common-idempotency / common-ai（ModelClient，ADR-0014）、模板 demo-service（ADR-005）
+                 与公共模块 common-core / common-web / common-idempotency / common-ai（ModelClient，ADR-0014）/ common-tracing（调用链，ADR-0038）、模板 demo-service（ADR-005）
 flink-jobs/      流处理作业（JDK 21）
 web/             浏览器演示页（Vue 3，独立 npm 构建，T601 起，ADR-0031）
 contracts/       Solidity 合约与合约接口说明
@@ -69,6 +69,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make demo-p3` / `make demo-p3-down` | P3 端到端演示：一次性起 P1、P2 的全部依赖与六个服务（含 risk-agent），两批读数（一批超温）上链、导入合同制度与一份埋有注入指令的制度，Agent 评估三笔融资、资金方确认后才审批，演示越权与过期建议被拒、注入被识别、改过的运行记录核验失败；结束即删（`KEEP=1` 保留，`demo-p3-down` 清理）；云端会话或约 10 GB 空闲的远程主机，需 `JAVA21_HOME` 与 `TRUSTSCF_DASHSCOPE_API_KEY`，`CHAIN=fisco` 走临时真链，见 `docs/demo/p3.md` | T307 落地 |
 | `make demo-p4` / `make demo-p4-down` | P4 网关端到端演示：云端会话临时启动 Redis、MySQL 和网关，使用真实千问验证转发、降级、熔断、限流、缓存、脱敏、计费和 ModelClient 切换；JDK 25、Docker Compose、curl、jq、`TRUSTSCF_DASHSCOPE_API_KEY`，OpenAI Key 可选；见 `docs/demo/p4.md` | T408 落地 |
 | `make obs-drill` / `make obs-down` | T502 上游故障演练，使用假上游，跑完清理容器、卷和网络（`KEEP=1` 保留）。在云端临时会话或远程主机运行，约需 6 GB 内存，见 `docs/observability/drill-T502.md` | T502 落地 |
+| `make trace-demo` | 调用链演示：假上游，两次 Agent 请求穿过 gateway-edge、risk-agent、llm-gateway（第二次千问失败、降级到 DeepSeek），在 Jaeger 里核对；`KEEP=1` 保留并在 `127.0.0.1:55018` 查看，用 `make obs-down` 清理。云端临时会话或远程主机，约 3 GB 内存，见 `docs/observability/tracing.md` | T614 落地 |
 | `make demo-env` / `make demo-env-check` / `make demo-env-verify-clean` | 串行运行、检查并清理 P1–P4 演示，生成报告。健康检查与清理核对可单独运行，见 `docs/demo/env.md` | T503 落地 |
 | `make web-build` | 演示前端（`web/`，Node 26）：`npm ci`、ESLint、vue-tsc 类型检查、Vitest 单测、`vite build` 产出 `web/dist`；不需要 JDK，也不在 `make verify` 里 | T601 落地 |
 | `make web-static` | 静态演示版网页（T607）：同 `web-build` 的检查后 `vite build --mode static` 产出 `web/dist-static`，回放录制的真实接口返回，不连后端、不调模型，任何静态托管都能打开；重新录制见 `docs/demo/web.md` | T607 落地 |
