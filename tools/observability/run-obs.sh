@@ -93,7 +93,7 @@ trap 'exit 143' TERM
 
 results=$OBS/results/$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$results"
-services=(ledger scf-core reconcile llm-gateway)
+services=(ledger scf-core reconcile llm-gateway risk-agent)
 [[ $mode == drill ]] || services=(gateway-edge risk-agent llm-gateway)
 if [[ ${SKIP_BUILD:-0} != 1 ]]; then
   modules=$(printf ',services/%s' "${services[@]}")
@@ -136,7 +136,7 @@ health() {
   "${HTTP[@]}" "$WIREMOCK/__admin/mappings" >/dev/null || return 1
   "${HTTP[@]}" http://127.0.0.1:55017/api/health | jq -e '.database == "ok"' >/dev/null || return 1
   "${HTTP[@]}" -G "$PROM/api/v1/query" --data-urlencode 'query=up{job="trustscf"}' |
-    jq -e '.status == "success" and (.data.result | length == 4 and all(.[]; .value[1] == "1"))' >/dev/null
+    jq -e '.status == "success" and (.data.result | length == 5 and all(.[]; .value[1] == "1"))' >/dev/null
 }
 deadline=$((SECONDS + 120))
 until health 2>/dev/null; do

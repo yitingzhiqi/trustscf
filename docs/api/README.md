@@ -9,7 +9,7 @@
 | `iot-ingest.json` | 批次温度窗口与原文核验 | 同上，只开放 GET |
 | `reconcile.json` | 四方对账与仲裁 | 同上 |
 | `knowledge.json` | 文档导入、检索、问答 | 同上 |
-| `risk-agent.json` | 融资评估与资金方确认 | 同上，仅资金方角色 |
+| `risk-agent.json` | 融资评估与资金方确认 | 同上，仅资金方角色；审计核验报告仅 `OPERATOR` |
 | `llm-gateway.json` | 模型网关 | 仅平台内部服务，带 `X-Caller-Id` |
 
 **不要手改这些文件。** 它们由控制器代码生成（[ADR-0037](../adr/0037-openapi-from-controllers.md)）。改了接口之后：

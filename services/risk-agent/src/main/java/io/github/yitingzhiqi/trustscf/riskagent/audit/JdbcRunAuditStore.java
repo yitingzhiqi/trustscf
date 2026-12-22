@@ -58,6 +58,26 @@ class JdbcRunAuditStore implements RunAuditStore {
     }
 
     @Override
+    public Optional<AuditRun> find(String runId) {
+        return jdbc.sql(SELECT_RUN + "WHERE run_id = :id").param("id", runId).query(JdbcRunAuditStore::readRun)
+                .optional().map(this::loadSteps);
+    }
+
+    @Override
+    public List<String> runIdsAfter(String after, int limit) {
+        return jdbc.sql("SELECT run_id FROM ra_agent_run WHERE run_id > :after ORDER BY run_id LIMIT :limit")
+                .param("after", after).param("limit", limit).query(String.class).list();
+    }
+
+    @Override
+    public List<String> missingProposalRuns() {
+        return jdbc.sql("""
+                SELECT DISTINCT p.run_id FROM ra_proposal p LEFT JOIN ra_agent_run r ON r.run_id = p.run_id
+                WHERE r.run_id IS NULL ORDER BY p.run_id
+                """).query(String.class).list();
+    }
+
+    @Override
     public boolean reclaim(AuditRun run, Instant now, Instant leaseUntil) {
         return jdbc.sql("""
                 UPDATE ra_agent_run SET status = 'RUNNING', attempts = attempts + 1, started_at = :now,

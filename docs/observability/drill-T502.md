@@ -2,7 +2,7 @@
 
 ## 运行
 
-在云端临时会话或获准的远程 Docker 主机执行。准备 JDK 25、Docker Compose、curl、jq、openssl 和约 6 GB 内存。依赖镜像可通过 `IMAGE_PREFIX` 指向镜像代理，已在本地的镜像直接复用。
+在云端临时会话或获准的远程 Docker 主机执行。准备 JDK 25、Docker Compose、curl、jq、openssl 和约 7 GB 内存。依赖镜像可通过 `IMAGE_PREFIX` 指向镜像代理，已在本地的镜像直接复用。
 
 ```sh
 make obs-drill

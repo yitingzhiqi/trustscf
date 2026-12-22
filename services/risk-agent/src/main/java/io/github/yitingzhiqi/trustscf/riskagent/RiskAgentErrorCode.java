@@ -29,6 +29,8 @@ public enum RiskAgentErrorCode implements ErrorCode {
     RUN_IN_PROGRESS(409, "This agent run is in progress"),
     RUN_NOT_FOUND(404, "Agent run not found"),
     RUN_NOT_COMPLETED(409, "Only a completed run can be verified"),
+    /** T618: no audit report with this id. */
+    AUDIT_REPORT_NOT_FOUND(404, "Audit report not found"),
     LEDGER_UNAVAILABLE(503, "Ledger verification is temporarily unavailable");
 
     private final int httpStatus;

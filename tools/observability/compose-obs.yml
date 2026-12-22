@@ -152,10 +152,9 @@ services:
     volumes:
       - ${OBS_MOUNT_ROOT:-../..}/tools/observability/wiremock/mappings:/home/wiremock/mappings:ro
 
-  # The Agent call chain of make trace-demo (T614); the drill does not start these two.
+  # Part of the Agent call chain of make trace-demo (T614). The drill starts it for its audit metrics (T618).
   risk-agent:
     <<: *java
-    profiles: [trace]
     environment:
       <<: [*database, *tracing]
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/obs_risk?allowPublicKeyRetrieval=true&sslMode=DISABLED
@@ -163,6 +162,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${OBS_RISK_DB_PASSWORD:-}
       TRUSTSCF_AI_GATEWAY_ENABLED: "true"
       TRUSTSCF_AI_GATEWAY_URL: http://llm-gateway:8080
+      TRUSTSCF_RISK_AGENT_AUDIT_SWEEP_INITIAL_DELAY: 10s
+      TRUSTSCF_RISK_AGENT_AUDIT_SWEEP_INTERVAL: 30s
       # Stand-ins for the services the agent reads from: they answer, but send no spans.
       TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL: http://wiremock:8080/scf
       TRUSTSCF_RISK_AGENT_LEDGER_BASE_URL: http://wiremock:8080/ledger
@@ -175,6 +176,7 @@ services:
       mysql: {condition: service_healthy}
       wiremock: {condition: service_started}
 
+  # Only make trace-demo starts it.
   gateway-edge:
     <<: *java
     profiles: [trace]
