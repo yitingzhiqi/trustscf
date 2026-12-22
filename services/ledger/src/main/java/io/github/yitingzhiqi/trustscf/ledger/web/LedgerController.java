@@ -17,6 +17,9 @@ import io.github.yitingzhiqi.trustscf.ledger.web.LedgerDtos.EventView;
 import io.github.yitingzhiqi.trustscf.ledger.web.LedgerDtos.MessageView;
 import io.github.yitingzhiqi.trustscf.ledger.web.LedgerDtos.StateChangeBody;
 import io.github.yitingzhiqi.trustscf.ledger.web.LedgerDtos.VerifyView;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -42,6 +45,7 @@ import org.springframework.web.bind.annotation.RestController;
  * external caller (ADR-0010), so they are reachable only inside the network (or through an SSH
  * tunnel to dev-aws), never by an authenticated API client.
  */
+@Tag(name = "Ledger", description = "Anchor, verify, history")
 @RestController
 @RequestMapping("/api/ledger")
 class LedgerController {
@@ -56,6 +60,12 @@ class LedgerController {
         this.ledger = ledger;
     }
 
+    @Operation(summary = "Anchor a hash",
+            description = "Idempotent by business key and hash: anchoring the same pair again changes nothing.")
+    @ApiResponse(responseCode = "200", description = "On chain")
+    @ApiResponse(responseCode = "202", description = "Stored; it will be sent when the chain is reachable")
+    @ApiResponse(responseCode = "400", description = "Malformed key or hash")
+    @ApiResponse(responseCode = "409", description = "A different hash is already anchored under this key")
     @PostMapping("/anchors")
     ResponseEntity<MessageView> anchor(@Valid @RequestBody AnchorBody body) {
         var request = parse(() -> new AnchorRequest(BusinessKey.of(body.businessKey()), Digest.ofHex(body.hash())));
@@ -63,6 +73,14 @@ class LedgerController {
         return respond(accepted.message(), accepted.duplicate());
     }
 
+    @Operation(summary = "Record a receivable state change",
+            description = "Idempotent by business key and request id.")
+    @ApiResponse(responseCode = "200", description = "On chain")
+    @ApiResponse(responseCode = "202", description = "Stored; it will be sent when the chain is reachable")
+    @ApiResponse(responseCode = "400", description = "Malformed request")
+    @ApiResponse(responseCode = "409",
+            description = "The state on chain is not `from`, or the request id was used for a different change")
+    @ApiResponse(responseCode = "422", description = "Not a step of the receivable state machine")
     @PostMapping("/state-changes")
     ResponseEntity<MessageView> recordStateChange(@Valid @RequestBody StateChangeBody body) {
         var request = parse(() -> new StateChangeRequest(BusinessKey.of(body.businessKey()),
@@ -71,6 +89,11 @@ class LedgerController {
         return respond(accepted.message(), accepted.duplicate());
     }
 
+    @Operation(summary = "Compare a hash with the chain",
+            description = "A mismatch is a normal answer (200), not an error.")
+    @ApiResponse(responseCode = "200", description = "The comparison")
+    @ApiResponse(responseCode = "400", description = "Malformed key or hash")
+    @ApiResponse(responseCode = "503", description = "The chain cannot be reached; retry later")
     @GetMapping("/anchors/{businessKey}/verification")
     VerifyView verify(@PathVariable String businessKey, @RequestParam String hash) {
         BusinessKey key = parse(() -> BusinessKey.of(businessKey));
@@ -78,18 +101,24 @@ class LedgerController {
         return onChain(() -> VerifyView.of(ledger.verifyHash(key, digest)));
     }
 
+    @Operation(summary = "List the chain events of a business key")
+    @ApiResponse(responseCode = "200", description = "Events in chain order; empty when there are none")
+    @ApiResponse(responseCode = "400", description = "Malformed key")
+    @ApiResponse(responseCode = "503", description = "The chain cannot be reached; retry later")
     @GetMapping("/history/{businessKey}")
     List<EventView> history(@PathVariable String businessKey) {
         BusinessKey key = parse(() -> BusinessKey.of(businessKey));
         return onChain(() -> ledger.queryHistory(key).stream().map(EventView::of).toList());
     }
 
+    @Operation(summary = "Get a stored message (operator)")
     @GetMapping(INTERNAL + "/messages/{id}")
     MessageView message(@PathVariable long id) {
         return MessageView.of(commands.find(id), null);
     }
 
     /** Operator view, typically {@code ?status=DEAD}. */
+    @Operation(summary = "List stored messages by status (operator)")
     @GetMapping(INTERNAL + "/messages")
     List<MessageView> messages(@RequestParam LedgerMessage.Status status,
             @RequestParam(defaultValue = "50") @Min(1) @Max(500) int limit) {
@@ -97,6 +126,7 @@ class LedgerController {
     }
 
     /** Operator action: retry a dead-lettered message with a fresh attempt budget. */
+    @Operation(summary = "Retry a dead message (operator)")
     @PostMapping(INTERNAL + "/messages/{id}/replay")
     ResponseEntity<MessageView> replay(@PathVariable long id) {
         return respond(commands.replay(id), null);

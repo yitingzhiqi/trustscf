@@ -2,6 +2,9 @@ package io.github.yitingzhiqi.trustscf.iot.ingest.verify;
 
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.iot.api.IotTopics;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -15,6 +18,7 @@ import software.amazon.awssdk.core.exception.SdkException;
  * {@code /api/iot/batches/**} only. Every answer about the data is 200 with a status; 4xx and 503 mean the
  * question could not be asked.
  */
+@Tag(name = "Batches", description = "Temperature windows of a shipment batch")
 @RestController
 @RequestMapping("/api/iot/batches")
 class WindowVerificationController {
@@ -25,6 +29,14 @@ class WindowVerificationController {
         this.verifier = verifier;
     }
 
+    @Operation(summary = "Verify a window against the chain",
+            description = "Recomputes the Merkle root from the original readings. A mismatch is a normal answer "
+                    + "(200).")
+    @ApiResponse(responseCode = "200", description = "The comparison")
+    @ApiResponse(responseCode = "400", description = "Malformed batch id or window")
+    @ApiResponse(responseCode = "404", description = "No such window")
+    @ApiResponse(responseCode = "503",
+            description = "Object storage, the ledger or the time-series store cannot be reached")
     @GetMapping("/{batchId}/windows/{window}/verification")
     WindowVerifier.Report verify(@PathVariable String batchId, @PathVariable String window) {
         if (!IotTopics.isValidId(batchId)) {

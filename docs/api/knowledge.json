@@ -1,0 +1,1209 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "Knowledge: documents, search and grounded answers",
+    "description" : "Imports contracts and policies, anchors their hash on chain, and answers questions with citations\n(BM25 plus vector search, fusion, rerank).\n\nA document whose original no longer matches the chain is not used in answers. When the documents do not\nhold the answer, the service refuses instead of guessing.",
+    "version" : "0.1.0"
+  },
+  "servers" : [ {
+    "url" : "http://localhost:8080",
+    "description" : "gateway-edge"
+  } ],
+  "security" : [ {
+    "bearerAuth" : [ ]
+  } ],
+  "tags" : [ {
+    "name" : "Answers",
+    "description" : "Grounded question answering"
+  }, {
+    "name" : "Documents",
+    "description" : "Import, read and verify originals"
+  }, {
+    "name" : "Index",
+    "description" : "What retrieval sees of a version"
+  }, {
+    "name" : "Search",
+    "description" : "Hybrid retrieval"
+  } ],
+  "paths" : {
+    "/api/knowledge/answer" : {
+      "post" : {
+        "tags" : [ "Answers" ],
+        "summary" : "Ask a question",
+        "description" : "Read-only. Answers only from the documents, with citations. Refusals and conflicting sources are normal answers (200).",
+        "operationId" : "askQuestion",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AnswerBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The answer, or a refusal with its reason",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AnswerResult"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Empty or oversized question",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The keyword index or the model cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/documents/{docId}" : {
+      "get" : {
+        "tags" : [ "Documents" ],
+        "summary" : "Get a document with all its versions",
+        "operationId" : "getDocumentWithAllItsVersions",
+        "parameters" : [ {
+          "name" : "docId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The document",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DocumentView"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such document",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/documents/{docId}/versions" : {
+      "post" : {
+        "tags" : [ "Documents" ],
+        "summary" : "Import a document version",
+        "description" : "The body is the original, byte for byte, and its hash is anchored on chain. Importing the same bytes again returns the existing version. If the ledger is down the version stays PENDING and is anchored later.",
+        "operationId" : "importDocumentVersion",
+        "parameters" : [ {
+          "name" : "docId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "title",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "type",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "default" : "OTHER",
+            "enum" : [ "CONTRACT", "POLICY", "OTHER" ]
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "text/markdown" : {
+              "schema" : {
+                "type" : "string"
+              }
+            },
+            "text/plain" : {
+              "schema" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "These bytes were imported before: the existing version",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/VersionView"
+                }
+              }
+            }
+          },
+          "201" : {
+            "description" : "New version stored",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/VersionView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Malformed id or title, or the body is not UTF-8 text",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Another version was being imported at the same moment; retry",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413" : {
+            "description" : "Larger than the configured limit",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415" : {
+            "description" : "Not text/markdown or text/plain in UTF-8",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The object store cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/documents/{docId}/versions/{version}" : {
+      "get" : {
+        "tags" : [ "Documents" ],
+        "summary" : "Get one version",
+        "operationId" : "getOneVersion",
+        "parameters" : [ {
+          "name" : "docId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "version",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The version, without its content",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/VersionView"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such document or version",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/documents/{docId}/versions/{version}/chunks" : {
+      "get" : {
+        "tags" : [ "Index" ],
+        "summary" : "List the chunks of a version",
+        "operationId" : "listChunksOfVersion",
+        "parameters" : [ {
+          "name" : "docId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "version",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The chunks, in document order",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/ChunkView"
+                  }
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such document or version",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The object store cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/documents/{docId}/versions/{version}/content" : {
+      "get" : {
+        "tags" : [ "Documents" ],
+        "summary" : "Download the original",
+        "description" : "Exactly the stored bytes. `X-Content-SHA256` holds the hash recorded at import.",
+        "operationId" : "downloadOriginal",
+        "parameters" : [ {
+          "name" : "docId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "version",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The original",
+            "headers" : {
+              "X-Content-SHA256" : {
+                "style" : "simple",
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "content" : {
+              "text/markdown" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              },
+              "text/plain" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such document or version",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The object store cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/documents/{docId}/versions/{version}/index" : {
+      "get" : {
+        "tags" : [ "Index" ],
+        "summary" : "Get the index state of a version",
+        "operationId" : "getIndexStateOfVersion",
+        "parameters" : [ {
+          "name" : "docId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "version",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The state",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/IndexView"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such document or version",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/documents/{docId}/versions/{version}/verification" : {
+      "get" : {
+        "tags" : [ "Documents" ],
+        "summary" : "Verify an original against the chain",
+        "description" : "Recomputes the hash from the stored bytes. A mismatch is a normal answer (200).",
+        "operationId" : "verifyOriginalAgainstChain",
+        "parameters" : [ {
+          "name" : "docId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "version",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The comparison",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/VerificationView"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such document or version",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The object store or the ledger cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/search" : {
+      "post" : {
+        "tags" : [ "Search" ],
+        "summary" : "Search the documents",
+        "description" : "Read-only. BM25 and vector search over the latest versions, fused and reranked. `debug: true` adds the candidates of each route.",
+        "operationId" : "searchDocuments",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SearchBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The best chunks",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SearchResult"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Empty query or topK out of range",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The keyword index cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "AnswerBody" : {
+        "type" : "object",
+        "properties" : {
+          "question" : {
+            "type" : "string"
+          },
+          "docType" : {
+            "type" : "string",
+            "enum" : [ "CONTRACT", "POLICY", "OTHER" ]
+          },
+          "docIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "question" ]
+      },
+      "AnswerResult" : {
+        "type" : "object",
+        "properties" : {
+          "answered" : {
+            "type" : "boolean"
+          },
+          "answer" : {
+            "type" : "string"
+          },
+          "refusalReason" : {
+            "type" : "string",
+            "enum" : [ "NO_EVIDENCE", "EVIDENCE_REJECTED", "MODEL_DECLINED", "NO_CITATION" ]
+          },
+          "citations" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Citation"
+            }
+          },
+          "warnings" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Warning"
+            }
+          },
+          "reranked" : {
+            "type" : "boolean"
+          },
+          "degraded" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Degradation"
+            }
+          }
+        }
+      },
+      "ChunkView" : {
+        "type" : "object",
+        "properties" : {
+          "chunkId" : {
+            "type" : "string"
+          },
+          "seq" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "sectionPath" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "text" : {
+            "type" : "string"
+          },
+          "startOffset" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "endOffset" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "Citation" : {
+        "type" : "object",
+        "properties" : {
+          "number" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "chunkId" : {
+            "type" : "string"
+          },
+          "docId" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "title" : {
+            "type" : "string"
+          },
+          "section" : {
+            "type" : "string"
+          },
+          "text" : {
+            "type" : "string"
+          },
+          "startOffset" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "endOffset" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "contentHash" : {
+            "type" : "string"
+          },
+          "verification" : {
+            "type" : "string",
+            "enum" : [ "VERIFIED", "NOT_ANCHORED" ]
+          }
+        }
+      },
+      "Debug" : {
+        "type" : "object",
+        "properties" : {
+          "vector" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RouteHit"
+            }
+          },
+          "keyword" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RouteHit"
+            }
+          },
+          "fused" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FusedHit"
+            }
+          },
+          "reranked" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Reranked"
+            }
+          }
+        }
+      },
+      "Degradation" : {
+        "type" : "object",
+        "properties" : {
+          "stage" : {
+            "type" : "string",
+            "enum" : [ "VECTOR", "RERANK", "DOCUMENT_RERANK" ]
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "DocumentView" : {
+        "type" : "object",
+        "properties" : {
+          "docId" : {
+            "type" : "string"
+          },
+          "latestVersion" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "versions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/VersionView"
+            }
+          }
+        }
+      },
+      "FusedHit" : {
+        "type" : "object",
+        "properties" : {
+          "chunkId" : {
+            "type" : "string"
+          },
+          "rrfScore" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "vectorRank" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "keywordRank" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "stale" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "IndexView" : {
+        "type" : "object",
+        "properties" : {
+          "docId" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "PENDING", "INDEXED", "SUPERSEDED", "FAILED" ]
+          },
+          "attempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "error" : {
+            "type" : "string"
+          },
+          "chunks" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "indexedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "Problem" : {
+        "type" : "object",
+        "description" : "RFC 9457 problem. Branch on `code`, not on `detail`.",
+        "properties" : {
+          "type" : {
+            "type" : "string",
+            "description" : "urn:trustscf:error: plus the code"
+          },
+          "title" : {
+            "type" : "string",
+            "description" : "Name of the HTTP status"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "detail" : {
+            "type" : "string"
+          },
+          "instance" : {
+            "type" : "string",
+            "description" : "Request path"
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "Stable, for example COMMON.FORBIDDEN"
+          },
+          "requestId" : {
+            "type" : "string",
+            "description" : "Quote this when reporting a problem"
+          },
+          "errors" : {
+            "type" : "array",
+            "description" : "Rejected fields, on validation errors only",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "field" : {
+                  "type" : "string"
+                },
+                "message" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Reranked" : {
+        "type" : "object",
+        "properties" : {
+          "chunkId" : {
+            "type" : "string"
+          },
+          "chunkScore" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "documentScore" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "combined" : {
+            "type" : "number",
+            "format" : "double"
+          }
+        }
+      },
+      "RouteHit" : {
+        "type" : "object",
+        "properties" : {
+          "rank" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "chunkId" : {
+            "type" : "string"
+          },
+          "score" : {
+            "type" : "number",
+            "format" : "double"
+          }
+        }
+      },
+      "SearchBody" : {
+        "type" : "object",
+        "properties" : {
+          "query" : {
+            "type" : "string"
+          },
+          "topK" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "docType" : {
+            "type" : "string",
+            "enum" : [ "CONTRACT", "POLICY", "OTHER" ]
+          },
+          "docIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "debug" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "query" ]
+      },
+      "SearchHit" : {
+        "type" : "object",
+        "properties" : {
+          "rank" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "chunkId" : {
+            "type" : "string"
+          },
+          "docId" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "seq" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "docType" : {
+            "type" : "string"
+          },
+          "title" : {
+            "type" : "string"
+          },
+          "section" : {
+            "type" : "string"
+          },
+          "text" : {
+            "type" : "string"
+          },
+          "startOffset" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "endOffset" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "contentHash" : {
+            "type" : "string"
+          },
+          "rrfScore" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "rerankScore" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "documentScore" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "vectorRank" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "keywordRank" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "SearchResult" : {
+        "type" : "object",
+        "properties" : {
+          "hits" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SearchHit"
+            }
+          },
+          "reranked" : {
+            "type" : "boolean"
+          },
+          "degraded" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Degradation"
+            }
+          },
+          "staleDropped" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "debug" : {
+            "$ref" : "#/components/schemas/Debug"
+          }
+        }
+      },
+      "VerificationView" : {
+        "type" : "object",
+        "properties" : {
+          "docId" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "anchorKey" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "MATCH", "MISMATCH", "NOT_ANCHORED", "ORIGINAL_MISSING" ]
+          },
+          "recordedHash" : {
+            "type" : "string"
+          },
+          "storedHash" : {
+            "type" : "string"
+          },
+          "onChainHash" : {
+            "type" : "string"
+          }
+        }
+      },
+      "VersionView" : {
+        "type" : "object",
+        "properties" : {
+          "docId" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "type" : {
+            "type" : "string",
+            "enum" : [ "CONTRACT", "POLICY", "OTHER" ]
+          },
+          "title" : {
+            "type" : "string"
+          },
+          "mediaType" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "contentHash" : {
+            "type" : "string"
+          },
+          "anchorKey" : {
+            "type" : "string"
+          },
+          "anchorStatus" : {
+            "type" : "string",
+            "enum" : [ "PENDING", "SUBMITTED", "REJECTED" ]
+          },
+          "anchorAttempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "anchorError" : {
+            "type" : "string"
+          },
+          "ledgerMessageId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "submittedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "created" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "Warning" : {
+        "type" : "object",
+        "properties" : {
+          "type" : {
+            "type" : "string",
+            "enum" : [ "DOCUMENT_TAMPERED", "ORIGINAL_MISSING", "PASSAGE_MISMATCH", "VERSION_UNKNOWN", "DOCUMENT_NOT_ANCHORED", "UNKNOWN_CITATION", "ANSWER_TRUNCATED" ]
+          },
+          "docId" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          }
+        }
+      }
+    },
+    "securitySchemes" : {
+      "bearerAuth" : {
+        "type" : "http",
+        "description" : "JWT checked by gateway-edge. The roles claim (BUYER, SUPPLIER, FUNDER, RISK_AGENT) decides what the caller may do.",
+        "scheme" : "bearer",
+        "bearerFormat" : "JWT"
+      }
+    }
+  }
+}

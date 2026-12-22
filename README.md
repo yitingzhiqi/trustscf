@@ -6,7 +6,7 @@
 
 **Trusted supply-chain finance platform with AI.** Java microservices that combine IoT data ingestion, consortium-chain anchoring and AI applications (RAG, risk Agent, LLM gateway). A portfolio project; all data is synthetic.
 
-**[Try it in the browser](https://yitingzhiqi.github.io/trustscf/)** (static replay of recorded answers) · [Demo videos](#demo-videos) · [Architecture](docs/01-architecture.md) · [Run guide](docs/guide.md) · [中文说明](#中文说明)
+**[Try it in the browser](https://yitingzhiqi.github.io/trustscf/)** (static replay of recorded answers) · [API reference](https://yitingzhiqi.github.io/trustscf/api-docs/) · [Demo videos](#demo-videos) · [Architecture](docs/01-architecture.md) · [Run guide](docs/guide.md) · [中文说明](#中文说明)
 
 | Measured result | Value | Report |
 |---|---|---|

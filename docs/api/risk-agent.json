@@ -1,0 +1,913 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "Risk Agent: financing reviews with human confirmation",
+    "description" : "An agent reads orders, temperature windows, reconciliation results and policies through read-only tools\nand proposes a decision. Nothing changes until a funder confirms the proposal.\n\nAll endpoints need the FUNDER role. Every run is stored, and its summary hash is anchored on chain.",
+    "version" : "0.1.0"
+  },
+  "servers" : [ {
+    "url" : "http://localhost:8080",
+    "description" : "gateway-edge"
+  } ],
+  "security" : [ {
+    "bearerAuth" : [ ]
+  } ],
+  "tags" : [ {
+    "name" : "Reviews",
+    "description" : "The agent proposes, a funder decides"
+  }, {
+    "name" : "Runs",
+    "description" : "Free questions to the agent, and the audit trail"
+  } ],
+  "paths" : {
+    "/api/risk-agent/financing-reviews" : {
+      "post" : {
+        "tags" : [ "Reviews" ],
+        "summary" : "Review a financing",
+        "description" : "Runs the agent, which can take tens of seconds. The proposal expires, and is void once the financing changes.",
+        "operationId" : "reviewFinancing",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReviewBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "A repeat of an earlier request: the same proposal",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProposalView"
+                }
+              }
+            }
+          },
+          "201" : {
+            "description" : "A PENDING proposal",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProposalView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Malformed ids or idempotency key",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not a FUNDER",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such financing",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "The financing is not waiting for approval, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The model or scf-core cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/risk-agent/proposals/{id}" : {
+      "get" : {
+        "tags" : [ "Reviews" ],
+        "summary" : "Get a proposal",
+        "operationId" : "getProposal",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The proposal",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProposalView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not a FUNDER",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such proposal",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/risk-agent/proposals/{id}/decision" : {
+      "post" : {
+        "tags" : [ "Reviews" ],
+        "summary" : "Decide on a proposal",
+        "description" : "The human confirmation: scf-core approves or rejects the financing in the funder's name. A reason is required when the decision differs from the recommendation.",
+        "operationId" : "decideOnProposal",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/DecisionBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "Decision carried out",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProposalView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "A reason is missing",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not a FUNDER",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such proposal",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Expired, already decided, being decided, or the financing changed since the review",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "scf-core cannot be reached; send the same decision again later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/risk-agent/runs" : {
+      "post" : {
+        "tags" : [ "Runs" ],
+        "summary" : "Ask the agent a question",
+        "description" : "Read-only tools only. Can take tens of seconds.",
+        "operationId" : "askAgentQuestion",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RunBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The finished run, or the stored one on a repeat",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RunView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Empty or oversized question, or malformed idempotency key",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not a FUNDER",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "The key was used for a different question, or that run is still in progress",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The model cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/risk-agent/runs/{runId}" : {
+      "get" : {
+        "tags" : [ "Runs" ],
+        "summary" : "Get one of your runs",
+        "operationId" : "getOneOfYourRuns",
+        "parameters" : [ {
+          "name" : "runId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The run with every tool call",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RunView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not a FUNDER",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such run, or it belongs to someone else",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/risk-agent/runs/{runId}/verification" : {
+      "get" : {
+        "tags" : [ "Runs" ],
+        "summary" : "Verify a run against the chain",
+        "description" : "Recomputes the summary hash of the stored run. A changed record is a normal answer (200).",
+        "operationId" : "verifyRunAgainstChain",
+        "parameters" : [ {
+          "name" : "runId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The comparison",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RunVerification"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not a FUNDER",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such run, or it belongs to someone else",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "The run is not completed",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The ledger cannot be asked; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/risk-agent/tools" : {
+      "get" : {
+        "tags" : [ "Runs" ],
+        "summary" : "List the tools the agent may use",
+        "operationId" : "listToolsAgentMayUse",
+        "parameters" : [ ],
+        "responses" : {
+          "200" : {
+            "description" : "The allow-listed tools",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/OfferedTool"
+                  }
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not a FUNDER",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "DecisionBody" : {
+        "type" : "object",
+        "properties" : {
+          "decision" : {
+            "type" : "string",
+            "enum" : [ "APPROVE", "REJECT" ]
+          },
+          "reason" : {
+            "type" : "string",
+            "maxLength" : 500,
+            "minLength" : 0
+          }
+        },
+        "required" : [ "decision" ]
+      },
+      "Evidence" : {
+        "type" : "object",
+        "properties" : {
+          "tool" : {
+            "type" : "string"
+          },
+          "field" : {
+            "type" : "string"
+          },
+          "value" : {
+            "type" : "string"
+          },
+          "verified" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "OfferedTool" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "access" : {
+            "type" : "string",
+            "enum" : [ "READ_ONLY", "WRITE" ]
+          }
+        }
+      },
+      "Problem" : {
+        "type" : "object",
+        "description" : "RFC 9457 problem. Branch on `code`, not on `detail`.",
+        "properties" : {
+          "type" : {
+            "type" : "string",
+            "description" : "urn:trustscf:error: plus the code"
+          },
+          "title" : {
+            "type" : "string",
+            "description" : "Name of the HTTP status"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "detail" : {
+            "type" : "string"
+          },
+          "instance" : {
+            "type" : "string",
+            "description" : "Request path"
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "Stable, for example COMMON.FORBIDDEN"
+          },
+          "requestId" : {
+            "type" : "string",
+            "description" : "Quote this when reporting a problem"
+          },
+          "errors" : {
+            "type" : "array",
+            "description" : "Rejected fields, on validation errors only",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "field" : {
+                  "type" : "string"
+                },
+                "message" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ProposalView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "runId" : {
+            "type" : "string"
+          },
+          "receivableId" : {
+            "type" : "string"
+          },
+          "financingId" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "PENDING", "DECIDING", "CONFIRMED", "STALE", "EXPIRED" ]
+          },
+          "recommendation" : {
+            "type" : "string",
+            "enum" : [ "APPROVE", "REJECT", "MANUAL_REVIEW" ]
+          },
+          "advice" : {
+            "$ref" : "#/components/schemas/RiskAdvice"
+          },
+          "financingAtReview" : {
+            "$ref" : "#/components/schemas/SnapshotView"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "decision" : {
+            "type" : "string",
+            "enum" : [ "APPROVE", "REJECT" ]
+          },
+          "decidedBy" : {
+            "type" : "string"
+          },
+          "decisionReason" : {
+            "type" : "string"
+          },
+          "overridesAdvice" : {
+            "type" : "boolean"
+          },
+          "financingStatusAfterDecision" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "decidedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ReviewBody" : {
+        "type" : "object",
+        "properties" : {
+          "receivableId" : {
+            "type" : "string",
+            "example" : "2003027465821069313",
+            "minLength" : 1,
+            "pattern" : "[1-9][0-9]{0,18}"
+          },
+          "financingId" : {
+            "type" : "string",
+            "example" : "2003027466198556674",
+            "minLength" : 1,
+            "pattern" : "[1-9][0-9]{0,18}"
+          }
+        },
+        "required" : [ "financingId", "receivableId" ]
+      },
+      "RiskAdvice" : {
+        "type" : "object",
+        "properties" : {
+          "recommendation" : {
+            "type" : "string",
+            "enum" : [ "APPROVE", "REJECT", "MANUAL_REVIEW" ]
+          },
+          "riskLevel" : {
+            "type" : "string",
+            "enum" : [ "LOW", "MEDIUM", "HIGH" ]
+          },
+          "summary" : {
+            "type" : "string"
+          },
+          "reasons" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "evidence" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Evidence"
+            }
+          },
+          "downgrade" : {
+            "type" : "string",
+            "enum" : [ "TURN_LIMIT", "UNREADABLE", "UNVERIFIED_EVIDENCE" ]
+          }
+        }
+      },
+      "RunBody" : {
+        "type" : "object",
+        "properties" : {
+          "question" : {
+            "type" : "string",
+            "maxLength" : 2000,
+            "minLength" : 0
+          }
+        },
+        "required" : [ "question" ]
+      },
+      "RunVerification" : {
+        "type" : "object",
+        "properties" : {
+          "runId" : {
+            "type" : "string"
+          },
+          "storedSha256" : {
+            "type" : "string"
+          },
+          "recomputedSha256" : {
+            "type" : "string"
+          },
+          "ledgerStatus" : {
+            "type" : "string"
+          },
+          "intact" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "RunView" : {
+        "type" : "object",
+        "properties" : {
+          "runId" : {
+            "type" : "string"
+          },
+          "outcome" : {
+            "type" : "string",
+            "enum" : [ "ANSWERED", "TURN_LIMIT" ]
+          },
+          "answer" : {
+            "type" : "string"
+          },
+          "provider" : {
+            "type" : "string"
+          },
+          "model" : {
+            "type" : "string"
+          },
+          "modelTurns" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "steps" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/StepView"
+            }
+          },
+          "inputTokens" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "outputTokens" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "latencyMs" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "anchorStatus" : {
+            "type" : "string",
+            "enum" : [ "PENDING", "SUBMITTED", "REJECTED" ]
+          },
+          "summarySha256" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "RUNNING", "COMPLETED", "FAILED" ]
+          }
+        }
+      },
+      "SnapshotView" : {
+        "type" : "object",
+        "properties" : {
+          "status" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "type" : "number"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "StepView" : {
+        "type" : "object",
+        "properties" : {
+          "turn" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "tool" : {
+            "type" : "string"
+          },
+          "arguments" : {
+            "type" : "string"
+          },
+          "argumentsTruncated" : {
+            "type" : "boolean"
+          },
+          "failed" : {
+            "type" : "boolean"
+          },
+          "resultSha256" : {
+            "type" : "string"
+          },
+          "resultChars" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "latencyMs" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "injectionSignals" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes" : {
+      "bearerAuth" : {
+        "type" : "http",
+        "description" : "JWT checked by gateway-edge. The roles claim (BUYER, SUPPLIER, FUNDER, RISK_AGENT) decides what the caller may do.",
+        "scheme" : "bearer",
+        "bearerFormat" : "JWT"
+      }
+    }
+  }
+}

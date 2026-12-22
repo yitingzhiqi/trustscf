@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.iot.ingest.verify;
 
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.iot.ingest.query.BatchWindowRepository;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -33,6 +34,7 @@ public class WindowVerifier {
         OBJECT_MISSING
     }
 
+    @Schema(name = "WindowVerification")
     public record Report(Status status, String anchorKey, String objectKey, String recomputedRoot, String onChainRoot,
             int readings, List<String> problems) {
     }

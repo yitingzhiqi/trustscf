@@ -1,5 +1,12 @@
 package io.github.yitingzhiqi.trustscf.llmgateway;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -21,6 +28,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+@Tag(name = "Models", description = "`model` is always `<provider>/<model>`, for example `qwen/qwen-plus`")
 @RestController
 final class ProxyController {
 
@@ -53,16 +61,84 @@ final class ProxyController {
         }
     }
 
+    @Operation(summary = "Create a chat completion",
+            description = "OpenAI Chat Completions format; fields not listed are passed on. Falls back to another "
+                    + "vendor on 429, 5xx, timeout or an open circuit.")
+    @RequestBody(required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = OpenAiShapes.Chat.class)))
+    @ApiResponse(responseCode = "200", description = "The completion, as the vendor sent it",
+            headers = {
+                @Header(name = SERVED_MODEL, description = "The model that answered, `<provider>/<model>`",
+                        schema = @Schema(type = "string")),
+                @Header(name = ATTEMPTS, description = "Vendor calls made; 0 on a cache hit",
+                        schema = @Schema(type = "integer")),
+                @Header(name = CACHE, description = "hit, miss, skip, bypass, disabled or unavailable",
+                        schema = @Schema(type = "string"))},
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = OpenAiShapes.Completion.class)))
+    @ApiResponse(responseCode = "400",
+            description = "Not a JSON object, unknown provider or model format, or streaming requested")
+    @ApiResponse(responseCode = "401", description = "`X-Caller-Id` is missing or malformed")
+    @ApiResponse(responseCode = "413", description = "The request body is too large")
+    @ApiResponse(responseCode = "429",
+            description = "The caller used up its requests per minute or tokens per day; see `Retry-After`")
+    @ApiResponse(responseCode = "502", description = "The vendor connection failed, or its answer was unusable")
+    @ApiResponse(responseCode = "503", description = "No vendor available: key missing or circuit open")
+    @ApiResponse(responseCode = "504", description = "The vendor timed out")
     @PostMapping("/v1/chat/completions")
     void chat(HttpServletRequest request, HttpServletResponse response) throws IOException {
         handle(ChatRoutes.CHAT, request, response);
     }
 
+    @Operation(summary = "Create embeddings", description = "Qwen only.")
+    @RequestBody(required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = OpenAiShapes.Embeddings.class)))
+    @ApiResponse(responseCode = "200", description = "The embeddings",
+            headers = {
+                @Header(name = SERVED_MODEL, description = "The model that answered, `<provider>/<model>`",
+                        schema = @Schema(type = "string")),
+                @Header(name = ATTEMPTS, description = "Vendor calls made; 0 on a cache hit",
+                        schema = @Schema(type = "integer")),
+                @Header(name = CACHE, description = "hit, miss, skip, bypass, disabled or unavailable",
+                        schema = @Schema(type = "string"))},
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = OpenAiShapes.EmbeddingsReply.class)))
+    @ApiResponse(responseCode = "400",
+            description = "Not a JSON object, unknown provider or model format, or streaming requested")
+    @ApiResponse(responseCode = "401", description = "`X-Caller-Id` is missing or malformed")
+    @ApiResponse(responseCode = "413", description = "The request body is too large")
+    @ApiResponse(responseCode = "429",
+            description = "The caller used up its requests per minute or tokens per day; see `Retry-After`")
+    @ApiResponse(responseCode = "502", description = "The vendor connection failed, or its answer was unusable")
+    @ApiResponse(responseCode = "503", description = "No vendor available: key missing or circuit open")
+    @ApiResponse(responseCode = "504", description = "The vendor timed out")
     @PostMapping("/v1/embeddings")
     void embeddings(HttpServletRequest request, HttpServletResponse response) throws IOException {
         handle("/embeddings", request, response);
     }
 
+    @Operation(summary = "Rerank documents", description = "Qwen only.")
+    @RequestBody(required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = OpenAiShapes.Rerank.class)))
+    @ApiResponse(responseCode = "200", description = "The ranking",
+            headers = {
+                @Header(name = SERVED_MODEL, description = "The model that answered, `<provider>/<model>`",
+                        schema = @Schema(type = "string")),
+                @Header(name = ATTEMPTS, description = "Vendor calls made; 0 on a cache hit",
+                        schema = @Schema(type = "integer")),
+                @Header(name = CACHE, description = "hit, miss, skip, bypass, disabled or unavailable",
+                        schema = @Schema(type = "string"))},
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = OpenAiShapes.RerankReply.class)))
+    @ApiResponse(responseCode = "400",
+            description = "Not a JSON object, unknown provider or model format, or streaming requested")
+    @ApiResponse(responseCode = "401", description = "`X-Caller-Id` is missing or malformed")
+    @ApiResponse(responseCode = "413", description = "The request body is too large")
+    @ApiResponse(responseCode = "429",
+            description = "The caller used up its requests per minute or tokens per day; see `Retry-After`")
+    @ApiResponse(responseCode = "502", description = "The vendor connection failed, or its answer was unusable")
+    @ApiResponse(responseCode = "503", description = "No vendor available: key missing or circuit open")
+    @ApiResponse(responseCode = "504", description = "The vendor timed out")
     @PostMapping("/v1/reranks")
     void rerank(HttpServletRequest request, HttpServletResponse response) throws IOException {
         handle("/reranks", request, response);

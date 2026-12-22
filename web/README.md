@@ -84,4 +84,6 @@ and paths are relative, so any static host can serve it. A banner on every page 
 agent and the Q&A do not call the model, and only the recorded story and example questions work. The operator's
 payout confirmation gets a 「模拟运维确认（静态演示）」 button. GitHub Pages deployment:
 `.github/workflows/static-demo-pages.yml`. Recording again: [docs/demo/web.md](../docs/demo/web.md#静态演示版t607).
+`npm run build:static` also builds the API reference (T613, ADR-0037) into `dist-static/api-docs`: `api-docs/` holds the
+page, `scripts/build-api-docs.mjs` adds Swagger UI from `node_modules` and the documents from `docs/api`.
 `e2e/static.spec.ts` walks the story against `dist-static` with no backend (`TRUSTSCF_E2E_STATIC=1`).

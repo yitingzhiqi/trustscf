@@ -23,7 +23,12 @@ const recordedOn = fixtures.recordedAt.slice(0, 10)
       href="https://youtu.be/HVVjD4-uU7Y"
       target="_blank"
       rel="noopener"
-    >演示视频</a>。
+    >演示视频</a>；接口说明见
+    <a
+      href="https://yitingzhiqi.github.io/trustscf/api-docs/"
+      target="_blank"
+      rel="noopener"
+    >在线接口文档</a>。
   </div>
 </template>
 

@@ -40,7 +40,7 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 
 ```
 services/        各微服务（gateway-edge、iot-ingest、scf-core、reconcile、ledger、knowledge（T203 起）、risk-agent、llm-gateway）
-                 与公共模块 common-core / common-web / common-idempotency / common-ai（ModelClient，ADR-0014）、模板 demo-service（ADR-005）
+                 与公共模块 common-core / common-web / common-idempotency / common-ai（ModelClient，ADR-0014）/ common-apidoc（只在测试里生成 OpenAPI，ADR-0037）、模板 demo-service（ADR-005）
 flink-jobs/      流处理作业（JDK 21）
 web/             浏览器演示页（Vue 3，独立 npm 构建，T601 起，ADR-0031）
 contracts/       Solidity 合约与合约接口说明
@@ -59,6 +59,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make help` | 列出所有目标 | 已落地（T003） |
 | `make verify` | 编译（`-Xlint:all -Werror`）、单元测试、enforcer 静态检查；不启动容器、不连远程依赖（每个任务提交前必须通过） | 已落地（T003） |
 | `make coverage` / `make coverage-badge` | 与 `make verify` 相同的检查加 JaCoCo，汇总 `services/` 的单元测试覆盖率（不含集成测试），报告在 `tools/coverage/target/site/jacoco-aggregate`；`coverage-badge` 用上次结果重新输出模块表和徽章。只报告不设门槛，见 ADR-0032 | T609 落地 |
+| `make api-docs` | 从各服务控制器重新生成 `docs/api/*.json`（OpenAPI，不起容器）；改了对外接口后运行并提交，否则 `make verify` 会失败，见 `docs/api/README.md` | T613 落地 |
 | `make test-integration` | 单元测试 + 集成测试（`*IT`，用 Testcontainers，在远程环境或 CI 运行，不在本机跑） | 已落地（T003） |
 | `make dev-run`（`S=<服务>`） | 安装该服务及公共模块后用 Testcontainers 临时依赖启动服务（`spring-boot:test-run`），只在云端会话或远程主机运行，见 `docs/cloud-debugging.md` | T101 落地 |
 | `make device-sim` | 运行设备模拟器（`ARGS="--devices 20 --interval 1s"`），向 EMQX 发签名的合成遥测，见 `tools/device-sim/README.md` | T103 落地 |
@@ -71,7 +72,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make obs-drill` / `make obs-down` | T502 上游故障演练，使用假上游，跑完清理容器、卷和网络（`KEEP=1` 保留）。在云端临时会话或远程主机运行，约需 6 GB 内存，见 `docs/observability/drill-T502.md` | T502 落地 |
 | `make demo-env` / `make demo-env-check` / `make demo-env-verify-clean` | 串行运行、检查并清理 P1–P4 演示，生成报告。健康检查与清理核对可单独运行，见 `docs/demo/env.md` | T503 落地 |
 | `make web-build` | 演示前端（`web/`，Node 26）：`npm ci`、ESLint、vue-tsc 类型检查、Vitest 单测、`vite build` 产出 `web/dist`；不需要 JDK，也不在 `make verify` 里 | T601 落地 |
-| `make web-static` | 静态演示版网页（T607）：同 `web-build` 的检查后 `vite build --mode static` 产出 `web/dist-static`，回放录制的真实接口返回，不连后端、不调模型，任何静态托管都能打开；重新录制见 `docs/demo/web.md` | T607 落地 |
+| `make web-static` | 静态演示版网页（T607）：同 `web-build` 的检查后 `vite build --mode static` 产出 `web/dist-static`，回放录制的真实接口返回，不连后端、不调模型，任何静态托管都能打开；并把 `docs/api` 做成可浏览的接口文档页 `api-docs/`（T613）；重新录制见 `docs/demo/web.md` | T607 落地 |
 | `make web-dev` | 启动演示前端开发服务器（:5173），把 `/api`、`/auth` 代理到 `TRUSTSCF_GATEWAY_URL`（默认 `http://localhost:8080`）的 gateway-edge；登录要网关开 `GATEWAY_DEMO_LOGIN_ENABLED=true`，只在一次性环境开，见 `web/README.md` | T601 落地 |
 | `make demo-web` / `make demo-web-smoke` / `make demo-web-down` | 网页演示环境：一条命令起 demo-p3 的依赖与服务（不跑 P3 故事）、运维令牌、gateway-edge（演示登录，:38086）与构建好的网页（`vite preview`，`127.0.0.1:4173`），保留运行；`demo-web-smoke` 用 Playwright 在浏览器里走完整条故事（真实千问），`demo-web-down` 清理；不能与 demo-p3 同时开；云端会话或约 10 GB 空闲的远程主机，需 demo-p3 的全部条件加 Node 26，见 `docs/demo/web.md` | T605 落地 |
 | `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |

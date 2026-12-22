@@ -10,6 +10,10 @@ import io.github.yitingzhiqi.trustscf.scf.order.OrderService;
 import io.github.yitingzhiqi.trustscf.scf.receivable.ReceivableService;
 import io.github.yitingzhiqi.trustscf.scf.web.ScfViews.OrderView;
 import io.github.yitingzhiqi.trustscf.scf.web.ScfViews.ReceiptView;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -34,6 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Orders and goods receipts. Every command needs an {@code Idempotency-Key} header (the request id):
  * a retry with the same key gets the same answer plus {@code Idempotent-Replayed: true}.
  */
+@Tag(name = "Orders", description = "Purchase orders and goods receipts")
 @RestController
 @RequestMapping("/api/scf/orders")
 class OrderController {
@@ -44,18 +49,24 @@ class OrderController {
     static final String PARTY_ID = "[A-Za-z0-9][A-Za-z0-9:._-]*";
 
     record PlaceOrderBody(
+            @Schema(example = "BUYER-0001")
             @NotBlank @Size(max = 64) @Pattern(regexp = PARTY_ID) String buyerId,
+            @Schema(example = "SUPPLIER-0001")
             @NotBlank @Size(max = 64) @Pattern(regexp = PARTY_ID) String supplierId,
+            @Schema(example = "CHERRY-5KG")
             @NotBlank @Size(max = 64) @Pattern(regexp = PARTY_ID) String sku,
-            @Min(1) @Max(1_000_000) int quantity,
+            @Schema(requiredMode = Schema.RequiredMode.REQUIRED) @Min(1) @Max(1_000_000) int quantity,
             @NotNull @DecimalMin(value = "0.01") @Digits(integer = 12, fraction = 2) BigDecimal unitPrice,
+            @Schema(example = "CNY")
             @Pattern(regexp = "[A-Z]{3}") String currency,
             @Min(0) @Max(365) Integer paymentTermDays,
             // T111: the shipment's IoT batch; orders with one are reconciled from scf-core's events.
+            @Schema(example = "BATCH-00001")
             @Pattern(regexp = BatchNumbers.PATTERN) String batchNo) {
     }
 
-    record ReceiveBody(@Min(1) int receivedQuantity) {
+    record ReceiveBody(
+            @Schema(requiredMode = Schema.RequiredMode.REQUIRED) @Min(1) int receivedQuantity) {
     }
 
     private final OrderService orders;
@@ -68,6 +79,13 @@ class OrderController {
         this.access = access;
     }
 
+    @Operation(summary = "Place an order",
+            description = "BUYER only, in its own name. Currency defaults to CNY, payment term to 90 days.")
+    @ApiResponse(responseCode = "201", description = "Order placed")
+    @ApiResponse(responseCode = "200", description = "A repeat of an earlier request: the stored result")
+    @ApiResponse(responseCode = "400", description = "A field is invalid, or the total is out of range")
+    @ApiResponse(responseCode = "403", description = "The caller is not this buyer")
+    @ApiResponse(responseCode = "409", description = "The key was used for a different request")
     @PostMapping
     ResponseEntity<OrderView> place(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
             @Valid @RequestBody PlaceOrderBody body) {
@@ -78,12 +96,23 @@ class OrderController {
         return respond(result, result.replayed() ? HttpStatus.OK : HttpStatus.CREATED, orderView(result));
     }
 
+    @Operation(summary = "Get an order", description = "The two parties, FUNDER and RISK_AGENT.")
+    @ApiResponse(responseCode = "200", description = "The order")
+    @ApiResponse(responseCode = "403", description = "The caller may not do this on this record")
+    @ApiResponse(responseCode = "404", description = "No such order")
     @GetMapping("/{id}")
     OrderView get(Caller caller, @PathVariable long id) {
         access.readOrder(caller, id);
         return OrderView.of(orders.find(id));
     }
 
+    @Operation(summary = "Ship an order", description = "SUPPLIER of this order only.")
+    @ApiResponse(responseCode = "200", description = "Order shipped")
+    @ApiResponse(responseCode = "403", description = "The caller may not do this on this record")
+    @ApiResponse(responseCode = "404", description = "No such order")
+    @ApiResponse(responseCode = "409",
+            description = "Not allowed in the current state, changed by someone else meanwhile, or the key was used "
+                    + "for a different request")
     @PostMapping("/{id}/shipment")
     ResponseEntity<OrderView> ship(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
             @PathVariable long id) {
@@ -93,6 +122,16 @@ class OrderController {
     }
 
     /** Goods received: creates the goods receipt and the supplier's receivable (state CREATED). */
+    @Operation(summary = "Receive the goods",
+            description = "BUYER of this order only. Creates the goods receipt and the supplier's receivable for the "
+                    + "quantity received.")
+    @ApiResponse(responseCode = "200", description = "Receipt with the new receivable")
+    @ApiResponse(responseCode = "400", description = "Quantity is not between 1 and the ordered quantity")
+    @ApiResponse(responseCode = "403", description = "The caller may not do this on this record")
+    @ApiResponse(responseCode = "404", description = "No such order")
+    @ApiResponse(responseCode = "409",
+            description = "Not allowed in the current state, changed by someone else meanwhile, or the key was used "
+                    + "for a different request")
     @PostMapping("/{id}/receipt")
     ResponseEntity<ReceiptView> receive(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
             @PathVariable long id, @Valid @RequestBody ReceiveBody body) {
@@ -101,12 +140,23 @@ class OrderController {
         return respond(result, HttpStatus.OK, receiptView(result.id()));
     }
 
+    @Operation(summary = "Get the goods receipt of an order", description = "The two parties, FUNDER and RISK_AGENT.")
+    @ApiResponse(responseCode = "200", description = "The receipt and its receivable")
+    @ApiResponse(responseCode = "403", description = "The caller may not do this on this record")
+    @ApiResponse(responseCode = "404", description = "No such order, or nothing received yet")
     @GetMapping("/{id}/receipt")
     ReceiptView receipt(Caller caller, @PathVariable long id) {
         access.readOrder(caller, id);
         return receiptView(id);
     }
 
+    @Operation(summary = "Cancel an order", description = "Either party.")
+    @ApiResponse(responseCode = "200", description = "Order cancelled")
+    @ApiResponse(responseCode = "403", description = "The caller may not do this on this record")
+    @ApiResponse(responseCode = "404", description = "No such order")
+    @ApiResponse(responseCode = "409",
+            description = "Not allowed in the current state, changed by someone else meanwhile, or the key was used "
+                    + "for a different request")
     @PostMapping("/{id}/cancellation")
     ResponseEntity<OrderView> cancel(Caller caller, @RequestHeader(REQUEST_ID) String requestId,
             @PathVariable long id) {
