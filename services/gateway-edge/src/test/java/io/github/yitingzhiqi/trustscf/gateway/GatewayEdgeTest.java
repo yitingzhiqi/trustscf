@@ -2,6 +2,8 @@ package io.github.yitingzhiqi.trustscf.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
@@ -41,6 +43,7 @@ class GatewayEdgeTest {
     static final StubUpstream RECONCILE = new StubUpstream("reconcile");
     static final StubUpstream LEDGER = new StubUpstream("ledger");
     static final StubUpstream IOT = new StubUpstream("iot-ingest");
+    static final EventStreamUpstream KNOWLEDGE = new EventStreamUpstream();
     /** Nothing listens here: the route's upstream is down. */
     static final String DOWN_UPSTREAM = deadAddress();
 
@@ -61,6 +64,7 @@ class GatewayEdgeTest {
         registry.add("trustscf.gateway.routes.reconcile.uri", RECONCILE::uri);
         registry.add("trustscf.gateway.routes.ledger.uri", LEDGER::uri);
         registry.add("trustscf.gateway.routes.iot-ingest.uri", IOT::uri);
+        registry.add("trustscf.gateway.routes.knowledge.uri", KNOWLEDGE::uri);
         registry.add("trustscf.gateway.routes.down.path", () -> "/api/down/**");
         registry.add("trustscf.gateway.routes.down.uri", () -> DOWN_UPSTREAM);
         registry.add("trustscf.gateway.routes.nohost.path", () -> "/api/nohost/**");
@@ -81,6 +85,7 @@ class GatewayEdgeTest {
         RECONCILE.close();
         LEDGER.close();
         IOT.close();
+        KNOWLEDGE.close();
     }
 
     @LocalServerPort
@@ -119,6 +124,19 @@ class GatewayEdgeTest {
         assertThat(client.sendAs(token, "PUT", "/api/iot/devices/DEV-000000/public-key").statusCode()).isEqualTo(404);
         assertThat(client.getAs(token, "/api/iot/devices/DEV-000000/public-key").statusCode()).isEqualTo(404);
         assertThat(IOT.hits()).isEqualTo(before);
+    }
+
+    @Test
+    void eventStreamsArePassedOnEventByEvent() throws Exception {
+        // T622: the upstream sends its second event only once the caller has read the first one, so a gateway that
+        // collected the response would never get here.
+        try (var body = client.streamAs(TestTokens.valid("partner-a"), "/api/knowledge/answer/stream").body();
+                var lines = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
+            assertThat(lines.readLine()).isEqualTo("data: first");
+            KNOWLEDGE.sendSecond();
+            assertThat(lines.readLine()).isEmpty();
+            assertThat(lines.readLine()).isEqualTo("data: second");
+        }
     }
 
     @Test

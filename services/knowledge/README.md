@@ -124,6 +124,19 @@ and `degraded`. Ledger or S3 down: 503 `KNOWLEDGE.LEDGER_UNAVAILABLE` / `STORAGE
 down: 503 `KNOWLEDGE.ANSWER_UNAVAILABLE`; Elasticsearch down: 503 as for search. Read-only; question and
 answer text are never logged.
 
+### Streaming (T622, ADR-0046)
+
+`POST /api/knowledge/answer/stream` takes the same body and answers with server-sent events:
+
+| Event | Data |
+|---|---|
+| `delta` | `{"text"}`, the next piece of the answer, already renumbered. The first one comes with the first valid citation |
+| `result` | The same object as above. Last event; it replaces the pieces, and may be a refusal |
+| `error` | `status`, `title`, `detail`, `code`, `requestId`. Last event when the model fails midway; discard the pieces |
+
+Whatever fails before the first event is an ordinary 400 or 503. A stream that ends without `result` or `error`
+was cut off. When the caller disconnects, the model call is given up.
+
 ## Chunking and indexing (T204, ADR-0016)
 
 Every stored version is picked up by a background indexer (its row in `kn_index_state` is the outbox entry,

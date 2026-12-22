@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -64,14 +65,25 @@ public class AnswerService {
         this.properties = properties;
     }
 
+    /** The answer in one piece; see {@link #answer(String, SearchFilter, Consumer)}. */
+    public AnswerResult answer(String question, SearchFilter filter) {
+        return answer(question, filter, null);
+    }
+
     /**
+     * Answers from the documents and hands over the text while the model writes it (ADR-0046), on the calling thread.
+     * The pieces are already cleaned up: markers are renumbered and unknown ones dropped, so for an answered question
+     * they add up to {@link AnswerResult#answer()}. Nothing is handed over before the first valid citation. The
+     * result can still be a refusal after that; it replaces whatever was handed over.
+     *
+     * @param onText receives the pieces, or {@code null} to ask the model for the whole answer at once
      * @throws IllegalArgumentException for a bad question or filter
      * @throws io.github.yitingzhiqi.trustscf.knowledge.search.SearchUnavailableException when search cannot run
      * @throws io.github.yitingzhiqi.trustscf.common.core.error.BusinessException when the ledger or object store
      *         cannot be asked (verification is not skipped)
-     * @throws AnswerUnavailableException when the chat model fails
+     * @throws AnswerUnavailableException when the chat model fails, also halfway through the answer
      */
-    public AnswerResult answer(String question, SearchFilter filter) {
+    public AnswerResult answer(String question, SearchFilter filter, Consumer<String> onText) {
         long start = System.nanoTime();
         int topK = Math.min(properties.passages(), search.properties().maxTopK());
         SearchResult found = search.search(question, topK, filter);
@@ -95,15 +107,17 @@ public class AnswerService {
             Evidence e = evidence.get(i);
             passages.add(new AnswerPrompt.Passage(i + 1, e.title(), e.section(), e.hit().text()));
         }
-        ChatResult chat;
+        ChatRequest request = new ChatRequest(null, AnswerPrompt.SYSTEM,
+                List.of(ChatMessage.user(AnswerPrompt.user(q, passages))), properties.maxTokens(),
+                properties.temperature());
+        AnswerDraft draft = onText == null ? null : new AnswerDraft(onText, evidence.size());
+        ChatResult reply;
         try {
-            chat = model.chat(new ChatRequest(null, AnswerPrompt.SYSTEM,
-                    List.of(ChatMessage.user(AnswerPrompt.user(q, passages))), properties.maxTokens(),
-                    properties.temperature()));
+            reply = draft == null ? model.chat(request) : model.chatStream(request, draft::add);
         } catch (ModelClientException e) {
             throw new AnswerUnavailableException("chat model failed: " + e.kind(), e);
         }
-        String text = chat.text() == null ? "" : chat.text().strip();
+        String text = reply.text() == null ? "" : reply.text().strip();
         if (text.isEmpty() || AnswerPrompt.declined(text)) {
             return finish(refusal(RefusalReason.MODEL_DECLINED, warnings, found), found, evidence.size(), start);
         }
@@ -115,7 +129,10 @@ public class AnswerService {
         if (parsed.cited().isEmpty()) {
             return finish(refusal(RefusalReason.NO_CITATION, warnings, found), found, evidence.size(), start);
         }
-        if (chat.truncated()) {
+        if (draft != null) {
+            draft.finish();
+        }
+        if (reply.truncated()) {
             warnings.add(new Warning(WarningType.ANSWER_TRUNCATED, null, null,
                     "The answer reached the token limit and may be incomplete"));
         }

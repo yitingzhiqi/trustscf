@@ -64,6 +64,29 @@ final class AnswerPrompt {
         return defuse(value).replace('"', '＂').replace('\n', ' ');
     }
 
+    // The start of a marker whose end has not been written yet.
+    private static final Pattern OPEN_MARKER = Pattern.compile("[\\[【][\\s\\d,，、]*$");
+
+    /**
+     * The beginning of a half-written answer that later text cannot change any more: without a marker that is still
+     * open, without what may become {@link #NO_ANSWER} and without half an emoji. Parsing it gives a prefix of what parsing the whole
+     * answer gives, because markers are numbered in order of first use.
+     */
+    static String settled(String partial) {
+        String text = partial;
+        for (int length = Math.min(NO_ANSWER.length() - 1, text.length()); length > 0; length--) {
+            if (text.endsWith(NO_ANSWER.substring(0, length))) {
+                text = text.substring(0, text.length() - length);
+                break;
+            }
+        }
+        if (!text.isEmpty() && Character.isHighSurrogate(text.charAt(text.length() - 1))) {
+            text = text.substring(0, text.length() - 1);
+        }
+        Matcher open = OPEN_MARKER.matcher(text);
+        return open.find() ? text.substring(0, open.start()) : text;
+    }
+
     /**
      * The answer with its citation markers renumbered 1..m in order of first use.
      *
