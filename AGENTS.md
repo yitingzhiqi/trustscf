@@ -58,6 +58,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 |---|---|---|
 | `make help` | 列出所有目标 | 已落地（T003） |
 | `make verify` | 编译（`-Xlint:all -Werror`）、单元测试、enforcer 静态检查；不启动容器、不连远程依赖（每个任务提交前必须通过） | 已落地（T003） |
+| `make coverage` / `make coverage-badge` | 与 `make verify` 相同的检查加 JaCoCo，汇总 `services/` 的单元测试覆盖率（不含集成测试），报告在 `tools/coverage/target/site/jacoco-aggregate`；`coverage-badge` 用上次结果重新输出模块表和徽章。只报告不设门槛，见 ADR-0032 | T609 落地 |
 | `make test-integration` | 单元测试 + 集成测试（`*IT`，用 Testcontainers，在远程环境或 CI 运行，不在本机跑） | 已落地（T003） |
 | `make dev-run`（`S=<服务>`） | 安装该服务及公共模块后用 Testcontainers 临时依赖启动服务（`spring-boot:test-run`），只在云端会话或远程主机运行，见 `docs/cloud-debugging.md` | T101 落地 |
 | `make device-sim` | 运行设备模拟器（`ARGS="--devices 20 --interval 1s"`），向 EMQX 发签名的合成遥测，见 `tools/device-sim/README.md` | T103 落地 |
@@ -76,7 +77,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |
 | `make test-integration-flink` | Flink 作业 + Kafka/ClickHouse/SeaweedFS 集成测试（Testcontainers，远程或 CI） | 已落地（T007；T104 起指向 `flink-jobs/`） |
 | `make iot-batch-verify` | 校验一个 IoT 批次窗口：从 S3 取原文重算 Merkle Root 与链上比对（`ARGS="--batch <批次> --window 20261209T0800Z"`），见 `docs/iot/merkle-batches.md` | T104 落地 |
-| `make dependency-scan` | OWASP Dependency-Check（两套构建），需环境变量 `NVD_API_KEY`，CVSS ≥ 7 失败 | 已落地（T009） |
+| `make dependency-scan` | OWASP Dependency-Check（两套构建），CVSS ≥ 7 失败；有环境变量 `NVD_API_KEY` 时走 NVD API，没有时读 NVD 公开数据文件，首次下载要几分钟 | 已落地（T009；免 Key T609） |
 | `make clean` | 清理构建产物 | 已落地（T003） |
 | `make up-base` / `make up-data` / `make up-search` / `make down` | 启停远程依赖（分组），作用于远程主机；`up-search` 只起 ES 与 Milvus（常驻 dev-kamatera），要求 `.env` 有 `MILVUS_ROOT_PASSWORD` | 已落地（T005；`up-search` T202） |
 | `make env` / `make ps` / `make logs` / `make deps-config` / `make backup` / `make mysql-accounts` / `make clickhouse-accounts` | 生成 `.env`、查看状态与日志、校验 compose、备份数据、补建每服务 MySQL 账号（T102）、补建 ClickHouse 只读账号 `iot_query_ro`（T307）；同样只在远程主机执行 | 已落地（T005） |

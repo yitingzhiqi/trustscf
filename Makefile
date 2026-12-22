@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down demo-p4 demo-p4-down dependency-scan clean perf-jar perf-image perf-baseline perf-pc2 perf-pc2-down ai-probe rag-eval agent-eval
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down demo-p4 demo-p4-down dependency-scan coverage coverage-badge clean perf-jar perf-image perf-baseline perf-pc2 perf-pc2-down ai-probe rag-eval agent-eval
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -16,6 +16,16 @@ verify: ## Compile, unit tests and static checks (no containers, no remote depen
 
 test-integration: ## Unit + integration tests (*IT, Testcontainers). Run in the remote/CI environment, not on a laptop
 	$(MVN) $(MVN_FLAGS) verify
+
+# T609: `make verify` plus the JaCoCo agent, and one aggregate report over services/. Report only, no threshold.
+COVERAGE_DIR ?= tools/coverage/target/site/jacoco-aggregate
+
+coverage: ## Same checks as make verify, plus the unit test coverage report in tools/coverage/target/site/jacoco-aggregate
+	$(MVN) $(MVN_FLAGS) -Pcoverage verify -DskipITs
+	$(MAKE) --no-print-directory coverage-badge
+
+coverage-badge: ## Print the coverage table and draw the badge from the last make coverage run
+	tools/coverage/coverage-summary.sh $(COVERAGE_DIR)/jacoco.csv tools/coverage/target/badge/coverage.svg
 
 # Start one service with throwaway dependencies (Testcontainers) for debugging. Cloud session or
 # remote host only, never a laptop (AGENTS.md 5.1). See docs/cloud-debugging.md.
@@ -137,9 +147,13 @@ verify-flink: ## Flink job: compile, unit tests on a local MiniCluster, enforcer
 test-integration-flink: ## Flink job + Kafka/ClickHouse/SeaweedFS integration test (Testcontainers). Remote/CI only
 	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) verify
 
-dependency-scan: ## OWASP Dependency-Check on both builds; needs NVD_API_KEY, fails on CVSS >= 7
-	$(MVN) $(MVN_FLAGS) -Pdependency-scan verify -DskipTests
-	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) -Pdependency-scan verify -DskipTests
+# Without an NVD API key the scan reads NVD's public yearly data files instead of the rate-limited API (T609).
+NVD_FEED_URL ?= https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-{0}.json.gz
+DEPENDENCY_SCAN_FLAGS = $(if $(strip $(NVD_API_KEY)),,'-DnvdDatafeedUrl=$(NVD_FEED_URL)')
+
+dependency-scan: ## OWASP Dependency-Check on both builds, fails on CVSS >= 7; NVD_API_KEY is optional
+	$(MVN) $(MVN_FLAGS) -Pdependency-scan verify -DskipTests $(DEPENDENCY_SCAN_FLAGS)
+	JAVA_HOME=$(JAVA21_HOME) $(MVN) $(MVN_FLAGS) -f $(FLINK_POM) -Pdependency-scan verify -DskipTests $(DEPENDENCY_SCAN_FLAGS)
 
 # Recompute one IoT batch window from its original in S3 and compare with the root on chain (T104).
 # Needs TRUSTSCF_ENV, S3_* and TRUSTSCF_LEDGER_URL in the environment; build the jar first (make verify-flink).
