@@ -67,6 +67,13 @@ env: {}
 envFromSecrets: []
 #  - scf-core-env
 
+# -- Secret keys mounted as files, for a service that re-reads them while running. Unlike environment variables,
+# they follow a changed Secret without a restart (one to two minutes).
+secretFiles: []
+#  - secret: llm-gateway-env
+#    mountPath: /etc/trustscf/model-keys
+#    keys: [TRUSTSCF_DASHSCOPE_API_KEY]
+
 service:
   type: ClusterIP
   # Same port as the container: every service calls the others on http://<service>:8080.

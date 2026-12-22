@@ -16,7 +16,7 @@
 
 P1 服务的边界、各自拥有的数据、同步/异步通信方式见 ADR-005（`docs/adr/0005-service-boundaries.md`）。每个服务以 `services/pom.xml` 为父工程，按需引入公共模块：`common-core`（错误码、日志脱敏）、`common-web`（统一错误响应、请求 id、健康检查约定）、`common-idempotency`（幂等键：Redis + 唯一索引）。`services/demo-service` 是起步模板。
 
-P2、P3 阶段业务服务通过 `ModelClient` 抽象调用模型，P4 可设 `TRUSTSCF_AI_GATEWAY_ENABLED=true` 和 `TRUSTSCF_AI_GATEWAY_URL`（网关根地址）切到 llm-gateway。调用方默认取 `spring.application.name`，可用 `TRUSTSCF_AI_GATEWAY_CALLER_ID` 覆盖。
+P2、P3 阶段业务服务通过 `ModelClient` 抽象调用模型，P4 可设 `TRUSTSCF_AI_GATEWAY_ENABLED=true` 和 `TRUSTSCF_AI_GATEWAY_URL`（网关根地址）切到 llm-gateway。调用方默认取 `spring.application.name`，可用 `TRUSTSCF_AI_GATEWAY_CALLER_ID` 覆盖。 网关的厂商 Key 可以不重启更换，见 [key-rotation.md](key-rotation.md)（ADR-0043）。
 
 ## 2. 主数据流
 
