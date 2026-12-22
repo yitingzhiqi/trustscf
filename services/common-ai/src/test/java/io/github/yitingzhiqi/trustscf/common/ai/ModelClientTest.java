@@ -52,7 +52,7 @@ class ModelClientTest {
         qwen.then(Reply.ok(FakeProvider.openAiChat("应收账款是什么", "stop", 12, 7)));
 
         ChatResult r = client().chat(ChatRequest.of("You answer briefly.", "什么是应收账款？")
-                .withMaxTokens(50).withTemperature(0.2));
+                .withMaxTokens(50).withTemperature(0.2).withSeed(7));
 
         assertThat(r.text()).isEqualTo("应收账款是什么");
         assertThat(r.provider()).isEqualTo(ModelProvider.QWEN);
@@ -69,6 +69,7 @@ class ModelClientTest {
         assertThat(req.body().get("model").asString()).isEqualTo("qwen-plus");
         assertThat(req.body().get("max_tokens").asInt()).isEqualTo(50);
         assertThat(req.body().get("temperature").asDouble()).isEqualTo(0.2);
+        assertThat(req.body().get("seed").asInt()).isEqualTo(7);
         assertThat(req.body().get("enable_thinking").asBoolean()).isFalse();
         var messages = req.body().get("messages");
         assertThat(messages.size()).isEqualTo(2);
@@ -82,7 +83,7 @@ class ModelClientTest {
         claude.then(Reply.ok(FakeProvider.anthropicMessage("Receivable confirmed.", "max_tokens", 20, 64)));
 
         ChatResult r = client().chat(ChatRequest.of("You answer briefly.", "Explain a receivable.")
-                .withProvider(ModelProvider.CLAUDE).withMaxTokens(64));
+                .withProvider(ModelProvider.CLAUDE).withMaxTokens(64).withTemperature(0.0).withSeed(7));
 
         assertThat(r.text()).isEqualTo("Receivable confirmed.");
         assertThat(r.provider()).isEqualTo(ModelProvider.CLAUDE);
@@ -98,6 +99,8 @@ class ModelClientTest {
         assertThat(req.header("Authorization")).isNull();
         assertThat(req.body().get("model").asString()).isEqualTo("claude-haiku-5-5");
         assertThat(req.body().get("max_tokens").asInt()).isEqualTo(64);
+        assertThat(req.body().has("temperature")).isFalse();
+        assertThat(req.body().has("seed")).isFalse();
         // The system prompt is a top-level field, not a message.
         assertThat(req.body().get("system").toString()).contains("You answer briefly.");
         var messages = req.body().get("messages");
@@ -112,7 +115,7 @@ class ModelClientTest {
         ModelClient client = ModelClients.create(props, "qwen-test-key", null, "openai-test-key");
 
         ChatResult r = client.chat(ChatRequest.of("You are a strict grader.", "评分")
-                .withProvider(ModelProvider.OPENAI).withMaxTokens(4000));
+                .withProvider(ModelProvider.OPENAI).withMaxTokens(4000).withTemperature(0.0).withSeed(7));
 
         assertThat(r.text()).isEqualTo("{\"correct\":true}");
         assertThat(r.provider()).isEqualTo(ModelProvider.OPENAI);
@@ -123,9 +126,21 @@ class ModelClientTest {
         assertThat(req.body().get("max_completion_tokens").asInt()).isEqualTo(4000);
         assertThat(req.body().has("max_tokens")).isFalse();
         assertThat(req.body().has("temperature")).isFalse();
+        assertThat(req.body().has("seed")).isFalse();
         assertThat(req.body().has("enable_thinking")).isFalse();
         assertThat(req.body().get("reasoning_effort").asString()).isEqualTo("medium");
         assertThat(qwen.requests()).isEmpty();
+    }
+
+    @Test
+    void openAiGetsTheTemperatureOnlyWithReasoningOff() {
+        openai.then(Reply.ok(FakeProvider.openAiChat("ok", "stop", 1, 1)));
+        props.getOpenai().setReasoningEffort("none");
+
+        ModelClients.create(props, null, null, "openai-test-key")
+                .chat(ChatRequest.of("q").withProvider(ModelProvider.OPENAI).withTemperature(0.0));
+
+        assertThat(openai.requests().getFirst().body().get("temperature").asDouble()).isZero();
     }
 
     @Test

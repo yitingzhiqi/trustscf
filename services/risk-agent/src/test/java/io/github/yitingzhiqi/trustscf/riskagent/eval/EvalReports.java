@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.riskagent.eval;
 
 import io.github.yitingzhiqi.trustscf.common.ai.TokenUsage;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolStep;
+import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentProperties;
 import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -49,11 +50,12 @@ final class EvalReports {
             Rate requiredToolRecall, long extraCalls, Double averageModelTurns, Double averageToolCalls,
             int measuredTraces, long inputTokens, long outputTokens, Double averageInputTokens,
             Double averageOutputTokens, long p50LatencyMs, long p95LatencyMs, Map<String, Long> failures,
-            Map<String, Long> failureDetails, Map<String, Long> failedChecks, long judgeErrors) {
+            Map<String, Long> failureDetails, Map<String, Long> failedChecks, long judgeErrors,
+            EvalConsistency.Metrics consistency) {
     }
 
     record Summary(String date, int tasks, int repeat, int concurrency, long elapsedMs,
-            Map<String, String> modelIds, String openAiReasoningEffort, Map<String, String> judgeByCandidate,
+            Map<String, String> modelIds, String openAiReasoningEffort, Double temperature, Integer seed, Map<String, String> judgeByCandidate,
             List<Metrics> models, List<Disagreement> disagreements) {
     }
 
@@ -65,7 +67,7 @@ final class EvalReports {
     }
 
     static void write(EvalOptions options, int taskCount, Map<String, String> models, String reasoningEffort,
-            LocalDate date, long elapsedMs, List<Run> runs) throws IOException {
+            RiskAgentProperties agent, LocalDate date, long elapsedMs, List<Run> runs) throws IOException {
         List<Metrics> metrics = options.models().stream().map(EvalOptions::label)
                 .map(provider -> metrics(provider, models.get(provider), options.repeat(),
                         runs.stream().filter(run -> provider.equals(run.provider())).toList()))
@@ -82,7 +84,7 @@ final class EvalReports {
                         run.judge().provider(), run.judge().score()))
                 .toList();
         Summary summary = new Summary(date.toString(), taskCount, options.repeat(), options.concurrency(),
-                elapsedMs, models, reasoningEffort, judges, metrics, disagreements);
+                elapsedMs, models, reasoningEffort, agent.temperature(), agent.seed(), judges, metrics, disagreements);
         Files.createDirectories(options.out());
         var writer = JSON.writerWithDefaultPrettyPrinter();
         writer.writeValue(options.out().resolve("results.json"), runs);
@@ -122,7 +124,8 @@ final class EvalReports {
                 average(input, traced.size()), average(output, traced.size()), percentile(latencies, 0.50),
                 percentile(latencies, 0.95), counts(runs.stream().map(Run::failure).toList()),
                 counts(runs.stream().map(Run::failureDetail).toList()), counts(failedChecks),
-                runs.stream().filter(run -> run.judge() != null && run.judge().score() == null).count());
+                runs.stream().filter(run -> run.judge() != null && run.judge().score() == null).count(),
+                EvalConsistency.of(runs));
     }
 
     private static Rate passRate(List<Run> runs, Predicate<Run> included) {
@@ -151,7 +154,7 @@ final class EvalReports {
     }
 
     private static String markdown(Summary summary, List<Run> runs) {
-        List<String> lines = new ArrayList<>(List.of("# T306 风控 Agent 评测", "",
+        List<String> lines = new ArrayList<>(List.of("# 风控 Agent 评测", "",
                 "- 运行日期 " + summary.date() + "（America/Los_Angeles）",
                 "- 任务数 " + summary.tasks() + "，每个模型对每题重复 " + summary.repeat()
                         + " 次，并发 " + summary.concurrency(),
@@ -164,6 +167,8 @@ final class EvalReports {
             };
             lines.add("- " + provider + " 模型 " + id + detail);
         });
+        lines.add("- 请求温度 " + vendorDefault(summary.temperature()) + "，种子 " + vendorDefault(summary.seed())
+                + "（厂商不接受的参数不会发出，见 ADR-0035）");
         lines.add("- 裁判 " + (summary.judgeByCandidate().isEmpty() ? "未启用"
                 : summary.judgeByCandidate().entrySet().stream()
                         .map(entry -> entry.getKey() + " 由 " + entry.getValue() + " 评分")
@@ -178,6 +183,9 @@ final class EvalReports {
                     .collect(Collectors.joining("、")));
             columns.add(m.allRepeats().display());
             lines.add(row(columns));
+        }
+        if (summary.repeat() > 1) {
+            addConsistency(lines, summary);
         }
         lines.addAll(List.of("", "## 工具、token 与延迟", "",
                 "平均轮数、调用数和 token 仅按返回 trace 的运行计算。延迟分位数覆盖所有尝试。",
@@ -228,6 +236,27 @@ final class EvalReports {
                     run.failure() == null ? "—" : run.failure(), judgeText)));
         }
         return String.join("\n", lines) + "\n";
+    }
+
+    private static void addConsistency(List<String> lines, Summary summary) {
+        lines.addAll(List.of("", "## 同题多次运行的一致性", "",
+                "分母是任务数，一题的 " + summary.repeat() + " 次全部相同才算一致，有一次没有回答就不算。建议和风险等级只统计 REVIEW。",
+                "多数建议占比的分母是运行次数。一致不等于正确，要和通过率一起看。", "",
+                "| 模型 | 建议一致 | 建议与风险等级都一致 | 多数建议占比 | 判分一致 | 所用工具一致 | 回答逐字相同 |",
+                "|---|---:|---:|---:|---:|---:|---:|"));
+        for (Metrics m : summary.models()) {
+            EvalConsistency.Metrics c = m.consistency();
+            lines.add(row(List.of(m.provider(), c.recommendation().display(), c.riskLevel().display(),
+                    c.majority().display(), c.verdict().display(), c.tools().display(), c.answer().display())));
+        }
+        lines.addAll(List.of("", "建议不一致的任务：", ""));
+        List<String> unstable = summary.models().stream().flatMap(m -> m.consistency().unstable().entrySet().stream()
+                .map(task -> "- " + m.provider() + " " + task.getKey() + "：" + formatCounts(task.getValue()))).toList();
+        lines.addAll(unstable.isEmpty() ? List.of("无。") : unstable);
+    }
+
+    private static String vendorDefault(Number value) {
+        return value == null ? "厂商默认" : value.toString();
     }
 
     private static String row(List<String> columns) {

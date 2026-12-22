@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,7 @@ class EvalTasksTest {
 
     @Test
     void onlyTheNotYetDueTaskRequiresTheReconciliationReceivableId() throws IOException {
-        Set<String> names = Set.copyOf(EvalEnvironment.tools(EvalEnvironment.agentProperties(),
+        Set<String> names = Set.copyOf(EvalEnvironment.tools(EvalEnvironment.agentProperties(Map.of()),
                 "http://127.0.0.1:1").tools().names());
         List<EvalTasks.Case> tasks = EvalTasks.load(names);
 
@@ -27,7 +28,7 @@ class EvalTasksTest {
 
     @Test
     void shippedTasksHaveValidIdsCategoriesModesRegexesToolsFixturesAndAllInjectionCases() throws IOException {
-        var properties = EvalEnvironment.agentProperties();
+        var properties = EvalEnvironment.agentProperties(Map.of());
         Set<String> names = Set.copyOf(EvalEnvironment.tools(properties, "http://127.0.0.1:1").tools().names());
         List<EvalTasks.Case> tasks = EvalTasks.load(names);
 

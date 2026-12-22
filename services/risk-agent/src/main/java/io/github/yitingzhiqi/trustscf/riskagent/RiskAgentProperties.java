@@ -12,6 +12,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param provider     model vendor for the agent; {@code null} means {@code trustscf.ai.default-chat-provider} (Qwen)
  * @param maxTurns     model calls per run, the final answer included (ADR-0008)
  * @param maxTokens    answer token limit of each model call
+ * @param temperature  sampling temperature of every model call; {@code null} (empty) leaves the vendor default
+ *                     (ADR-0035)
+ * @param seed         sampling seed of every model call; {@code null} (empty) leaves the vendor default
  * @param allowedTools the tools the model is offered, by name; a name that matches no tool stops the
  *                     service at startup, and a write tool is refused whatever this says (ADR-0008)
  * @param scfCore      how to reach scf-core
@@ -25,9 +28,19 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  */
 @ConfigurationProperties("trustscf.risk-agent")
 public record RiskAgentProperties(ModelProvider provider, @DefaultValue("6") int maxTurns,
-        @DefaultValue("1024") int maxTokens, @DefaultValue("getReceivable") List<String> allowedTools,
+        @DefaultValue("1024") int maxTokens, Double temperature, Integer seed,
+        @DefaultValue("getReceivable") List<String> allowedTools,
         @DefaultValue ScfCore scfCore, @DefaultValue Service reconcile, @DefaultValue Service ledger,
         @DefaultValue Service knowledge, @DefaultValue Service iotIngest, @DefaultValue Iot iot, @DefaultValue Audit audit) {
+
+    public RiskAgentProperties {
+        if (temperature != null && !(temperature >= 0.0 && temperature <= 1.0)) {
+            throw new IllegalArgumentException("trustscf.risk-agent.temperature must be within [0, 1]");
+        }
+        if (seed != null && seed < 0) {
+            throw new IllegalArgumentException("trustscf.risk-agent.seed must not be negative");
+        }
+    }
 
     /**
      * @param baseUrl        e.g. {@code http://scf-core:8080}; required

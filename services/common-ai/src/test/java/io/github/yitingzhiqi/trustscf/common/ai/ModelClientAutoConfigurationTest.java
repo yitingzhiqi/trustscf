@@ -98,7 +98,7 @@ class ModelClientAutoConfigurationTest {
                         assertThat(settings.getChatModel()).isEqualTo("deepseek-test");
                         ModelClient client = ctx.getBean(ModelClient.class);
                         ChatRequest request = ChatRequest.of("hi").withProvider(ModelProvider.DEEPSEEK)
-                                .withMaxTokens(48).withTemperature(0.2);
+                                .withMaxTokens(48).withTemperature(0.2).withSeed(7);
                         assertThat(client.chat(request).text()).isEqualTo("ok");
                         ToolChatResult result = client.chatWithTools(new ToolChatRequest(request,
                                 AgentTools.fromAnnotated(new ToolCallingTest.ReceivableTools()), 3));
@@ -108,6 +108,8 @@ class ModelClientAutoConfigurationTest {
             assertThat(deepseek.requests()).hasSize(3).allSatisfy(req -> {
                 assertThat(req.path()).isEqualTo("/chat/completions");
                 assertThat(req.header("Authorization")).isEqualTo("Bearer deepseek-from-env");
+                assertThat(req.body().get("temperature").asDouble()).isEqualTo(0.2);
+                assertThat(req.body().has("seed")).isFalse();
                 assertThat(req.body().at("/thinking/type").asString()).isEqualTo("disabled");
                 assertThat(req.body().get("model").asString()).isEqualTo("deepseek-test");
                 assertThat(req.body().get("max_tokens").asInt()).isEqualTo(48);

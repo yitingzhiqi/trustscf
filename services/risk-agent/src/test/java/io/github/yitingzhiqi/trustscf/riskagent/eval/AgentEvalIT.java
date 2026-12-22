@@ -58,7 +58,7 @@ class AgentEvalIT extends NoDatabase {
                 .bind("trustscf.ai", ModelClientProperties.class).orElseGet(ModelClientProperties::new);
         ModelClient client = ModelClients.create(models, keys.get(ModelProvider.QWEN), keys.get(ModelProvider.CLAUDE),
                 keys.get(ModelProvider.OPENAI), keys.get(ModelProvider.DEEPSEEK));
-        RiskAgentProperties agent = EvalEnvironment.agentProperties();
+        RiskAgentProperties agent = EvalEnvironment.agentProperties(options.agentOverrides());
         List<EvalTasks.Case> tasks = EvalTasks.select(EvalTasks.load(Set.copyOf(
                 EvalEnvironment.tools(agent, "http://127.0.0.1:1").tools().names())), options.tasks());
         var modelIds = new LinkedHashMap<String, String>();
@@ -69,7 +69,7 @@ class AgentEvalIT extends NoDatabase {
         LocalDate date = LocalDate.now(ZoneId.of("America/Los_Angeles"));
         long started = System.nanoTime();
         List<EvalReports.Run> results = runAll(options, client, agent, tasks);
-        EvalReports.write(options, tasks.size(), modelIds, models.getOpenai().getReasoningEffort(), date,
+        EvalReports.write(options, tasks.size(), modelIds, models.getOpenai().getReasoningEffort(), agent, date,
                 elapsedMillis(started), results);
     }
 

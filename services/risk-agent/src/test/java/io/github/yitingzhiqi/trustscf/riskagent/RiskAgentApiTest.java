@@ -130,6 +130,8 @@ class RiskAgentApiTest extends NoDatabase {
 
         String firstTurn = QWEN.requests().get(0).body();
         assertThat(firstTurn).contains("\"name\":\"getReceivable\"").contains("融资风控助手");
+        assertThat(QWEN.requests()).hasSize(2).allSatisfy(turn -> assertThat(turn.body())
+                .containsPattern("\"temperature\":0(\\.0)?[,}]").contains("\"seed\":20261222"));
         String secondTurn = QWEN.requests().get(1).body();
         assertThat(secondTurn).contains("\"role\":\"tool\"").contains("AR-2026-0042");
         assertThat(output.getOut()).contains("risk agent run started runId=", "risk agent run completed runId=",

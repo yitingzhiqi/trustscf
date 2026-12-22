@@ -14,7 +14,7 @@ class DownstreamConfigurationTest {
 
     private static RiskAgentProperties properties(String url) {
         var service = new RiskAgentProperties.Service(url, Duration.ofSeconds(1), Duration.ofSeconds(2));
-        return new RiskAgentProperties(null, 6, 1024, List.of(),
+        return new RiskAgentProperties(null, 6, 1024, null, null, List.of(),
                 new RiskAgentProperties.ScfCore(url, "risk-agent", Duration.ofSeconds(1), Duration.ofSeconds(2)),
                 service, service, service, service,
                 new RiskAgentProperties.Iot(10, 5), null);

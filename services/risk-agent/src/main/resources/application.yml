@@ -15,6 +15,9 @@ trustscf:
     # Model calls per run, the final answer included (ADR-0008). Each one costs a round trip to the model.
     max-turns: 8
     max-tokens: 1024
+    # Same facts, same advice (ADR-0035): no sampling randomness. Empty means the vendor default.
+    temperature: ${TRUSTSCF_RISK_AGENT_TEMPERATURE:0}
+    seed: ${TRUSTSCF_RISK_AGENT_SEED:20261222}
     # Tools offered to the model (ADR-0008). Only READ_ONLY tools may be listed; a WRITE tool or an unknown
     # name stops the service at startup.
     allowed-tools:

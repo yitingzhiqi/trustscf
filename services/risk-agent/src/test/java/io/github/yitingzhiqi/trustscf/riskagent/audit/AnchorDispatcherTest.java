@@ -33,7 +33,7 @@ class AnchorDispatcherTest {
         when(store.dueAnchors(eq(NOW), anyInt())).thenReturn(List.of(candidate));
         when(store.claimAnchor(eq(candidate), eq(NOW), any())).thenReturn(true);
         var timeout = Duration.ofSeconds(2);
-        var properties = new RiskAgentProperties(null, 8, 1024, List.of(), null, null,
+        var properties = new RiskAgentProperties(null, 8, 1024, null, null, List.of(), null, null,
                 new RiskAgentProperties.Service(null, timeout, timeout), null, null, null,
                 new RiskAgentProperties.Audit(Duration.ofMinutes(5), Duration.ofSeconds(5)));
         return new AnchorDispatcher(store, ledger, Clock.fixed(NOW, ZoneOffset.UTC), properties);

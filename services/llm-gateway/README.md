@@ -80,6 +80,8 @@ oversized upstream bodies end the request. Each target receives at most one atte
 When exhausted, the last actual attempt determines the result. For cross-provider
 targets, including a rerouted primary, the gateway rebuilds from the original JSON and
 translates thinking and token-limit fields before any OpenAI Responses conversion.
+It also drops `seed`, and for OpenAI targets `temperature` and `top_p`, which reasoning
+models reject (ADR-0035).
 
 ## OpenAI Responses API
 

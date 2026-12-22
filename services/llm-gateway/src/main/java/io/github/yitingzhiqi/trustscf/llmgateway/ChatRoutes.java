@@ -92,8 +92,10 @@ final class ChatRoutes {
         if (requested.provider().equals(target.provider())) {
             return body;
         }
-        body.remove(List.of("enable_thinking", "thinking", "reasoning_effort"));
+        body.remove(List.of("enable_thinking", "thinking", "reasoning_effort", "seed"));
         if (target.provider().equals("openai")) {
+            // Without reasoning_effort the model reasons, and then accepts only its default sampling (ADR-0035).
+            body.remove(List.of("temperature", "top_p"));
             var limit = body.remove("max_tokens");
             if (limit != null) {
                 body.set("max_completion_tokens", limit);
