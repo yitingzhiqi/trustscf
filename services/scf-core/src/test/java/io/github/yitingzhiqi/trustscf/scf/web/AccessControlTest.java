@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 
@@ -19,6 +20,7 @@ import io.github.yitingzhiqi.trustscf.scf.financing.FinancingService;
 import io.github.yitingzhiqi.trustscf.scf.order.OrderService;
 import io.github.yitingzhiqi.trustscf.scf.order.OrderStatus;
 import io.github.yitingzhiqi.trustscf.scf.order.PurchaseOrder;
+import io.github.yitingzhiqi.trustscf.scf.outbox.OutboxOperations;
 import io.github.yitingzhiqi.trustscf.scf.receivable.Receivable;
 import io.github.yitingzhiqi.trustscf.scf.receivable.ReceivableService;
 import io.github.yitingzhiqi.trustscf.scf.receivable.ReceivableStatus;
@@ -53,18 +55,21 @@ class AccessControlTest {
     private static final String SUPPLIER_POSING_AS_BUYER = "S1:BUYER";
     private static final String FUNDER = "F1:FUNDER";
     private static final String AGENT = "A1:RISK_AGENT";
+    private static final String OPERATOR = "O1:OPERATOR";
     private static final List<String> CALLERS = List.of(BUYER, SUPPLIER, OTHER_BUYER, OTHER_SUPPLIER,
-            BUYER_WITHOUT_ROLE, SUPPLIER_POSING_AS_BUYER, FUNDER, AGENT);
+            BUYER_WITHOUT_ROLE, SUPPLIER_POSING_AS_BUYER, FUNDER, AGENT, OPERATOR);
 
     private static final Set<String> READ_ONLY = Set.of("find", "findReceipt", "findByOrder", "findConfirmation");
 
     private final OrderService orders = mock(OrderService.class);
     private final ReceivableService receivables = mock(ReceivableService.class);
     private final FinancingService financings = mock(FinancingService.class);
+    private final OutboxOperations outbox = mock(OutboxOperations.class);
     private final AccessPolicy access = new AccessPolicy(orders, receivables);
     private final MockMvc mvc = MockMvcBuilders
             .standaloneSetup(new OrderController(orders, receivables, access),
-                    new ReceivableController(receivables, access), new FinancingController(financings, access))
+                    new ReceivableController(receivables, access), new FinancingController(financings, access),
+                    new OutboxOperationsController(outbox, access))
             .setCustomArgumentResolvers(new CallerArgumentResolver())
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
@@ -99,7 +104,13 @@ class AccessControlTest {
                 new Endpoint("reject", HttpMethod.POST, fin + "/rejection", null, Set.of(FUNDER)),
                 new Endpoint("prepare disbursement", HttpMethod.POST, fin + "/disbursement-preparation", null,
                         Set.of(FUNDER)),
-                new Endpoint("settle", HttpMethod.POST, fin + "/settlement", null, Set.of(FUNDER)));
+                new Endpoint("settle", HttpMethod.POST, fin + "/settlement", null, Set.of(FUNDER)),
+                new Endpoint("list failed messages", HttpMethod.GET, "/api/scf/ops/outbox", null, Set.of(OPERATOR)),
+                new Endpoint("get failed message", HttpMethod.GET, "/api/scf/ops/outbox/4", null, Set.of(OPERATOR)),
+                new Endpoint("replay message", HttpMethod.POST, "/api/scf/ops/outbox/4/replay", null,
+                        Set.of(OPERATOR)),
+                new Endpoint("discard message", HttpMethod.POST, "/api/scf/ops/outbox/4/discard",
+                        "{\"reason\":\"entered twice\"}", Set.of(OPERATOR)));
     }
 
     static Stream<Object[]> matrix() {
@@ -148,6 +159,9 @@ class AccessControlTest {
         when(financings.reject(anyString(), anyLong(), anyLong())).thenThrow(reached);
         when(financings.prepareDisbursement(anyString(), anyLong(), anyLong())).thenThrow(reached);
         when(financings.settle(anyString(), anyLong(), anyLong())).thenThrow(reached);
+        when(outbox.find(anyLong())).thenThrow(reached);
+        when(outbox.replay(anyLong(), anyString())).thenThrow(reached);
+        when(outbox.discard(anyLong(), anyString(), anyString())).thenThrow(reached);
     }
 
     @ParameterizedTest(name = "{0} by {1}")
@@ -212,6 +226,18 @@ class AccessControlTest {
         assertThat(status).isEqualTo(403);
     }
 
+    @Test
+    void discardNeedsAReason() throws Exception {
+        for (String body : new String[] {"{}", "{\"reason\":\" \"}", "{\"reason\":\"" + "x".repeat(201) + "\"}"}) {
+            int status = mvc.perform(request(HttpMethod.POST, "/api/scf/ops/outbox/4/discard")
+                            .contentType("application/json").content(body)
+                            .header("X-Caller-Id", "O1").header("X-Caller-Roles", "OPERATOR"))
+                    .andReturn().getResponse().getStatus();
+            assertThat(status).isEqualTo(400);
+        }
+        verifyNoInteractions(outbox);
+    }
+
     private static MockHttpServletRequestBuilder call(Endpoint endpoint) {
         var request = request(endpoint.method(), endpoint.path()).header("Idempotency-Key", "req-1");
         if (endpoint.body() != null) {
@@ -225,6 +251,7 @@ class AccessControlTest {
             assertThat(mockingDetails(service).getInvocations())
                     .allSatisfy(call -> assertThat(READ_ONLY).contains(call.getMethod().getName()));
         }
+        verifyNoInteractions(outbox);
     }
 
     private static String orderBody(String buyerId) {

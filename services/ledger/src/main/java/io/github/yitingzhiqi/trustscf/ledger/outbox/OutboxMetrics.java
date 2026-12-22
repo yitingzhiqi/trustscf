@@ -1,5 +1,6 @@
 package io.github.yitingzhiqi.trustscf.ledger.outbox;
 
+import io.github.yitingzhiqi.trustscf.ledger.outbox.LedgerMessage.Status;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
@@ -13,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,6 +40,24 @@ final class OutboxMetrics {
             var result = messages.pendingBacklog();
             return new Pending(result.count(), result.oldestCreatedAt());
         }));
+        for (Status status : List.of(Status.FAILED, Status.DEAD)) {
+            watchFailed(meters, "ledger-chain", status, () -> messages.countByStatus(status));
+        }
+    }
+
+    /** Messages that wait for an operator (T615): they stay on the count until replayed or discarded. */
+    private void watchFailed(MeterRegistry meters, String outbox, Status status, LongSupplier query) {
+        var count = new AtomicLong();
+        Gauge.builder("trustscf.outbox.failed", count, AtomicLong::get)
+                .tag("outbox", outbox).tag("status", status.name()).register(meters);
+        refreshers.add(() -> {
+            try {
+                count.set(query.getAsLong());
+            } catch (RuntimeException error) {
+                log.atWarn().addKeyValue("event", "outbox_gauge_refresh_failed").addKeyValue("outbox", outbox)
+                        .addKeyValue("errorType", error.getClass().getSimpleName()).log("Outbox metrics refresh failed");
+            }
+        });
     }
 
     @PostConstruct

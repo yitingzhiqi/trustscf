@@ -93,7 +93,7 @@ public class LedgerCommandService {
         return new Accepted(rejectIfFailed(existing), true);
     }
 
-    /** A message the chain rejected answers every time with the same business error. */
+    /** A message the chain rejected, or an operator discarded, answers every time with the same business error. */
     private static LedgerMessage rejectIfFailed(LedgerMessage message) {
         if (message.status() == Status.FAILED) {
             ErrorCode code = LedgerErrorCode.fromCode(message.lastErrorCode())
@@ -101,23 +101,12 @@ public class LedgerCommandService {
                     .orElse(CommonErrorCode.CONFLICT);
             throw new BusinessException(code, code.defaultMessage() + " (message " + message.id() + ")");
         }
+        if (message.status() == Status.DISCARDED) {
+            // Not a 5xx even if the last error was an outage: the caller must stop retrying.
+            throw new BusinessException(LedgerErrorCode.MESSAGE_DISCARDED,
+                    LedgerErrorCode.MESSAGE_DISCARDED.defaultMessage() + " (message " + message.id() + ")");
+        }
         return message;
-    }
-
-    /** Operator action: put a dead-lettered message back in the queue (idempotent for one already queued). */
-    public LedgerMessage replay(long id) {
-        LedgerMessage message = messages.findById(id)
-                .orElseThrow(() -> new BusinessException(LedgerErrorCode.MESSAGE_NOT_FOUND));
-        if (message.status() == Status.PENDING) {
-            return message;
-        }
-        if (!messages.replay(id, clock.instant())) {
-            throw new BusinessException(LedgerErrorCode.MESSAGE_NOT_REPLAYABLE,
-                    "Message " + id + " is " + message.status() + "; only DEAD messages can be replayed");
-        }
-        return dispatchOnAccept
-                ? dispatcher.dispatch(id).orElseGet(() -> messages.findById(id).orElseThrow())
-                : messages.findById(id).orElseThrow();
     }
 
     public LedgerMessage find(long id) {

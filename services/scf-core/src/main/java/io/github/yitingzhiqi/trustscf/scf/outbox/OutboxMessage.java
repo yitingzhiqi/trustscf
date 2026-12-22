@@ -21,6 +21,7 @@ public record OutboxMessage(
         long leaseGeneration,
         Instant nextAttemptAt,
         String lastErrorCode,
+        String lastError,
         Long ledgerMessageId,
         Instant createdAt) {
 
@@ -33,8 +34,10 @@ public record OutboxMessage(
         PENDING,
         /** The ledger accepted it into its own message table; the ledger takes it to the chain. */
         DELIVERED,
-        /** The ledger refused it for a business reason; never retried, needs a person. */
-        FAILED
+        /** The ledger refused it for a business reason; never retried on its own, needs an operator. */
+        FAILED,
+        /** An operator gave it up (T615, ADR-0039). Final. */
+        DISCARDED
     }
 
     /** Prefix of the ledger request id, so ids from different callers never look alike on chain. */

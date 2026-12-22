@@ -2,7 +2,7 @@
   "openapi" : "3.1.0",
   "info" : {
     "title" : "SCF Core: orders, receivables, financing",
-    "description" : "Purchase orders, goods receipts, receivables and financings, each with its own state machine.\nUsual order of calls: place order, ship, receive (creates the receivable), confirm receivable,\napply for financing, approve, prepare disbursement, settle.\n\nFunds are released only by an operator, on an internal endpoint that gateway-edge does not expose.\nEvery write needs an `Idempotency-Key`; a replayed answer carries `Idempotent-Replayed: true`.\nIds are 64-bit numbers sent as strings.",
+    "description" : "Purchase orders, goods receipts, receivables and financings, each with its own state machine.\nUsual order of calls: place order, ship, receive (creates the receivable), confirm receivable,\napply for financing, approve, prepare disbursement, settle.\n\nFunds are released only by an operator, on an internal endpoint that gateway-edge does not expose.\nEvery business write needs an `Idempotency-Key`; a replayed answer carries `Idempotent-Replayed: true`.\nIds are 64-bit numbers sent as strings.\n\nOutbox messages the ledger refused are handled by an OPERATOR under `/api/scf/ops`.",
     "version" : "0.1.0"
   },
   "servers" : [ {
@@ -13,6 +13,9 @@
     "bearerAuth" : [ ]
   } ],
   "tags" : [ {
+    "name" : "Failed messages",
+    "description" : "OPERATOR only: outbox messages the ledger refused"
+  }, {
     "name" : "Financings",
     "description" : "Financing against a receivable, from application to settlement"
   }, {
@@ -23,6 +26,311 @@
     "description" : "Confirmation by the debtor, withdrawal by the creditor"
   } ],
   "paths" : {
+    "/api/scf/ops/outbox" : {
+      "get" : {
+        "tags" : [ "Failed messages" ],
+        "summary" : "List failed messages",
+        "description" : "OPERATOR only. Oldest first; pass the last id of a page as `afterId` to get the next one.",
+        "operationId" : "listFailedMessages",
+        "parameters" : [ {
+          "name" : "status",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "type" : "array",
+            "default" : [ "FAILED" ],
+            "items" : {
+              "type" : "string",
+              "enum" : [ "PENDING", "DELIVERED", "FAILED", "DISCARDED" ]
+            },
+            "uniqueItems" : true
+          }
+        }, {
+          "name" : "afterId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
+          }
+        }, {
+          "name" : "limit",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 50,
+            "maximum" : 500,
+            "minimum" : 1
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "One page; empty when nothing needs attention",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/OutboxMessageView"
+                  }
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Unknown status or limit out of range",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/ops/outbox/{id}" : {
+      "get" : {
+        "tags" : [ "Failed messages" ],
+        "summary" : "Get a message with its operator actions",
+        "description" : "OPERATOR only.",
+        "operationId" : "getMessageWithItsOperatorActions",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The message, its last error and who did what to it",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MessageDetailView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such message",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/ops/outbox/{id}/discard" : {
+      "post" : {
+        "tags" : [ "Failed messages" ],
+        "summary" : "Discard a failed message",
+        "description" : "OPERATOR only, with a reason. Final: it is never sent. Discarding it again changes nothing.",
+        "operationId" : "discardFailedMessage",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/DiscardBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The discarded message",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MessageDetailView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "No reason given",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such message",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Waiting or delivered",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/ops/outbox/{id}/replay" : {
+      "post" : {
+        "tags" : [ "Failed messages" ],
+        "summary" : "Replay a failed message",
+        "description" : "OPERATOR only. Queues it again with its original ledger request id; it is sent within seconds. Fix the cause in the ledger first, or the same rejection comes back. A state change is refused once a later one of the same key was delivered or is waiting. A message already waiting is left alone.",
+        "operationId" : "replayFailedMessage",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The message as it stands now",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MessageDetailView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such message",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Delivered, discarded, or out of date",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/scf/orders" : {
       "post" : {
         "tags" : [ "Orders" ],
@@ -1241,6 +1549,32 @@
   },
   "components" : {
     "schemas" : {
+      "ActionView" : {
+        "type" : "object",
+        "properties" : {
+          "action" : {
+            "type" : "string",
+            "enum" : [ "REPLAY", "DISCARD" ]
+          },
+          "operatorId" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "fromStatus" : {
+            "type" : "string",
+            "enum" : [ "PENDING", "DELIVERED", "FAILED", "DISCARDED" ]
+          },
+          "fromErrorCode" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
       "ApplicationBody" : {
         "type" : "object",
         "properties" : {
@@ -1272,6 +1606,18 @@
           }
         }
       },
+      "DiscardBody" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string",
+            "example" : "Duplicate of a message that was entered by hand",
+            "maxLength" : 200,
+            "minLength" : 0
+          }
+        },
+        "required" : [ "reason" ]
+      },
       "FinancingView" : {
         "type" : "object",
         "properties" : {
@@ -1301,6 +1647,23 @@
           "updatedAt" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "MessageDetailView" : {
+        "type" : "object",
+        "properties" : {
+          "message" : {
+            "$ref" : "#/components/schemas/OutboxMessageView"
+          },
+          "lastError" : {
+            "type" : "string"
+          },
+          "actions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ActionView"
+            }
           }
         }
       },
@@ -1356,6 +1719,53 @@
             "format" : "date-time"
           },
           "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OutboxMessageView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "businessKey" : {
+            "type" : "string"
+          },
+          "type" : {
+            "type" : "string",
+            "enum" : [ "STATE_CHANGE", "ANCHOR" ]
+          },
+          "from" : {
+            "type" : "string"
+          },
+          "to" : {
+            "type" : "string"
+          },
+          "hash" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "PENDING", "DELIVERED", "FAILED", "DISCARDED" ]
+          },
+          "attempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "nextAttemptAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "lastErrorCode" : {
+            "type" : "string"
+          },
+          "ledgerMessageId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "createdAt" : {
             "type" : "string",
             "format" : "date-time"
           }

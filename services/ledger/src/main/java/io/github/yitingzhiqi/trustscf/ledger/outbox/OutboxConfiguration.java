@@ -34,6 +34,14 @@ class OutboxConfiguration {
                 properties.dispatch().dispatchOnAccept());
     }
 
+    @Bean
+    LedgerMessageOperations ledgerMessageOperations(LedgerMessageRepository messages, MessageOperationLog log,
+            LedgerMessageDispatcher dispatcher, TransactionTemplate transactions, LedgerProperties properties,
+            Clock clock) {
+        return new LedgerMessageOperations(messages, log, dispatcher, transactions, clock,
+                properties.dispatch().dispatchOnAccept());
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableScheduling
     @ConditionalOnProperty(name = "trustscf.ledger.dispatch.enabled", havingValue = "true", matchIfMissing = true)

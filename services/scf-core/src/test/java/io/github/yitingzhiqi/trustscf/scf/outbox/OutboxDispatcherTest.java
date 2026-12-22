@@ -40,7 +40,7 @@ class OutboxDispatcherTest {
     private static OutboxMessage row(long id, int attempts, long generation) {
         return new OutboxMessage(id, "RCV-1", DeliveryType.STATE_CHANGE, ReceivableState.CREATED,
                 ReceivableState.CONFIRMED, null, Status.PENDING, attempts, generation, Instant.EPOCH, null, null,
-                Instant.EPOCH);
+                null, Instant.EPOCH);
     }
 
     @Test
@@ -49,9 +49,9 @@ class OutboxDispatcherTest {
         String key = "FIN-1:DISBURSED";
         var hash = Digest.ofHex("ab".repeat(32));
         var pending = new OutboxMessage(7, key, DeliveryType.ANCHOR, null, null, hash, Status.PENDING,
-                0, 2, now, null, null, now);
+                0, 2, now, null, null, null, now);
         var retried = new OutboxMessage(7, key, DeliveryType.ANCHOR, null, null, hash, Status.PENDING,
-                1, 3, now.plusSeconds(2), "LEDGER_UNAVAILABLE", null, now);
+                1, 3, now.plusSeconds(2), "LEDGER_UNAVAILABLE", null, null, now);
         when(outbox.claim(anyLong(), anyLong(), any(), any())).thenReturn(true);
         when(ledger.submitAnchor(any())).thenThrow(new LedgerUnavailableException("down", null)).thenReturn(42L);
 

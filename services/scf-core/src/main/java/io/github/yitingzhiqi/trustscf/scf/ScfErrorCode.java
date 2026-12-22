@@ -23,7 +23,10 @@ public enum ScfErrorCode implements ErrorCode {
     DUPLICATE_FINANCING_APPLICATION(409, "This application reference was already used for this receivable"),
     DISBURSEMENT_CONFIRMATION_REQUIRED(409, "A pending disbursement with the matching confirmation id is required"),
     DISBURSEMENT_CONFIRMATION_PENDING(409, "A disbursement is already pending confirmation"),
-    DISBURSEMENT_CONFIRMATION_EXPIRED(409, "Disbursement confirmation has expired; prepare a new one");
+    DISBURSEMENT_CONFIRMATION_EXPIRED(409, "Disbursement confirmation has expired; prepare a new one"),
+    OUTBOX_MESSAGE_NOT_FOUND(404, "Outbox message not found"),
+    OUTBOX_MESSAGE_NOT_REPLAYABLE(409, "This outbox message cannot be replayed"),
+    OUTBOX_MESSAGE_NOT_DISCARDABLE(409, "Only failed outbox messages can be discarded");
 
     private final int httpStatus;
     private final String defaultMessage;

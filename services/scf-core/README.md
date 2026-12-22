@@ -44,12 +44,13 @@ these headers; a missing or malformed caller id is `401 COMMON.UNAUTHORIZED`, a 
 | `SUPPLIER` (as `supplierId` / `creditorId`) | ship, cancel its orders and receivables, apply for financing, read its records |
 | `FUNDER` | approve, reject, prepare disbursement of and settle any financing; read everything |
 | `RISK_AGENT` | read everything, change nothing |
+| `OPERATOR` | list, replay and discard failed outbox messages (T615); no access to business records |
 
 A party role alone is not enough: the caller id must also be the party named on the record. Unknown
 records are 404 before the check. The internal disbursement confirmation keeps its operator token and
 needs no caller headers (the gateway never forwards `/internal/**`).
 
-**Every command (POST) needs `Idempotency-Key: <request id>`** (1-128 visible ASCII characters).
+**Every business command (POST) needs `Idempotency-Key: <request id>`** (1-128 visible ASCII characters).
 Sending the same request again returns the same result with `Idempotent-Replayed: true` and changes
 nothing; the same key for another command or payload is `409 SCF.REQUEST_ID_CONFLICT`.
 
@@ -112,8 +113,21 @@ Each receivable state change becomes a `ledger_outbox` row (`business_key` = rec
 `RCV-<id>`, ledger states `from`/`to`, the first one `NONE → CREATED`). A background job sends it to
 `POST /api/ledger/state-changes` with request id `scf-core-outbox-<row id>`, one key at a time in row
 order. `DELIVERED` means the ledger stored it (the ledger then takes it to the chain); `FAILED` means
-the ledger refused it for a business reason and needs a person; anything else stays `PENDING` and is
+the ledger refused it for a business reason and needs an operator; anything else stays `PENDING` and is
 retried with backoff until the ledger takes it.
+
+Operators handle `FAILED` rows through gateway-edge with the `OPERATOR` role. Steps to follow:
+[failed-messages.md](../../docs/observability/failed-messages.md); reasons:
+[ADR-0039](../../docs/adr/0039-failed-message-operations.md).
+
+| Method and path | Use |
+|---|---|
+| `GET /api/scf/ops/outbox?status=FAILED&afterId=0&limit=50` | what waits for a person (these are the defaults) |
+| `GET /api/scf/ops/outbox/{id}` | one row, its last error and every operator action |
+| `POST /api/scf/ops/outbox/{id}/replay` | queue it again under its original request id. A state change is refused once a later one of the key was delivered or waits; `PENDING` is a no-op; otherwise 409 `SCF.OUTBOX_MESSAGE_NOT_REPLAYABLE` |
+| `POST /api/scf/ops/outbox/{id}/discard` | give it up for good (`DISCARDED`): `{"reason"}`. Again on a discarded one is a no-op; otherwise 409 `SCF.OUTBOX_MESSAGE_NOT_DISCARDABLE` |
+
+These two POSTs are idempotent by row and take no `Idempotency-Key`.
 
 The financing API returns `FIN-<id>` as `financingNo`. Disbursement and settlement enqueue distinct
 anchors under `FIN-<id>:DISBURSED` and `FIN-<id>:SETTLED`. The dispatcher sends the business key and

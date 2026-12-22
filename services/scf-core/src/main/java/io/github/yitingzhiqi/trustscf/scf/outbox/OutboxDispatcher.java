@@ -71,7 +71,7 @@ public class OutboxDispatcher {
             return true;
         } catch (LedgerRejectedException e) {
             outbox.markFailed(message.id(), generation, e.errorCode(), e.getMessage(), clock.instant());
-            // Needs a person: scf-core and the chain disagree. Never retried.
+            // Needs an operator (/api/scf/ops/outbox): scf-core and the chain disagree. Never retried on its own.
             log.error("Outbox row {} ({} {}) rejected by ledger: {}", message.id(), message.deliveryType(),
                     message.businessKey(), e.errorCode());
             return false;

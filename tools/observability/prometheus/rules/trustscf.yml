@@ -31,6 +31,11 @@ groups:
         for: 1m
         annotations:
           summary: "{{ $labels.application }} {{ $labels.outbox }} backlog exceeds 300 seconds"
+      - alert: OutboxMessagesFailed
+        expr: trustscf_outbox_failed > 0
+        for: 1m
+        annotations:
+          summary: "{{ $labels.application }} {{ $labels.outbox }} has {{ $value }} {{ $labels.status }} messages; see docs/observability/failed-messages.md"
       - alert: KafkaConsumerLag
         expr: kafka_consumer_fetch_manager_records_lag_max{application="reconcile"} > 1000
         for: 2m
