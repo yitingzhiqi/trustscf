@@ -17,6 +17,7 @@
 | 数据库连接池 | `sum by (application,pool) (hikaricp_connections_active) / sum by (application,pool) (hikaricp_connections_max)`，另显示 `hikaricp_connections_pending` | 比例、等待线程 |
 | 网关上游 | `sum by (provider,endpoint,outcome) (rate(llm_gateway_upstream_requests_total[1m]))`。上游错误率用所有非 `success` 的尝试速率除以同 `provider,endpoint` 的总速率。延迟 p99 按 `provider,endpoint,le` 聚合 `llm_gateway_upstream_latency_seconds_bucket` 的一分钟速率再求分位数。回退按 `from_provider,to_provider,reason` 对 `llm_gateway_fallbacks_total` 求一分钟 `increase`；熔断图读取 `llm_gateway_circuit_state` | 次/秒、比例、秒、次、状态值 |
 | 网关计费写入 | `sum by (application) (llm_gateway_usage_spool_rows)`；`sum by (reason) (increase(llm_gateway_usage_dropped_total[5m]))` | 行 |
+| Agent 审计核验 | `max by (application, problem) (trustscf_agent_audit_problem_runs)` | 条 |
 
 HTTP 5xx 错误率阈值 1%，p99 阈值 2 秒，沿用 [T501](https://github.com/yitingzhiqi/trustscf/issues/78)。4xx 单独显示。直方图包含 100 ms、500 ms、1 s 和 2 s 的 SLO 桶。聚合服务实例时先对累计桶速率求和，再估算 p99。各实例的 p99 直接求平均会给出错误结果。
 
@@ -78,7 +79,7 @@ risk-agent 每小时把库里全部运行记录与链上哈希比对一次（[AD
 | `trustscf_agent_audit_problem_runs` | 最近一次核验发现的问题记录数，按 `problem` 区分：`TAMPERED`、`UNREADABLE`、`MISSING`、`UNANCHORED`。没查完的一次只会让数字变大，不会归零 |
 | `trustscf_agent_audit_age_seconds` | 距上次完整核验的秒数；启动后还没完整核验过时，从启动算起 |
 
-T502 演练栈不抓取 risk-agent，所以仪表盘没有这两项的面板，只有告警。
+T502 演练栈为抓取这两项也启动 risk-agent，核验间隔缩短为 30 秒。
 
 ## 告警
 

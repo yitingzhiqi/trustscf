@@ -232,6 +232,24 @@ class AuditSweepTest {
     }
 
     @Test
+    void localMismatchesDoNotHideThatTheLedgerIsDown() {
+        for (int i = 0; i < 20; i++) {
+            String id = "run-%02d".formatted(i);
+            // Alternates between the two branches that can tell without the ledger.
+            stored.put(id, withStatus(anchored(id), i % 2 == 0 ? AuditRun.Status.COMPLETED : AuditRun.Status.FAILED,
+                    "f".repeat(64)));
+        }
+        when(ledger.verify(anyString(), anyString())).thenThrow(new ResourceAccessException("refused"));
+        now = NOW.plusSeconds(60);
+        AuditReport report = sweep.sweep().orElseThrow();
+        assertThat(report.status()).isEqualTo(Status.INCOMPLETE);
+        assertThat(report.runs().total()).isEqualTo(AuditSweep.MAX_LEDGER_FAILURES_IN_A_ROW);
+        assertThat(report.runs().unchecked()).isEqualTo(AuditSweep.MAX_LEDGER_FAILURES_IN_A_ROW);
+        assertThat(problems(Problem.TAMPERED)).isEqualTo(AuditSweep.MAX_LEDGER_FAILURES_IN_A_ROW);
+        assertThat(age()).isEqualTo(60);
+    }
+
+    @Test
     void anUnexpectedLedgerAnswerCountsAsUnchecked() {
         anchored("a");
         when(ledger.verify(anyString(), anyString())).thenReturn(new LedgerApi.VerifyView("MAYBE", null));

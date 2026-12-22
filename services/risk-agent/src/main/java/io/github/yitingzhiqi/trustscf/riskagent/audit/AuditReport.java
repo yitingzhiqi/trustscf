@@ -35,7 +35,7 @@ public record AuditReport(Long id, Status status, Instant startedAt, Instant fin
      * @param intact      match the chain
      * @param notFinished still running or failed: there is nothing to anchor
      * @param pending     completed recently and not on chain yet
-     * @param unchecked   the ledger did not answer
+     * @param unchecked   the ledger did not answer; includes runs that were found to be a problem without it
      */
     public record Tally(int total, int intact, int notFinished, int pending, int unchecked) {
     }

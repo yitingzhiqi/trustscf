@@ -36,14 +36,18 @@ class AuditSweep {
 
     private enum Verdict { INTACT, NOT_FINISHED, PENDING, UNCHECKED, PROBLEM }
 
-    private record Check(Verdict verdict, Finding finding) {
+    /** Whether the ledger answered is separate from the verdict: a row can already contradict itself. */
+    private enum LedgerCall { NOT_NEEDED, ANSWERED, FAILED }
 
-        static Check of(Verdict verdict) {
-            return new Check(verdict, null);
+    private record Check(Verdict verdict, Finding finding, LedgerCall ledger) {
+
+        static Check of(Verdict verdict, LedgerCall ledger) {
+            return new Check(verdict, null, ledger);
         }
 
-        static Check problem(Problem problem, String runId, String stored, String recomputed, String ledgerStatus) {
-            return new Check(Verdict.PROBLEM, new Finding(runId, problem, stored, recomputed, ledgerStatus));
+        static Check problem(Problem problem, String runId, String stored, String recomputed, String ledgerStatus,
+                LedgerCall ledger) {
+            return new Check(Verdict.PROBLEM, new Finding(runId, problem, stored, recomputed, ledgerStatus), ledger);
         }
     }
 
@@ -70,6 +74,7 @@ class AuditSweep {
         var verdicts = new EnumMap<Verdict, Integer>(Verdict.class);
         var problems = new EnumMap<Problem, Integer>(Problem.class);
         var findings = new ArrayList<Finding>();
+        int unchecked = 0;
         int failuresInARow = 0;
         String after = "";
         List<String> page;
@@ -89,7 +94,12 @@ class AuditSweep {
                 if (check.verdict() == Verdict.PROBLEM) {
                     add(check.finding(), problems, findings);
                 }
-                failuresInARow = check.verdict() == Verdict.UNCHECKED ? failuresInARow + 1 : 0;
+                if (check.ledger() == LedgerCall.FAILED) {
+                    unchecked++;
+                    failuresInARow++;
+                } else if (check.ledger() == LedgerCall.ANSWERED) {
+                    failuresInARow = 0;
+                }
                 if (failuresInARow == MAX_LEDGER_FAILURES_IN_A_ROW) {
                     break pages;
                 }
@@ -103,7 +113,6 @@ class AuditSweep {
             return Optional.empty();
         }
 
-        int unchecked = verdicts.getOrDefault(Verdict.UNCHECKED, 0);
         var tally = new AuditReport.Tally(verdicts.values().stream().mapToInt(Integer::intValue).sum(),
                 verdicts.getOrDefault(Verdict.INTACT, 0), verdicts.getOrDefault(Verdict.NOT_FINISHED, 0),
                 verdicts.getOrDefault(Verdict.PENDING, 0), unchecked);
@@ -131,7 +140,7 @@ class AuditSweep {
             Optional<AuditRun> found = runs.find(runId);
             if (found.isEmpty()) {
                 // Listed a moment ago, and this service never deletes a run.
-                return Check.problem(Problem.MISSING, runId, null, null, null);
+                return Check.problem(Problem.MISSING, runId, null, null, null, LedgerCall.NOT_NEEDED);
             }
             run = found.get();
             recomputed = run.status() == AuditRun.Status.COMPLETED ? RunSummary.recompute(run).sha256() : null;
@@ -139,7 +148,7 @@ class AuditSweep {
             throw e;
         } catch (RuntimeException e) {
             // An unknown enum value, a missing outcome: not something this service wrote.
-            return Check.problem(Problem.UNREADABLE, runId, null, null, null);
+            return Check.problem(Problem.UNREADABLE, runId, null, null, null, LedgerCall.NOT_NEEDED);
         }
 
         String onChain;
@@ -148,26 +157,27 @@ class AuditSweep {
         } catch (RestClientException e) {
             onChain = null;
         }
+        LedgerCall call = onChain == null ? LedgerCall.FAILED : LedgerCall.ANSWERED;
         String stored = run.summarySha256();
         if (recomputed == null) {
             // Never completed, so neither a stored digest nor an anchor can exist.
             if (stored != null || (onChain != null && !"NOT_ANCHORED".equals(onChain))) {
-                return Check.problem(Problem.TAMPERED, runId, stored, null, onChain);
+                return Check.problem(Problem.TAMPERED, runId, stored, null, onChain, call);
             }
-            return Check.of(onChain == null ? Verdict.UNCHECKED : Verdict.NOT_FINISHED);
+            return Check.of(onChain == null ? Verdict.UNCHECKED : Verdict.NOT_FINISHED, call);
         }
         if (!recomputed.equals(stored) || "MISMATCH".equals(onChain)) {
-            return Check.problem(Problem.TAMPERED, runId, stored, recomputed, onChain);
+            return Check.problem(Problem.TAMPERED, runId, stored, recomputed, onChain, call);
         }
         if (onChain == null) {
-            return Check.of(Verdict.UNCHECKED);
+            return Check.of(Verdict.UNCHECKED, call);
         }
         if ("MATCH".equals(onChain)) {
-            return Check.of(Verdict.INTACT);
+            return Check.of(Verdict.INTACT, call);
         }
         return run.finishedAt().plus(properties.anchorGrace()).isAfter(clock.instant())
-                ? Check.of(Verdict.PENDING)
-                : Check.problem(Problem.UNANCHORED, runId, stored, recomputed, onChain);
+                ? Check.of(Verdict.PENDING, call)
+                : Check.problem(Problem.UNANCHORED, runId, stored, recomputed, onChain, call);
     }
 
     private static void write(AuditReport report) {
