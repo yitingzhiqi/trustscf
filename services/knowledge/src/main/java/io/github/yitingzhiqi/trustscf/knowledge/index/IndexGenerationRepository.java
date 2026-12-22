@@ -45,7 +45,8 @@ public class IndexGenerationRepository {
 
     /**
      * Holds off a switch or a drop until the surrounding transaction ends; false when the generation is no longer
-     * written. Publishing takes this lock before the document's, so that a switch sees either all of it or nothing.
+     * written. Writing to the stores and publishing take it. Publishing takes it before the document's lock, so that a
+     * switch sees either all of it or nothing.
      */
     public boolean lockWritable(int id) {
         return jdbc.sql("SELECT status FROM kn_index_generation WHERE id = :id FOR SHARE")

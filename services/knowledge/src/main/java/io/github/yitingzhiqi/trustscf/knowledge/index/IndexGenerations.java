@@ -197,16 +197,15 @@ public class IndexGenerations {
     }
 
     /**
-     * Deletes the stores of DROPPING generations nobody uses any more. Waiting for the leases matters: Elasticsearch
-     * would silently create a missing index again on the next bulk write. The grace period is for searches: one that
-     * read the active generation just before the switch still needs its stores, in whichever instance it runs. A store that is down is
-     * tried again on the next run.
+     * Deletes the stores of DROPPING generations. Nobody writes them any more: every write holds a lock that keeps
+     * the generation from becoming DROPPING, and is refused afterwards. The grace period is for searches: one that
+     * read the active generation just before the switch still needs its stores, in whichever instance it runs. A
+     * store that is down is tried again on the next run.
      */
     void finishDrops() {
         for (IndexGeneration g : generations.findAll()) {
             if (g.status() != GenerationStatus.DROPPING
-                    || clock.instant().isBefore(g.dropRequestedAt().plus(properties.dropGrace()))
-                    || index.hasLiveLease(g.id(), clock.instant())) {
+                    || clock.instant().isBefore(g.dropRequestedAt().plus(properties.dropGrace()))) {
                 continue;
             }
             try {

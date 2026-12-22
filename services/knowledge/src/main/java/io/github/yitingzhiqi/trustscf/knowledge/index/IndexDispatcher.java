@@ -138,16 +138,19 @@ public class IndexDispatcher {
         String text = new String(original.get(), StandardCharsets.UTF_8);
         List<Chunk> chunks = target.chunker().chunk(docId, version, text);
         DocumentLead lead = target.chunker().lead(text, v.title());
-        for (ChunkStore store : target.stores()) {
-            store.ensureReady();
+        // Before paying for vectors, so that a store that is down costs nothing.
+        if (!whileWritable(target, () -> target.stores().forEach(ChunkStore::ensureReady))) {
+            logDropped(target, state);
+            return;
         }
         for (int from = 0; from < chunks.size(); from += sliceSize) {
             List<Chunk> slice = chunks.subList(from, Math.min(from + sliceSize, chunks.size()));
             List<float[]> vectors = model.embed(new EmbeddingRequest(
                     slice.stream().map(c -> embeddingInput(v, c, lead)).toList(), target.dimensions())).vectors();
             var batch = new ChunkBatch(v, slice, vectors, lead);
-            for (ChunkStore store : target.stores()) {
-                store.upsert(batch);
+            if (!whileWritable(target, () -> target.stores().forEach(store -> store.upsert(batch)))) {
+                logDropped(target, state);
+                return;
             }
             if (!index.renewLease(target.generationId(), state.versionId(), token, clock.instant().plus(lease))) {
                 // Another indexer took over after our lease expired. What we wrote are the same chunks under the
@@ -157,12 +160,34 @@ public class IndexDispatcher {
                 return;
             }
         }
-        tx.executeWithoutResult(status -> {
-            // Before the document's rows: a switch of generations waits for this publication or comes first (ADR-0041).
-            boolean writable = generations.lockWritable(target.generationId());
+        // The generation before the document's rows: a switch waits for this publication or comes first (ADR-0041).
+        if (!whileWritable(target, () -> {
             index.lockDocument(docId);
-            publish(target, state, token, attempt, chunks.size(), writable);
-        });
+            publish(target, state, token, attempt, chunks.size());
+        })) {
+            logDropped(target, state);
+        }
+    }
+
+    /**
+     * Runs {@code step} while the generation cannot be switched or dropped; false, without running it, when it is
+     * already being dropped. Every write that could create a collection or index goes through here: however long a
+     * writer was stuck before, it cannot bring back the stores of a dropped generation (ADR-0041).
+     */
+    private boolean whileWritable(IndexTarget target, Runnable step) {
+        return Boolean.TRUE.equals(tx.execute(status -> {
+            if (!generations.lockWritable(target.generationId())) {
+                return false;
+            }
+            step.run();
+            return true;
+        }));
+    }
+
+    /** Nothing to clean up: the stores and state rows of the generation are deleted as a whole. */
+    private static void logDropped(IndexTarget target, IndexState state) {
+        log.info("Document {} v{}: index generation {} is being dropped, giving up", state.docId(), state.version(),
+                target.generationId());
     }
 
     /**
@@ -178,19 +203,12 @@ public class IndexDispatcher {
     }
 
     /** Under the generation and document locks: makes this version the searchable one, or supersedes it. */
-    private void publish(IndexTarget target, IndexState state, String token, int attempt, int chunkCount,
-            boolean writable) {
+    private void publish(IndexTarget target, IndexState state, String token, int attempt, int chunkCount) {
         String docId = state.docId();
         int version = state.version();
         if (!index.holdsLease(target.generationId(), state.versionId(), token)) {
             log.warn("Document {} v{}: lease lost before publishing; leaving it to the indexer that took over", docId,
                     version);
-            return;
-        }
-        if (!writable) {
-            // The attempt is over, so give the lease back: the stores are deleted once no lease is left.
-            index.markRetry(target.generationId(), state.versionId(), token, attempt, clock.instant(),
-                    "GENERATION_DROPPED");
             return;
         }
         if (index.hasNewerIndexed(target.generationId(), docId, version)) {

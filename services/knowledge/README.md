@@ -137,7 +137,8 @@ claimed with a lease, retried with exponential backoff):
    `original.substring(startOffset, endOffset)`.
 4. Per slice of 20 chunks: `ModelClient.embed` (title / heading path + text, 1024 dimensions), then both
    stores, keyed by `chunkId = <docId>:v<version>:<seq>` (Milvus upsert, ES `_id`), then the lease (claimed
-   under a random token) is renewed. An indexer that lost its lease stops without deleting anything.
+   under a random token) is renewed. An indexer that lost its lease stops without deleting anything. Every write
+   holds a shared lock on the index generation and is refused once it is being dropped (ADR-0041).
 5. Publishing, under a row lock on all versions of the document: if a newer version got `INDEXED` meanwhile,
    this version's chunks are deleted and it is `SUPERSEDED`; otherwise left-over chunks of this version and
    all chunks of older versions are deleted, the version becomes `INDEXED` and older `INDEXED` ones

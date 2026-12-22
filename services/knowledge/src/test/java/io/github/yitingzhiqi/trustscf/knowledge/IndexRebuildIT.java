@@ -5,15 +5,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException;
+import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.index.GenerationStatus;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexDispatcher;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGeneration;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerationRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexProperties;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStores;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexTarget;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchFilter;
+import io.github.yitingzhiqi.trustscf.knowledge.storage.ObjectStore;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -65,6 +71,15 @@ class IndexRebuildIT extends ContainersIT {
 
     @Autowired
     IndexRepository index;
+
+    @Autowired
+    IndexGenerationRepository generationRows;
+
+    @Autowired
+    DocumentRepository versions;
+
+    @Autowired
+    ObjectStore originals;
 
     @Autowired
     IndexStores stores;
@@ -418,5 +433,40 @@ class IndexRebuildIT extends ContainersIT {
 
         assertThat(rival.join()).isFalse();
         assertThat(statusIn(1, docId, 1)).isEqualTo("INDEXED");
+    }
+
+    @Test
+    void anIndexerStuckPastTheDropDoesNotBringTheStoresBack() throws Exception {
+        post(docId, contract(8600));
+        awaitIndexed(1, docId, 1);
+        model.fail(ModelClientException.Kind.UNAVAILABLE);
+        int next = startRebuild();
+        await().atMost(WAIT).until(() -> index.find(next, docId, 1).orElseThrow().attempts() > 0);
+        IndexGeneration rebuild = generationRows.findAll().getLast();
+        assertThat(rebuild.id()).isEqualTo(next);
+        // Due only in an hour: left alone by the background indexer, picked up by another one with a later clock.
+        long versionId = index.find(next, docId, 1).orElseThrow().versionId();
+        await().atMost(WAIT).until(() -> jdbc.sql("UPDATE kn_index_state SET next_at = :at WHERE generation_id = :g"
+                        + " AND version_id = :id AND lease IS NULL").param("at", Timestamp.from(Instant.now()
+                        .plusSeconds(3600))).param("g", next).param("id", versionId).update() == 1);
+        var gate = new CountDownLatch(1);
+        var stuckModel = new FakeModelClient();
+        stuckModel.holdEmbeddings(gate);
+        var stuck = new IndexDispatcher(index, versions, originals, stuckModel, generationRows, 3,
+                Duration.ofMinutes(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
+                Clock.offset(Clock.systemUTC(), Duration.ofHours(2)), transactions);
+        IndexStores.Pair pair = stores.of(rebuild);
+        var target = new IndexTarget(next, rebuild.spec().dimensions(), rebuild.spec().chunker(),
+                List.of(pair.milvus(), pair.elasticsearch()));
+        var work = CompletableFuture.runAsync(() -> stuck.index(target, index.find(next, docId, 1).orElseThrow()));
+        await().atMost(WAIT).until(() -> stuckModel.embedCalls() > 0);
+        assertThat(collectionExists(rebuild.vectorCollection())).isTrue();
+
+        dropAndAwait(next);
+        gate.countDown();
+        work.get(30, TimeUnit.SECONDS);
+
+        assertThat(collectionExists(rebuild.vectorCollection())).isFalse();
+        assertThat(indexExists(rebuild.keywordIndex())).isFalse();
     }
 }

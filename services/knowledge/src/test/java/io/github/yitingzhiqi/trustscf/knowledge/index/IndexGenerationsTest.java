@@ -174,12 +174,8 @@ class IndexGenerationsTest {
     }
 
     @Test
-    void theStoresAreDeletedOnlyWhenNoIndexerHoldsALease() {
+    void theStoresAreDeletedAfterTheGracePeriod() {
         existing(generation(1, GenerationStatus.DROPPING, OLD), generation(2, GenerationStatus.ACTIVE, OLD));
-        when(index.hasLiveLease(1, NOW)).thenReturn(true, false);
-
-        generations.finishDrops();
-        verifyNoInteractions(milvus, elasticsearch);
 
         generations.finishDrops();
         verify(milvus).drop();

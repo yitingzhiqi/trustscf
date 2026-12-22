@@ -317,12 +317,37 @@ class IndexDispatcherTest {
     }
 
     @Test
-    void aGenerationDroppedMeanwhileIsNotPublishedAndTheLeaseIsGivenBack() {
+    void aGenerationAlreadyBeingDroppedIsNotTouched() {
         when(generations.lockWritable(GEN)).thenReturn(false);
 
         dispatcher.index(target, pending(0));
 
-        verify(index).markRetry(eq(GEN), eq(ID), anyString(), eq(1), eq(NOW), eq("GENERATION_DROPPED"));
+        assertThat(milvus.readied).as("ensureReady would create the collection again").isZero();
+        assertThat(model.embedCalls()).isZero();
+        verify(index, never()).markIndexed(anyInt(), anyLong(), anyString(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void aGenerationDroppedWhileEmbeddingIsNotWritten() {
+        when(generations.lockWritable(GEN)).thenReturn(true).thenReturn(false);
+
+        dispatcher.index(target, pending(0));
+
+        assertThat(model.embedCalls()).isEqualTo(1);
+        assertThat(milvus.upserts).isZero();
+        assertThat(elasticsearch.upserts).isZero();
+        verify(index, never()).markIndexed(anyInt(), anyLong(), anyString(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void aGenerationDroppedJustBeforePublishingIsNotPublished() {
+        // ensureReady, two slices, then the publication.
+        when(generations.lockWritable(GEN)).thenReturn(true).thenReturn(true).thenReturn(true).thenReturn(false);
+
+        dispatcher.index(target, pending(0));
+
+        assertThat(milvus.upserts).isEqualTo(2);
+        verify(index, never()).lockDocument(anyString());
         verify(index, never()).markIndexed(anyInt(), anyLong(), anyString(), anyInt(), anyInt(), any());
     }
 
@@ -331,7 +356,7 @@ class IndexDispatcherTest {
         dispatcher.index(target, pending(0));
 
         var order = inOrder(generations, index);
-        order.verify(generations).lockWritable(GEN);
+        order.verify(generations, times(4)).lockWritable(GEN);
         order.verify(index).lockDocument(DOC);
         order.verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW));
     }

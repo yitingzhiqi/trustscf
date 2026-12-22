@@ -8,8 +8,8 @@
 --   ACTIVE    answers searches; exactly one (uk_kn_index_generation_active)
 --   STANDBY   kept complete by the indexer but not searched: a rebuild in progress, or the previous index
 --             waiting for a rollback
---   DROPPING  no longer written; its collection and index are deleted once no indexer holds a
---             lease on it and the searches that started before the switch are over
+--   DROPPING  no longer written; its collection and index are deleted once the searches that
+--             started before the switch are over
 --   DROPPED   its collection and index are gone
 -- rules_version: IndexRules.VERSION at creation; 0 for an index that predates this table (rules unknown).
 CREATE TABLE kn_index_generation (

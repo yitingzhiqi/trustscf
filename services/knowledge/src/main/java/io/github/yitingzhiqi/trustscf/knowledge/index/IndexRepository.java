@@ -117,7 +117,7 @@ public class IndexRepository {
     /**
      * Takes the lease on a due PENDING version under a fresh {@code token}. Exactly one of several concurrent
      * callers gets true; every later change of this indexer passes the token and fails once someone else took over.
-     * Refused once the generation is being dropped, so its stores can be deleted when the last lease is gone.
+     * Refused once the generation is being dropped.
      */
     public boolean claim(int generation, long versionId, Instant now, Instant leaseUntil, String token) {
         return jdbc.sql("""
@@ -305,15 +305,6 @@ public class IndexRepository {
                 .param("generation", generation)
                 .param("now", Timestamp.from(now))
                 .update();
-    }
-
-    public boolean hasLiveLease(int generation, Instant now) {
-        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM kn_index_state WHERE generation_id = :generation"
-                        + " AND status = 'PENDING' AND lease IS NOT NULL AND next_at > :now)")
-                .param("generation", generation)
-                .param("now", Timestamp.from(now))
-                .query(Integer.class)
-                .single() == 1;
     }
 
     public void deleteGeneration(int generation) {

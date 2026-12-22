@@ -14,6 +14,7 @@ final class InMemoryChunkStore implements ChunkStore {
     private final Map<String, Entry> entries = new TreeMap<>();
     private boolean down;
     int upserts;
+    int readied;
 
     InMemoryChunkStore(String name) {
         this.name = name;
@@ -49,6 +50,7 @@ final class InMemoryChunkStore implements ChunkStore {
     @Override
     public void ensureReady() {
         check();
+        readied++;
     }
 
     @Override
