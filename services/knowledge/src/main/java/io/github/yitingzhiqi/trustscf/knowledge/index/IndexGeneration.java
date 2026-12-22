@@ -11,5 +11,5 @@ import java.time.Instant;
  */
 public record IndexGeneration(int id, GenerationStatus status, IndexSpec spec, String vectorCollection,
         String keywordIndex, String createdBy, Instant createdAt, String activatedBy, Instant activatedAt,
-        String droppedBy, Instant droppedAt) {
+        String droppedBy, Instant dropRequestedAt, Instant droppedAt) {
 }

@@ -15,7 +15,8 @@ public class IndexGenerationRepository {
 
     private static final String SELECT = """
             SELECT id, status, rules_version, dimensions, max_chars, overlap_chars, lead_chars, vector_collection,
-                   keyword_index, created_by, created_at, activated_by, activated_at, dropped_by, dropped_at
+                   keyword_index, created_by, created_at, activated_by, activated_at, dropped_by,
+                   drop_requested_at, dropped_at
               FROM kn_index_generation
             """;
 
@@ -99,8 +100,12 @@ public class IndexGenerationRepository {
                 .update();
     }
 
-    public void markDropping(int id, String operator) {
-        jdbc.sql("UPDATE kn_index_generation SET status = 'DROPPING', dropped_by = :operator WHERE id = :id")
+    public void markDropping(int id, String operator, Instant now) {
+        jdbc.sql("""
+                UPDATE kn_index_generation
+                   SET status = 'DROPPING', dropped_by = :operator, drop_requested_at = :now
+                 WHERE id = :id""")
+                .param("now", Timestamp.from(now))
                 .param("id", id)
                 .param("operator", operator)
                 .update();
@@ -130,6 +135,7 @@ public class IndexGenerationRepository {
                 rs.getString("vector_collection"), rs.getString("keyword_index"), rs.getString("created_by"),
                 instant(rs.getTimestamp("created_at")), rs.getString("activated_by"),
                 instant(rs.getTimestamp("activated_at")), rs.getString("dropped_by"),
+                instant(rs.getTimestamp("drop_requested_at")),
                 instant(rs.getTimestamp("dropped_at")));
     }
 }

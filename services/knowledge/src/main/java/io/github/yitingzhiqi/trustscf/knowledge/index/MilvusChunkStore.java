@@ -67,6 +67,22 @@ public class MilvusChunkStore implements ChunkStore, VectorSearch {
         ready = true;
     }
 
+    /**
+     * For searches: false when the collection does not exist. A search never creates it, or one that is late could
+     * bring back the collection of a dropped generation (ADR-0041).
+     */
+    private boolean readable() {
+        if (!ready) {
+            if (!call("/v2/vectordb/collections/has", Map.of("collectionName", collection)).path("data")
+                    .path("has").asBoolean(false)) {
+                return false;
+            }
+            call("/v2/vectordb/collections/load", Map.of("collectionName", collection));
+            ready = true;
+        }
+        return true;
+    }
+
     Map<String, Object> createRequest() {
         List<Map<String, Object>> fields = List.of(
                 field("chunk_id", "VarChar", Map.of("max_length", 128), true),
@@ -155,7 +171,9 @@ public class MilvusChunkStore implements ChunkStore, VectorSearch {
         if (vector.length != dimensions) {
             throw new IllegalArgumentException("expected " + dimensions + " dimensions, got " + vector.length);
         }
-        ensureReady();
+        if (!readable()) {
+            return List.of(); // nothing indexed yet
+        }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("collectionName", collection);
         request.put("data", List.of(vector));

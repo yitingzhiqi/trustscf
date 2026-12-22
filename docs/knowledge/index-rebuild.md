@@ -23,7 +23,7 @@ make index-status                       # 每一代索引的参数、进度、�
 make index-rebuild                      # 建新索引，等它建完，切过去
 make index-rebuild ARGS="--no-switch"   # 只建不切；之后不带参数再执行一次就会切换
 make index-rollback                     # 切回上一个索引
-make index-drop                         # 删掉备用索引，之后不能再回滚
+make index-drop                         # 删掉备用索引（约 2 分钟后真正删除），之后不能再回滚
 ```
 
 **重建会把每个文档的最新版本重新向量化，按千问的 token 计费。** 大批量重建前先估算用量。

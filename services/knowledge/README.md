@@ -185,7 +185,7 @@ stores, raise `IndexRules.VERSION`; `IndexRulesTest` fails until you do.
 | `TRUSTSCF_DASHSCOPE_API_KEY` | embedding model key (ADR-0014); without it versions wait as `PENDING` / `MODEL_NOT_CONFIGURED` |
 | `TRUSTSCF_ENV` | prefix of the index and collection names, default `dev` |
 | `trustscf.knowledge.search.*` | `candidates` (30), `rrf-k` (60), `default-top-k` (5), `max-top-k` (20), `max-query-chars` (500), `vector-timeout` (10s), `rerank.enabled` (true), `rerank.candidates` (20) |
-| `trustscf.knowledge.index.*` (chunk settings and dimensions apply from the next rebuild on) | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `chunking.lead-chars` (200, document opening attached to every chunk for retrieval, ADR-0019; 0 turns it off), `embedding.dimensions` (1024), `embedding.slice-size` (20), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (5m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m) |
+| `trustscf.knowledge.index.*` (chunk settings and dimensions apply from the next rebuild on) | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `chunking.lead-chars` (200, document opening attached to every chunk for retrieval, ADR-0019; 0 turns it off), `embedding.dimensions` (1024), `embedding.slice-size` (20), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (5m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m), `drop-grace` (2m, how long a dropped index stays for searches still using it) |
 
 Readiness checks the database only: a ledger outage leaves versions `PENDING`, an S3 outage fails single calls,
 and model, Milvus or Elasticsearch outages leave versions index `PENDING`.

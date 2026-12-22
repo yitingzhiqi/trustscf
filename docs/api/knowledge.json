@@ -632,7 +632,7 @@
       "delete" : {
         "tags" : [ "Index operations" ],
         "summary" : "Drop a standby generation",
-        "description" : "OPERATOR only. Deletes its Milvus collection and Elasticsearch index in the background; it can no longer be rolled back to.",
+        "description" : "OPERATOR only. Deletes its Milvus collection and Elasticsearch index in the background, after the searches still using it are over; it can no longer be rolled back to.",
         "operationId" : "dropStandbyGeneration",
         "parameters" : [ {
           "name" : "generation",
@@ -1124,6 +1124,10 @@
           },
           "droppedBy" : {
             "type" : "string"
+          },
+          "dropRequestedAt" : {
+            "type" : "string",
+            "format" : "date-time"
           },
           "droppedAt" : {
             "type" : "string",

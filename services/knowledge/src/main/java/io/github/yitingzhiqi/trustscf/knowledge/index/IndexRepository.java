@@ -154,14 +154,18 @@ public class IndexRepository {
                 .list();
     }
 
-    /** True while this indexer still holds the lease of a PENDING version. */
+    /**
+     * True while this indexer still holds the lease of a PENDING version. Locks the state row until the surrounding
+     * transaction ends: an expired lease cannot be claimed by another indexer between this check and publishing.
+     */
     public boolean holdsLease(int generation, long versionId, String token) {
-        return jdbc.sql("SELECT COUNT(*) FROM kn_index_state" + HELD)
+        return jdbc.sql("SELECT version_id FROM kn_index_state" + HELD + " FOR UPDATE")
                 .param("generation", generation)
                 .param("id", versionId)
                 .param("token", token)
-                .query(Integer.class)
-                .single() == 1;
+                .query(Long.class)
+                .optional()
+                .isPresent();
     }
 
     /** True when a version newer than {@code version} is INDEXED: then this version must not be searchable. */

@@ -74,6 +74,18 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         ready = true;
     }
 
+    /** For searches: false when the index does not exist. Like in Milvus, a search never creates it (ADR-0041). */
+    private boolean readable() {
+        return ready || send(() -> http.head().uri("/{index}", index).exchange((req, res) -> {
+            HttpStatusCode status = res.getStatusCode();
+            if (!status.is2xxSuccessful() && status.value() != 404) {
+                throw new IndexUnavailableException(ERROR, "Elasticsearch answered " + status + " for index " + index,
+                        null);
+            }
+            return status.is2xxSuccessful();
+        }));
+    }
+
     static Map<String, Object> createRequest() {
         Map<String, Object> cjkText = Map.of("type", "text", "analyzer", "cjk");
         Map<String, Object> properties = new LinkedHashMap<>();
@@ -196,7 +208,9 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
      */
     @Override
     public List<KeywordHit> searchKeywords(String query, int limit, SearchFilter filter) {
-        ensureReady();
+        if (!readable()) {
+            return List.of(); // nothing indexed yet
+        }
         List<Map<String, Object>> filters = new ArrayList<>();
         if (filter.docType() != null) {
             filters.add(term("doc_type", filter.docType().name()));
@@ -223,7 +237,9 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         if (chunkIds.isEmpty()) {
             return found;
         }
-        ensureReady();
+        if (!readable()) {
+            return found;
+        }
         var body = Map.of("ids", List.copyOf(chunkIds));
         JsonNode response = send(() -> http.post().uri("/{index}/_mget", index).body(body).retrieve()
                 .body(JsonNode.class));
@@ -260,7 +276,7 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         }
     }
 
-    private JsonNode send(java.util.function.Supplier<JsonNode> call) {
+    private <T> T send(java.util.function.Supplier<T> call) {
         try {
             return call.get();
         } catch (RestClientException e) {

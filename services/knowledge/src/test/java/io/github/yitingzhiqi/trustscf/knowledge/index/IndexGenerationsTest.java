@@ -36,7 +36,7 @@ class IndexGenerationsTest {
             new IndexProperties.Elasticsearch("http://es", "elastic", null, Duration.ofSeconds(1),
                     Duration.ofSeconds(1)),
             new IndexProperties.Dispatch(true, Duration.ofSeconds(2), 5, Duration.ofMinutes(5), Duration.ofSeconds(2),
-                    Duration.ofMinutes(5)));
+                    Duration.ofMinutes(5)), Duration.ofMinutes(2));
     private static final IndexSpec CONFIGURED = new IndexSpec(IndexRules.VERSION, 1024, 500, 80, 200);
     private static final IndexSpec OLD = new IndexSpec(IndexRules.VERSION, 1024, 400, 80, 200);
 
@@ -49,7 +49,8 @@ class IndexGenerationsTest {
             Clock.fixed(NOW, ZoneOffset.UTC), TransactionOperations.withoutTransaction());
 
     private static IndexGeneration generation(int id, GenerationStatus status, IndexSpec spec) {
-        return new IndexGeneration(id, status, spec, "c" + id, "i" + id, "ops-1", NOW, null, null, null, null);
+        return new IndexGeneration(id, status, spec, "c" + id, "i" + id, "ops-1", NOW, null, null, null, NOW.minusSeconds(120),
+                null);
     }
 
     private void existing(IndexGeneration... all) {
@@ -99,7 +100,8 @@ class IndexGenerationsTest {
 
         assertThat(rebuild.outcome()).isEqualTo(Outcome.STARTED);
         assertThat(rebuild.generation()).isEqualTo(new IndexGeneration(3, GenerationStatus.STANDBY, CONFIGURED,
-                "dev_trustscf_kn_chunks_1024_g3", "dev-trustscf-kn-chunks-g3", "ops-1", NOW, null, null, null, null));
+                "dev_trustscf_kn_chunks_1024_g3", "dev-trustscf-kn-chunks-g3", "ops-1", NOW, null, null, null, null,
+                null));
         verify(repository).insert(rebuild.generation());
         verify(repository, never()).activate(anyInt(), anyString(), any());
     }
@@ -131,7 +133,7 @@ class IndexGenerationsTest {
 
         refused(() -> generations.rebuild("ops-1"), KnowledgeErrorCode.INDEX_STANDBY_EXISTS);
         verify(repository, never()).insert(any());
-        verify(repository, never()).markDropping(anyInt(), any());
+        verify(repository, never()).markDropping(anyInt(), any(), any());
     }
 
     @Test
@@ -168,7 +170,7 @@ class IndexGenerationsTest {
 
         refused(() -> generations.drop(2, "ops-1"), KnowledgeErrorCode.INDEX_GENERATION_STATE);
         generations.drop(1, "ops-1");
-        verify(repository).markDropping(1, "ops-1");
+        verify(repository).markDropping(1, "ops-1", NOW);
     }
 
     @Test
@@ -184,6 +186,18 @@ class IndexGenerationsTest {
         verify(elasticsearch).drop();
         verify(index).deleteGeneration(1);
         verify(repository).markDropped(1, NOW);
+    }
+
+    @Test
+    void theStoresStayForTheSearchesThatStartedBeforeTheSwitch() {
+        var justRequested = new IndexGeneration(1, GenerationStatus.DROPPING, OLD, "c1", "i1", "ops-1", NOW, null, null,
+                "ops-1", NOW.minusSeconds(119), null);
+        existing(justRequested, generation(2, GenerationStatus.ACTIVE, OLD));
+
+        generations.finishDrops();
+
+        verifyNoInteractions(milvus, elasticsearch);
+        verify(repository, never()).markDropped(anyInt(), any());
     }
 
     @Test

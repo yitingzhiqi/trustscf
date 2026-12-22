@@ -1,19 +1,29 @@
 package io.github.yitingzhiqi.trustscf.knowledge;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException;
+import io.github.yitingzhiqi.trustscf.knowledge.index.GenerationStatus;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGeneration;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexProperties;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexRepository;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStores;
+import io.github.yitingzhiqi.trustscf.knowledge.search.SearchFilter;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +32,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.client.RestClient;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -54,6 +65,12 @@ class IndexRebuildIT extends ContainersIT {
 
     @Autowired
     IndexRepository index;
+
+    @Autowired
+    IndexStores stores;
+
+    @Autowired
+    TransactionOperations transactions;
 
     @Autowired
     JdbcClient jdbc;
@@ -90,6 +107,7 @@ class IndexRebuildIT extends ContainersIT {
 
     @AfterEach
     void backToGenerationOneAlone() {
+        model.holdEmbeddings(null);
         model.fail(null);
         for (JsonNode g : status().path("generations")) {
             if (g.path("index").path("generation").asInt() == 1) {
@@ -328,9 +346,77 @@ class IndexRebuildIT extends ContainersIT {
         await().atMost(WAIT).until(() -> index.find(next, docId, 1).orElseThrow().attempts() > 0);
         long versionId = index.find(next, docId, 1).orElseThrow().versionId();
 
-        jdbc.sql("UPDATE kn_index_generation SET status = 'DROPPING' WHERE id = :id").param("id", next).update();
+        jdbc.sql("UPDATE kn_index_generation SET status = 'DROPPING', drop_requested_at = :now WHERE id = :id")
+                .param("id", next).param("now", Timestamp.from(Instant.now())).update();
 
         Instant later = Instant.now().plusSeconds(60);
         assertThat(index.claim(next, versionId, later, later.plusSeconds(60), "token")).isFalse();
+    }
+
+    @Test
+    void aSearchThatStartedBeforeTheSwitchFinishesOnTheIndexBeingDropped() throws Exception {
+        post(docId, contract(8600));
+        awaitIndexed(1, docId, 1);
+        int next = startRebuild();
+        await().atMost(WAIT).until(() -> behind(next) == 0);
+        activate(next);
+        String collection = generation(next).path("index").path("vectorCollection").asString();
+        String keywordIndex = generation(next).path("index").path("keywordIndex").asString();
+
+        // The search has read "next is active" and waits for its query vector while next is switched off and dropped.
+        var gate = new CountDownLatch(1);
+        int calls = model.embedCalls();
+        model.holdEmbeddings(gate);
+        var search = CompletableFuture.supplyAsync(this::hitIds);
+        await().atMost(WAIT).until(() -> model.embedCalls() > calls);
+        activate(1);
+        assertThat(call(HttpMethod.DELETE, "/generations/" + next).getStatusCode().value()).isEqualTo(200);
+        gate.countDown();
+
+        assertThat(search.get(30, TimeUnit.SECONDS)).containsExactly(docId + ":v1:0");
+        await().atMost(WAIT).until(() -> generation(next).path("index").path("status").asString().equals("DROPPED"));
+        assertThat(collectionExists(collection)).isFalse();
+        assertThat(indexExists(keywordIndex)).isFalse();
+    }
+
+    @Test
+    void searchingAnIndexThatDoesNotExistFindsNothingAndDoesNotCreateIt() {
+        var gone = new IndexGeneration(99, GenerationStatus.DROPPED, generations.configured(), "it_gone", "it-gone",
+                "ops-1", Instant.now(), null, null, null, null, null);
+        IndexStores.Pair pair = stores.of(gone);
+
+        assertThat(pair.milvus().searchVectors(FakeModelClient.vector("温度", 1024), 5, SearchFilter.NONE)).isEmpty();
+        assertThat(pair.elasticsearch().searchKeywords("温度", 5, SearchFilter.NONE)).isEmpty();
+        assertThat(pair.elasticsearch().fetch(List.of("x:v1:0"))).isEmpty();
+
+        assertThat(collectionExists("it_gone")).isFalse();
+        assertThat(indexExists("it-gone")).isFalse();
+    }
+
+    @Test
+    void anExpiredLeaseCannotBeTakenOverWhileItsHolderPublishes() {
+        post(docId, contract(8600));
+        awaitIndexed(1, docId, 1);
+        long versionId = index.find(1, docId, 1).orElseThrow().versionId();
+        // Held by "first" until in an hour, so the background indexer leaves it alone; the rival looks at it later.
+        Instant expiry = Instant.now().plusSeconds(3600);
+        jdbc.sql("UPDATE kn_index_state SET status = 'PENDING', lease = 'first', next_at = :at"
+                        + " WHERE generation_id = 1 AND version_id = :id")
+                .param("at", Timestamp.from(expiry)).param("id", versionId).update();
+        Instant later = expiry.plusSeconds(60);
+
+        CompletableFuture<Boolean> rival = transactions.execute(status -> {
+            index.lockDocument(docId);
+            assertThat(index.holdsLease(1, versionId, "first")).isTrue();
+            var claim = CompletableFuture.supplyAsync(
+                    () -> index.claim(1, versionId, later, later.plusSeconds(60), "second"));
+            assertThatThrownBy(() -> claim.get(2, TimeUnit.SECONDS)).as("waits for the publication")
+                    .isInstanceOf(TimeoutException.class);
+            index.markIndexed(1, versionId, "first", 2, 1, Instant.now());
+            return claim;
+        });
+
+        assertThat(rival.join()).isFalse();
+        assertThat(statusIn(1, docId, 1)).isEqualTo("INDEXED");
     }
 }

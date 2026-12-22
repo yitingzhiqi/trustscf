@@ -51,7 +51,7 @@ class IndexOperationsControllerTest {
 
     private static IndexGeneration generation(int id, GenerationStatus status) {
         return new IndexGeneration(id, status, SPEC, "c" + id, "i" + id, "ops-1", Instant.EPOCH, null, null, null,
-                null);
+                null, null);
     }
 
     @Test

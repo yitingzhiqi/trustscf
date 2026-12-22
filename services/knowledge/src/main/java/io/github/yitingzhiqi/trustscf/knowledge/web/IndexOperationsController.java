@@ -40,11 +40,12 @@ class IndexOperationsController {
 
     record GenerationView(int generation, GenerationStatus status, IndexSpec spec, String vectorCollection,
             String keywordIndex, String createdBy, Instant createdAt, String activatedBy, Instant activatedAt,
-            String droppedBy, Instant droppedAt) {
+            String droppedBy, Instant dropRequestedAt, Instant droppedAt) {
 
         static GenerationView of(IndexGeneration g) {
             return new GenerationView(g.id(), g.status(), g.spec(), g.vectorCollection(), g.keywordIndex(),
-                    g.createdBy(), g.createdAt(), g.activatedBy(), g.activatedAt(), g.droppedBy(), g.droppedAt());
+                    g.createdBy(), g.createdAt(), g.activatedBy(), g.activatedAt(), g.droppedBy(), g.dropRequestedAt(),
+                    g.droppedAt());
         }
     }
 
@@ -104,8 +105,8 @@ class IndexOperationsController {
     }
 
     @Operation(summary = "Drop a standby generation",
-            description = "OPERATOR only. Deletes its Milvus collection and Elasticsearch index in the background; "
-                    + "it can no longer be rolled back to.")
+            description = "OPERATOR only. Deletes its Milvus collection and Elasticsearch index in the background, "
+                    + "after the searches still using it are over; it can no longer be rolled back to.")
     @ApiResponse(responseCode = "200", description = "The generation, DROPPING or already DROPPED")
     @ApiResponse(responseCode = "403", description = "The caller is not an operator")
     @ApiResponse(responseCode = "404", description = "No such generation")

@@ -8,7 +8,8 @@
 --   ACTIVE    answers searches; exactly one (uk_kn_index_generation_active)
 --   STANDBY   kept complete by the indexer but not searched: a rebuild in progress, or the previous index
 --             waiting for a rollback
---   DROPPING  no longer written; its collection and index are deleted once no indexer holds a lease on it
+--   DROPPING  no longer written; its collection and index are deleted once no indexer holds a
+--             lease on it and the searches that started before the switch are over
 --   DROPPED   its collection and index are gone
 -- rules_version: IndexRules.VERSION at creation; 0 for an index that predates this table (rules unknown).
 CREATE TABLE kn_index_generation (
@@ -26,6 +27,7 @@ CREATE TABLE kn_index_generation (
     activated_by      VARCHAR(64)  NULL,
     activated_at      DATETIME(6)  NULL,
     dropped_by        VARCHAR(64)  NULL,
+    drop_requested_at DATETIME(6)  NULL,
     dropped_at        DATETIME(6)  NULL,
     active_marker     TINYINT GENERATED ALWAYS AS (IF(status = 'ACTIVE', 1, NULL)) VIRTUAL,
     PRIMARY KEY (id),

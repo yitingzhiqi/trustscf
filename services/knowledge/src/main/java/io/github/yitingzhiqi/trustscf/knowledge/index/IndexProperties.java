@@ -11,11 +11,13 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param env environment prefix of the index and collection names ({@code TRUSTSCF_ENV}), so that development
  *            and CI can share one Elasticsearch and one Milvus without touching each other's data
+ * @param dropGrace how long the stores of a dropped generation stay after the request (ADR-0041); must be longer than
+ *                  a search uses the stores, which the store read timeouts and the vector timeout bound
  */
 @ConfigurationProperties("trustscf.knowledge.index")
 public record IndexProperties(@DefaultValue("dev") String env, @DefaultValue Chunking chunking,
         @DefaultValue Embedding embedding, @DefaultValue Milvus milvus, @DefaultValue Elasticsearch elasticsearch,
-        @DefaultValue Dispatch dispatch) {
+        @DefaultValue Dispatch dispatch, @DefaultValue("2m") Duration dropGrace) {
 
     /**
      * Elasticsearch index of the first generation: {@code <env>-trustscf-kn-chunks}. Later generations append
