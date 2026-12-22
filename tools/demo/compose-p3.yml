@@ -32,6 +32,8 @@ services:
       MYSQL_RECONCILE_PASSWORD: ${DEMO_MYSQL_RECONCILE_PASSWORD:?}
       MYSQL_KNOWLEDGE_PASSWORD: ${DEMO_MYSQL_KNOWLEDGE_PASSWORD:?}
       MYSQL_RISK_AGENT_PASSWORD: ${DEMO_MYSQL_RISK_AGENT_PASSWORD:?}
+      # Only the web demo runs llm-gateway (T621); without a password no account is created.
+      MYSQL_LLM_GATEWAY_PASSWORD: ${DEMO_MYSQL_LLM_GATEWAY_PASSWORD:-}
     command: ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF"]
     ports: ["127.0.0.1:33306:3306"]
     volumes:

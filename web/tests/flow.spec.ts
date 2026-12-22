@@ -61,6 +61,7 @@ describe('helpers', () => {
 
   it('maps roles to a demo persona', () => {
     expect(personaOf(['FUNDER'])).toBe('FUNDER')
+    expect(personaOf(['OPERATOR'])).toBe('OPERATOR')
     expect(personaOf(['RISK_AGENT'])).toBeNull()
   })
 

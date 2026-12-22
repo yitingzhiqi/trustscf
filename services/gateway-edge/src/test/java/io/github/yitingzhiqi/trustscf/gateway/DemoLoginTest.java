@@ -67,7 +67,8 @@ class DemoLoginTest {
         }
         for (var e : List.of(new Expected("BUYER", "BUYER-0001", "BUYER"),
                 new Expected("SUPPLIER", "SUPPLIER-0001", "SUPPLIER"),
-                new Expected("FUNDER", "FUNDER-0001", "FUNDER"))) {
+                new Expected("FUNDER", "FUNDER-0001", "FUNDER"),
+                new Expected("OPERATOR", "OPERATOR-0001", "OPERATOR"))) {
             var response = client.post(DemoLoginConfig.PATH, "application/json", "{\"persona\":\"" + e.persona() + "\"}");
             assertThat(response.statusCode()).isEqualTo(200);
             assertThat(response.body()).contains("\"tokenType\":\"Bearer\"", "\"expiresIn\":900",

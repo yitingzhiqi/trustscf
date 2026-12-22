@@ -2,7 +2,7 @@
   "openapi" : "3.1.0",
   "info" : {
     "title" : "LLM Gateway: one entry to all model vendors",
-    "description" : "OpenAI-compatible endpoints in front of Qwen, DeepSeek and OpenAI, with fallback, circuit breaking,\nper-caller limits, exact-match cache, redaction of personal data and billing.\n\nInternal: other services call it, browsers and gateway-edge do not. Streaming is not supported.\nA vendor error that ends the request keeps the vendor's status and body.",
+    "description" : "OpenAI-compatible endpoints in front of Qwen, DeepSeek and OpenAI, with fallback, circuit breaking,\nper-caller limits, exact-match cache, redaction of personal data and billing.\n\n`/v1` is internal: other services call it, browsers and gateway-edge do not. Only the operator\nreports under `/api/llm-gateway/ops` go through gateway-edge. Streaming is not supported.\nA vendor error that ends the request keeps the vendor's status and body.",
     "version" : "0.1.0"
   },
   "servers" : [ {
@@ -16,10 +16,189 @@
     "name" : "Models",
     "description" : "`model` is always `<provider>/<model>`, for example `qwen/qwen-plus`"
   }, {
+    "name" : "Operations",
+    "description" : "OPERATOR only, through gateway-edge: usage and cache reports"
+  }, {
     "name" : "Usage",
     "description" : "Tokens and cost"
   } ],
   "paths" : {
+    "/api/llm-gateway/ops/cache" : {
+      "get" : {
+        "tags" : [ "Operations" ],
+        "summary" : "Get cache results per caller and model",
+        "description" : "OPERATOR only. At most 31 days, both ends included. Models are the requested ones, because a request that failed was served by none.",
+        "operationId" : "getCacheResultsPerCallerAndModel",
+        "parameters" : [ {
+          "name" : "from",
+          "in" : "query",
+          "description" : "First day, UTC",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "example" : "2026-12-01"
+        }, {
+          "name" : "to",
+          "in" : "query",
+          "description" : "Last day, UTC",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "example" : "2026-12-07"
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Requests by what the exact-match cache did with them",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CacheResponse"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Missing, malformed or too long date range",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "Billing is disabled",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        } ],
+        "servers" : [ {
+          "url" : "http://localhost:8080",
+          "description" : "gateway-edge"
+        } ]
+      }
+    },
+    "/api/llm-gateway/ops/usage" : {
+      "get" : {
+        "tags" : [ "Operations" ],
+        "summary" : "Get usage and cost of all callers per day",
+        "description" : "OPERATOR only. At most 31 days, both ends included. Amounts are strings; null when unknown.",
+        "operationId" : "getUsageAndCostOfAllCallersPerDay",
+        "parameters" : [ {
+          "name" : "from",
+          "in" : "query",
+          "description" : "First day, UTC",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "example" : "2026-12-01"
+        }, {
+          "name" : "to",
+          "in" : "query",
+          "description" : "Last day, UTC",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "example" : "2026-12-07"
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Usage per day, caller and model, and totals per currency",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/UsageResponse"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Missing, malformed or too long date range",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "Billing is disabled",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        } ],
+        "servers" : [ {
+          "url" : "http://localhost:8080",
+          "description" : "gateway-edge"
+        } ]
+      }
+    },
     "/v1/chat/completions" : {
       "post" : {
         "tags" : [ "Models" ],
@@ -524,6 +703,79 @@
   },
   "components" : {
     "schemas" : {
+      "CacheItem" : {
+        "type" : "object",
+        "properties" : {
+          "callerId" : {
+            "type" : "string"
+          },
+          "endpoint" : {
+            "type" : "string"
+          },
+          "provider" : {
+            "type" : "string"
+          },
+          "model" : {
+            "type" : "string"
+          },
+          "requests" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "hits" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "misses" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Looked up and not found, answers too large to keep included"
+          },
+          "skipped" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Not cacheable, for example a non-zero temperature"
+          },
+          "bypassed" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "The caller sent Cache-Control: no-cache or no-store"
+          },
+          "unavailable" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Redis did not answer"
+          },
+          "disabled" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "The cache was switched off"
+          },
+          "savedTokens" : {
+            "type" : "integer",
+            "description" : "Tokens of the hits, which no vendor was paid for"
+          }
+        }
+      },
+      "CacheResponse" : {
+        "type" : "object",
+        "properties" : {
+          "from" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "to" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CacheItem"
+            }
+          }
+        }
+      },
       "ChatChoice" : {
         "type" : "object",
         "properties" : {
@@ -683,6 +935,54 @@
               "code" : {
                 "type" : "string",
                 "description" : "For example invalid_model"
+              }
+            }
+          }
+        }
+      },
+      "Problem" : {
+        "type" : "object",
+        "description" : "RFC 9457 problem. Branch on `code`, not on `detail`.",
+        "properties" : {
+          "type" : {
+            "type" : "string",
+            "description" : "urn:trustscf:error: plus the code"
+          },
+          "title" : {
+            "type" : "string",
+            "description" : "Name of the HTTP status"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "detail" : {
+            "type" : "string"
+          },
+          "instance" : {
+            "type" : "string",
+            "description" : "Request path"
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "Stable, for example COMMON.FORBIDDEN"
+          },
+          "requestId" : {
+            "type" : "string",
+            "description" : "Quote this when reporting a problem"
+          },
+          "errors" : {
+            "type" : "array",
+            "description" : "Rejected fields, on validation errors only",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "field" : {
+                  "type" : "string"
+                },
+                "message" : {
+                  "type" : "string"
+                }
               }
             }
           }
@@ -869,6 +1169,12 @@
         "description" : "Name of the calling service, `[A-Za-z0-9:._-]{1,64}`. Limits, cache and billing are kept per caller. Not a secret: the network is the boundary.",
         "name" : "X-Caller-Id",
         "in" : "header"
+      },
+      "bearerAuth" : {
+        "type" : "http",
+        "description" : "JWT checked by gateway-edge. The roles claim (BUYER, SUPPLIER, FUNDER, RISK_AGENT) decides what the caller may do.",
+        "scheme" : "bearer",
+        "bearerFormat" : "JWT"
       }
     }
   }

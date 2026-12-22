@@ -57,7 +57,10 @@ public enum ApiStyle {
         }
     },
 
-    /** The LLM gateway: service-to-service, caller id header, OpenAI-style error objects. */
+    /**
+     * The LLM gateway: service-to-service, caller id header, OpenAI-style error objects. Its {@code /api/**} paths go
+     * through gateway-edge like any other service's (T621), so those are documented as {@link #PUBLIC}.
+     */
     LLM_GATEWAY("http://llm-gateway:8080", "Inside the platform network only", "callerId", "GatewayError",
             "application/json") {
         @Override
@@ -108,15 +111,28 @@ public enum ApiStyle {
                 .components(new Components().addSecuritySchemes(securityName, securityScheme()));
     }
 
+    /** The style of one path; only {@link #LLM_GATEWAY} mixes two. */
+    private ApiStyle of(String path) {
+        return this == LLM_GATEWAY && path.startsWith("/api/") ? PUBLIC : this;
+    }
+
     void complete(OpenAPI document) {
         document.getComponents().addSchemas(errorName, errorSchema());
+        document.getPaths().keySet().stream().map(this::of).filter(style -> style != this).distinct().forEach(style ->
+                document.getComponents().addSchemas(style.errorName, style.errorSchema())
+                        .addSecuritySchemes(style.securityName, style.securityScheme()));
         if (document.getTags() != null) {
             document.setTags(document.getTags().stream().sorted(Comparator.comparing(Tag::getName)).toList());
         }
         var operationIds = new HashSet<String>();
         document.getPaths().forEach((path, item) -> item.readOperationsMap().forEach((method, operation) -> {
             String name = method + " " + path;
-            complete(name, operation);
+            ApiStyle style = of(path);
+            style.complete(name, operation);
+            if (style != this) {
+                operation.setSecurity(List.of(new SecurityRequirement().addList(style.securityName)));
+                operation.setServers(List.of(new Server().url(style.serverUrl).description(style.serverDescription)));
+            }
             assertThat(operationIds.add(operation.getOperationId()))
                     .as("%s: another operation has the summary \"%s\"", name, operation.getSummary()).isTrue();
         }));

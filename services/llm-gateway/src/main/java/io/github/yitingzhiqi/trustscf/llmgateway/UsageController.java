@@ -66,7 +66,12 @@ final class UsageController {
             throw invalidRange();
         }
         String callerFilter = admin ? filter : caller;
-        List<UsageStore.Summary> groups = store.orElseThrow().summarize(from, to, callerFilter);
+        return report(store.orElseThrow(), from, to, callerFilter);
+    }
+
+    /** @param callerFilter one caller, or null for everyone */
+    static UsageResponse report(UsageStore store, LocalDate from, LocalDate to, String callerFilter) {
+        List<UsageStore.Summary> groups = store.summarize(from, to, callerFilter);
         Map<String, Amounts> totals = new TreeMap<>();
         for (var group : groups) {
             if (group.currency() != null) {

@@ -4,7 +4,7 @@ import { readEvents, type ServerEvent } from './events'
 import type { DemoTokenResponse } from '../stores/session'
 
 /** Personas offered by gateway-edge's demo login (ADR-0010, T601). */
-export type Persona = 'BUYER' | 'SUPPLIER' | 'FUNDER'
+export type Persona = 'BUYER' | 'SUPPLIER' | 'FUNDER' | 'OPERATOR'
 
 export const DEMO_LOGIN_PATH = '/auth/demo/token'
 

@@ -44,6 +44,7 @@ class GatewayEdgeTest {
     static final StubUpstream LEDGER = new StubUpstream("ledger");
     static final StubUpstream IOT = new StubUpstream("iot-ingest");
     static final EventStreamUpstream KNOWLEDGE = new EventStreamUpstream();
+    static final StubUpstream LLM = new StubUpstream("llm-gateway");
     /** Nothing listens here: the route's upstream is down. */
     static final String DOWN_UPSTREAM = deadAddress();
 
@@ -65,6 +66,7 @@ class GatewayEdgeTest {
         registry.add("trustscf.gateway.routes.ledger.uri", LEDGER::uri);
         registry.add("trustscf.gateway.routes.iot-ingest.uri", IOT::uri);
         registry.add("trustscf.gateway.routes.knowledge.uri", KNOWLEDGE::uri);
+        registry.add("trustscf.gateway.routes.llm-gateway.uri", LLM::uri);
         registry.add("trustscf.gateway.routes.down.path", () -> "/api/down/**");
         registry.add("trustscf.gateway.routes.down.uri", () -> DOWN_UPSTREAM);
         registry.add("trustscf.gateway.routes.nohost.path", () -> "/api/nohost/**");
@@ -86,6 +88,7 @@ class GatewayEdgeTest {
         LEDGER.close();
         IOT.close();
         KNOWLEDGE.close();
+        LLM.close();
     }
 
     @LocalServerPort
@@ -137,6 +140,25 @@ class GatewayEdgeTest {
             assertThat(lines.readLine()).isEmpty();
             assertThat(lines.readLine()).isEqualTo("data: second");
         }
+    }
+
+    @Test
+    void llmGatewayRouteOnlyForwardsReadsOfTheOperatorReports() throws Exception {
+        // T621: the admin page reads usage; the model endpoints spend money and must stay internal.
+        var token = TestTokens.valid("partner-a");
+        assertThat(client.getAs(token, "/api/llm-gateway/ops/usage?from=2026-12-01&to=2026-12-02").body())
+                .contains("\"service\":\"llm-gateway\"", "\"caller\":\"partner-a\"",
+                        "\"path\":\"/api/llm-gateway/ops/usage?from=2026-12-01&to=2026-12-02\"");
+        var before = LLM.hits();
+        assertThat(client.sendAs(token, "POST", "/api/llm-gateway/ops/usage").statusCode()).isEqualTo(404);
+        for (var path : List.of("/api/llm-gateway/v1/usage", "/api/llm-gateway/ops/../../../v1/usage",
+                "/api/llm-gateway/ops/%2e%2e/%2e%2e/%2e%2e/v1/usage")) {
+            assertThat(client.getAs(token, path).statusCode()).as(path).isGreaterThanOrEqualTo(400);
+        }
+        for (var path : List.of("/v1/usage", "/v1/chat/completions")) {
+            assertThat(client.getAs(token, path).statusCode()).as(path).isEqualTo(403);
+        }
+        assertThat(LLM.hits()).isEqualTo(before);
     }
 
     @Test
