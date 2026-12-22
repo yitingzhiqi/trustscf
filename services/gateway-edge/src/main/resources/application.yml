@@ -80,6 +80,10 @@ management:
       probes:
         enabled: true
         add-additional-paths: true
+  observations:
+    enable:
+      # One span per security filter chain step would bury the route in every trace (T614).
+      spring.security: false
   health:
     # The rate limiter fails open when Redis is down (ADR-010), so Redis must not take the only
     # public entry point out of rotation. Redis is monitored on its own.

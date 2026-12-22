@@ -1,0 +1,34 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "POST",
+    "urlPath": "/qwen/chat/completions",
+    "bodyPatterns": [{"matchesJsonPath": "$.tools[?(@.function.name == 'getReceivable')]"}]
+  },
+  "response": {
+    "status": 200,
+    "fixedDelayMilliseconds": 300,
+    "headers": {"Content-Type": "application/json"},
+    "jsonBody": {
+      "id": "trace-tools",
+      "object": "chat.completion",
+      "created": 1766361600,
+      "model": "obs-model",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {"id": "call_1", "type": "function", "function": {"name": "getReceivable", "arguments": "{\"receivableId\":\"42\"}"}},
+              {"id": "call_2", "type": "function", "function": {"name": "getOrder", "arguments": "{\"orderId\":\"41\"}"}}
+            ]
+          },
+          "finish_reason": "tool_calls"
+        }
+      ],
+      "usage": {"prompt_tokens": 60, "completion_tokens": 20, "total_tokens": 80}
+    }
+  }
+}

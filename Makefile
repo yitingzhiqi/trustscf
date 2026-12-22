@@ -99,10 +99,13 @@ demo-p4-down: ## Stop what KEEP=1 make demo-p4 left running and delete its conta
 	tools/demo/run-p4-demo.sh down
 
 # T502 observability drill with synthetic upstreams. Use a temporary cloud session or remote host.
-.PHONY: obs-drill obs-down
+.PHONY: obs-drill trace-demo obs-down
 
 obs-drill: ## Run the gateway upstream failure drill and remove the observability stack
 	MVN=$(MVN) tools/observability/run-obs.sh drill
+
+trace-demo: ## Trace one Agent request through gateway-edge, risk-agent and llm-gateway into Jaeger (T614)
+	MVN=$(MVN) tools/observability/run-obs.sh trace
 
 obs-down: ## Remove observability containers, volumes and network after KEEP=1
 	tools/observability/run-obs.sh down

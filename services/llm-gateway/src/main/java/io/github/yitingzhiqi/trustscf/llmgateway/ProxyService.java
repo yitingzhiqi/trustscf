@@ -5,6 +5,8 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -40,6 +42,7 @@ final class ProxyService {
     private final ChatRoutes routes;
     private final CircuitBreakerRegistry breakers;
     private final UpstreamMetrics metrics;
+    private final Tracer tracer;
     private final String retryAfter;
 
     @Autowired(required = false)
@@ -49,7 +52,13 @@ final class ProxyService {
 
     @Autowired(required = false)
     ProxyService(GatewayProperties properties, MeterRegistry meters) {
+        this(properties, meters, Tracer.NOOP);
+    }
+
+    @Autowired(required = false)
+    ProxyService(GatewayProperties properties, MeterRegistry meters, Tracer tracer) {
         this.properties = properties;
+        this.tracer = tracer;
         this.routes = new ChatRoutes(properties);
         this.metrics = new UpstreamMetrics(meters, routes);
         var settings = properties.circuitBreaker();
@@ -104,7 +113,7 @@ final class ProxyService {
         ModelTarget target = targets.next();
         while (true) {
             long started = System.nanoTime();
-            Attempt current = attempt(endpoint, target, requested, body, json);
+            Attempt current = traced(endpoint, target, requested, body, json);
             long elapsed = System.nanoTime() - started;
             ModelTarget fallback = current.fallbackReason() != null && targets.hasNext() ? targets.next() : null;
             if (current.sent() || isCircuitOpen(current)) {
@@ -133,16 +142,21 @@ final class ProxyService {
         return attempt.error() != null && "circuit_open".equals(attempt.error().code());
     }
 
-    private void recordAttempt(String caller, String endpoint, Attempt attempt, ModelTarget fallback,
-            int attemptNumber, long elapsed) {
-        ModelTarget target = attempt.target();
-        String endpointName = switch (endpoint) {
+    /** The bounded name metrics, logs and spans use for the vendor API of this attempt. */
+    private String endpointName(String endpoint, ModelTarget target) {
+        return switch (endpoint) {
             case ChatRoutes.CHAT -> target.provider().equals("openai")
                     && GatewayProperties.RESPONSES.equals(properties.openai().chatApi()) ? "responses" : "chat";
             case "/embeddings" -> "embeddings";
             case "/reranks" -> "rerank";
             default -> "other";
         };
+    }
+
+    private void recordAttempt(String caller, String endpoint, Attempt attempt, ModelTarget fallback,
+            int attemptNumber, long elapsed) {
+        ModelTarget target = attempt.target();
+        String endpointName = endpointName(endpoint, target);
         var outcome = UpstreamMetrics.Outcome.of(attempt);
         metrics.record(target.provider(), endpointName, outcome, elapsed);
         if (outcome != UpstreamMetrics.Outcome.SUCCESS) {
@@ -158,6 +172,41 @@ final class ProxyService {
                 failure.addKeyValue("fallbackTo", fallback.provider());
             }
             failure.log("LLM gateway upstream attempt failed");
+        }
+    }
+
+    /**
+     * One span per attempt, so a trace shows which vendor failed and which one answered. Spans rather than an
+     * observation: {@link UpstreamMetrics} already counts and times attempts. The vendor does not get a
+     * {@code traceparent}; prompts and answers never go into a span (ADR-0038).
+     */
+    private Attempt traced(String endpoint, ModelTarget target, ModelTarget requested, ObjectNode body,
+            JsonMapper json) {
+        Span span = tracer.spanBuilder().name("upstream " + target.provider()).kind(Span.Kind.CLIENT)
+                .tag("gen_ai.provider.name", target.provider())
+                .tag("gen_ai.request.model", target.model())
+                .tag("llm.gateway.endpoint", endpointName(endpoint, target))
+                .start();
+        try {
+            Attempt attempt = attempt(endpoint, target, requested, body, json);
+            span.tag("llm.gateway.outcome", attempt.sent() || isCircuitOpen(attempt)
+                    ? UpstreamMetrics.Outcome.of(attempt).tag() : attempt.error().code());
+            if (attempt.reply() != null) {
+                span.tag("http.response.status_code", attempt.reply().status());
+            }
+            if (attempt.error() != null || attempt.reply().status() >= 400) {
+                span.error(new UpstreamAttemptFailed());
+            }
+            return attempt;
+        } finally {
+            span.end();
+        }
+    }
+
+    /** Marks a span as failed; the tags say why. */
+    private static final class UpstreamAttemptFailed extends RuntimeException {
+        UpstreamAttemptFailed() {
+            super(null, null, false, false);
         }
     }
 

@@ -1,5 +1,6 @@
 package io.github.yitingzhiqi.trustscf.common.ai;
 
+import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -10,6 +11,7 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
+import org.springframework.ai.openai.http.okhttp.OpenAiHttpClientBuilderCustomizer;
 
 /**
  * Builds a {@link DefaultModelClient} from properties and keys, without Spring (the
@@ -54,13 +56,21 @@ public final class ModelClients {
     /** In direct mode, adds a DeepSeek chat backend when its key is present. */
     public static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey,
             String openAiApiKey, String deepSeekApiKey) {
-        if (props.getGateway().isEnabled()) {
-            return createViaGateway(props, props.getGateway().getBaseUrl(), props.getGateway().getCallerId());
-        }
-        return create(props, qwenApiKey, claudeApiKey, openAiApiKey, deepSeekApiKey, null);
+        return create(props, qwenApiKey, claudeApiKey, openAiApiKey, deepSeekApiKey, ObservationRegistry.NOOP);
     }
 
-    static DefaultModelClient createViaGateway(ModelClientProperties props, String baseUrl, String callerId) {
+    /** As above, and reports chat calls and tool executions to {@code observations} (ADR-0038). */
+    static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey,
+            String openAiApiKey, String deepSeekApiKey, ObservationRegistry observations) {
+        if (props.getGateway().isEnabled()) {
+            return createViaGateway(props, props.getGateway().getBaseUrl(), props.getGateway().getCallerId(),
+                    observations);
+        }
+        return create(props, qwenApiKey, claudeApiKey, openAiApiKey, deepSeekApiKey, null, observations);
+    }
+
+    static DefaultModelClient createViaGateway(ModelClientProperties props, String baseUrl, String callerId,
+            ObservationRegistry observations) {
         if (!hasText(baseUrl)) {
             throw new IllegalArgumentException("trustscf.ai.gateway.base-url is required in gateway mode");
         }
@@ -68,16 +78,17 @@ public final class ModelClients {
             throw new IllegalArgumentException("trustscf.ai.gateway.caller-id must match [A-Za-z0-9:._-]{1,64}");
         }
         String url = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        return create(props, GATEWAY_KEY, null, GATEWAY_KEY, GATEWAY_KEY, new Gateway(url + "/v1", callerId));
+        return create(props, GATEWAY_KEY, null, GATEWAY_KEY, GATEWAY_KEY, new Gateway(url + "/v1", callerId),
+                observations);
     }
 
     private static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey,
-            String openAiApiKey, String deepSeekApiKey, Gateway gateway) {
+            String openAiApiKey, String deepSeekApiKey, Gateway gateway, ObservationRegistry observations) {
         List<ChatBackend> chat = new ArrayList<>();
         EmbeddingBackend embedding = null;
         RerankBackend rerank = null;
         if (hasText(qwenApiKey)) {
-            chat.add(qwenChat(props, qwenApiKey, gateway));
+            chat.add(qwenChat(props, qwenApiKey, gateway, observations));
             embedding = qwenEmbedding(props, qwenApiKey, gateway);
             ModelClientProperties.Qwen qwen = props.getQwen();
             String rerankUrl = gateway == null ? qwen.getRerankBaseUrl() : gateway.url();
@@ -85,13 +96,13 @@ public final class ModelClients {
                     qwen.getRerankTimeout(), gateway == null ? null : gateway.callerId());
         }
         if (hasText(claudeApiKey)) {
-            chat.add(claudeChat(props, claudeApiKey));
+            chat.add(claudeChat(props, claudeApiKey, observations));
         }
         if (hasText(openAiApiKey)) {
-            chat.add(openAiChat(props, openAiApiKey, gateway));
+            chat.add(openAiChat(props, openAiApiKey, gateway, observations));
         }
         if (hasText(deepSeekApiKey)) {
-            chat.add(deepSeekChat(props, deepSeekApiKey, gateway));
+            chat.add(deepSeekChat(props, deepSeekApiKey, gateway, observations));
         }
         if (!EmbeddingRequest.SUPPORTED_DIMENSIONS.contains(props.getQwen().getEmbeddingDimensions())) {
             throw new IllegalArgumentException("trustscf.ai.qwen.embedding-dimensions must be one of "
@@ -101,10 +112,22 @@ public final class ModelClients {
                 props.getQwen().getEmbeddingDimensions());
     }
 
-    private static ChatBackend qwenChat(ModelClientProperties props, String apiKey, Gateway gateway) {
+    /**
+     * Through llm-gateway the HTTP call gets its own span and carries {@code traceparent}, so the gateway joins the
+     * trace. A vendor gets neither: our trace ids are none of its business (ADR-0038).
+     */
+    private static OpenAiHttpClientBuilderCustomizer httpObservations(Gateway gateway,
+            ObservationRegistry observations) {
+        return http -> http.observationRegistry(gateway == null ? ObservationRegistry.NOOP : observations);
+    }
+
+    private static ChatBackend qwenChat(ModelClientProperties props, String apiKey, Gateway gateway,
+            ObservationRegistry observations) {
         ModelClientProperties.Qwen qwen = props.getQwen();
         String modelName = gateway == null ? qwen.getChatModel() : gateway.model(ModelProvider.QWEN, qwen.getChatModel());
         OpenAiChatModel model = OpenAiChatModel.builder()
+                .observationRegistry(observations)
+                .httpClientBuilderCustomizer(httpObservations(gateway, observations))
                 .options(OpenAiChatOptions.builder()
                         .baseUrl(gateway == null ? qwen.getBaseUrl() : gateway.url())
                         .apiKey(apiKey)
@@ -114,7 +137,7 @@ public final class ModelClients {
                         .maxRetries(props.getMaxRetries())
                         .build())
                 .build();
-        return new ChatBackend(ModelProvider.QWEN, model, qwen.getChatModel(),
+        return new ChatBackend(ModelProvider.QWEN, model, qwen.getChatModel(), observations,
                 (maxTokens, request) -> OpenAiChatOptions.builder()
                         .model(modelName)
                         .maxTokens(maxTokens)
@@ -147,9 +170,13 @@ public final class ModelClients {
                         .build());
     }
 
-    private static ChatBackend claudeChat(ModelClientProperties props, String apiKey) {
+    private static ChatBackend claudeChat(ModelClientProperties props, String apiKey,
+            ObservationRegistry observations) {
         ModelClientProperties.Claude claude = props.getClaude();
         AnthropicChatModel model = AnthropicChatModel.builder()
+                .observationRegistry(observations)
+                // Always a direct call to the vendor, see httpObservations.
+                .httpClientBuilderCustomizer(http -> http.observationRegistry(ObservationRegistry.NOOP))
                 .options(AnthropicChatOptions.builder()
                         .baseUrl(claude.getBaseUrl())
                         .apiKey(apiKey)
@@ -158,17 +185,20 @@ public final class ModelClients {
                         .maxRetries(props.getMaxRetries())
                         .build())
                 .build();
-        return new ChatBackend(ModelProvider.CLAUDE, model, claude.getChatModel(),
+        return new ChatBackend(ModelProvider.CLAUDE, model, claude.getChatModel(), observations,
                 (maxTokens, request) -> AnthropicChatOptions.builder()
                         .model(claude.getChatModel())
                         // Current Claude models answer 400 to any temperature but the default (ADR-0035).
                         .maxTokens(maxTokens));
     }
 
-    private static ChatBackend openAiChat(ModelClientProperties props, String apiKey, Gateway gateway) {
+    private static ChatBackend openAiChat(ModelClientProperties props, String apiKey, Gateway gateway,
+            ObservationRegistry observations) {
         ModelClientProperties.OpenAi openai = props.getOpenai();
         String modelName = gateway == null ? openai.getChatModel() : gateway.model(ModelProvider.OPENAI, openai.getChatModel());
         OpenAiChatModel model = OpenAiChatModel.builder()
+                .observationRegistry(observations)
+                .httpClientBuilderCustomizer(httpObservations(gateway, observations))
                 .options(OpenAiChatOptions.builder()
                         .baseUrl(gateway == null ? openai.getBaseUrl() : gateway.url())
                         .apiKey(apiKey)
@@ -180,7 +210,7 @@ public final class ModelClients {
                 .build();
         String effort = hasText(openai.getReasoningEffort()) ? openai.getReasoningEffort() : null;
         boolean reasoning = effort != null && !"none".equalsIgnoreCase(effort);
-        return new ChatBackend(ModelProvider.OPENAI, model, openai.getChatModel(),
+        return new ChatBackend(ModelProvider.OPENAI, model, openai.getChatModel(), observations,
                 (maxTokens, request) -> OpenAiChatOptions.builder()
                         .model(modelName)
                         // GPT-5 family rejects max_tokens; the limit includes reasoning tokens.
@@ -190,10 +220,13 @@ public final class ModelClients {
                         .reasoningEffort(effort));
     }
 
-    private static ChatBackend deepSeekChat(ModelClientProperties props, String apiKey, Gateway gateway) {
+    private static ChatBackend deepSeekChat(ModelClientProperties props, String apiKey, Gateway gateway,
+            ObservationRegistry observations) {
         ModelClientProperties.DeepSeek deepseek = props.getDeepseek();
         String modelName = gateway == null ? deepseek.getChatModel() : gateway.model(ModelProvider.DEEPSEEK, deepseek.getChatModel());
         OpenAiChatModel model = OpenAiChatModel.builder()
+                .observationRegistry(observations)
+                .httpClientBuilderCustomizer(httpObservations(gateway, observations))
                 .options(OpenAiChatOptions.builder()
                         .baseUrl(gateway == null ? deepseek.getBaseUrl() : gateway.url())
                         .apiKey(apiKey)
@@ -203,7 +236,7 @@ public final class ModelClients {
                         .maxRetries(props.getMaxRetries())
                         .build())
                 .build();
-        return new ChatBackend(ModelProvider.DEEPSEEK, model, deepseek.getChatModel(),
+        return new ChatBackend(ModelProvider.DEEPSEEK, model, deepseek.getChatModel(), observations,
                 (maxTokens, request) -> OpenAiChatOptions.builder()
                         .model(modelName)
                         .maxTokens(maxTokens)

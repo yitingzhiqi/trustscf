@@ -1,6 +1,7 @@
 package io.github.yitingzhiqi.trustscf.riskagent.downstream;
 
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentProperties;
+import io.micrometer.observation.ObservationRegistry;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import org.springframework.context.annotation.Bean;
@@ -20,28 +21,35 @@ class DownstreamConfiguration {
     static final String CALLER_ID_HEADER = "X-Caller-Id";
 
     @Bean
-    LedgerApi ledgerApi(RiskAgentProperties properties) {
-        return proxy(LedgerApi.class, "ledger", properties.ledger(), properties.scfCore().callerId());
+    LedgerApi ledgerApi(RiskAgentProperties properties, ObservationRegistry observations) {
+        return proxy(LedgerApi.class, "ledger", properties.ledger(), properties.scfCore().callerId(),
+                observations);
     }
 
     @Bean
-    ReconcileApi reconcileApi(RiskAgentProperties properties) {
-        return proxy(ReconcileApi.class, "reconcile", properties.reconcile(), properties.scfCore().callerId());
+    ReconcileApi reconcileApi(RiskAgentProperties properties, ObservationRegistry observations) {
+        return proxy(ReconcileApi.class, "reconcile", properties.reconcile(), properties.scfCore().callerId(),
+                observations);
     }
 
     @Bean
-    KnowledgeApi knowledgeApi(RiskAgentProperties properties) {
-        return proxy(KnowledgeApi.class, "knowledge", properties.knowledge(), properties.scfCore().callerId());
+    KnowledgeApi knowledgeApi(RiskAgentProperties properties, ObservationRegistry observations) {
+        return proxy(KnowledgeApi.class, "knowledge", properties.knowledge(), properties.scfCore().callerId(),
+                observations);
     }
 
     @Bean
-    IotQueryApi iotQueryApi(RiskAgentProperties properties) {
-        return proxy(IotQueryApi.class, "iot-ingest", properties.iotIngest(), properties.scfCore().callerId());
+    IotQueryApi iotQueryApi(RiskAgentProperties properties, ObservationRegistry observations) {
+        return proxy(IotQueryApi.class, "iot-ingest", properties.iotIngest(), properties.scfCore().callerId(),
+                observations);
     }
 
-    private static <T> T proxy(Class<T> api, String name, RiskAgentProperties.Service service, String callerId) {
+    private static <T> T proxy(Class<T> api, String name, RiskAgentProperties.Service service, String callerId,
+            ObservationRegistry observations) {
         RestClient client = builder(name, service.baseUrl(), service.connectTimeout(), service.readTimeout())
                 .defaultHeader(CALLER_ID_HEADER, callerId)
+                // A span per call, and the trace context for the callee (ADR-0038).
+                .observationRegistry(observations)
                 .build();
         return HttpServiceProxyFactory.builderFor(RestClientAdapter.create(client)).build().createClient(api);
     }

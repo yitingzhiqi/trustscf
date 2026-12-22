@@ -1,7 +1,9 @@
 package io.github.yitingzhiqi.trustscf.common.ai;
 
+import io.micrometer.observation.ObservationRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -31,20 +33,23 @@ public class ModelClientAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    ModelClient modelClient(ModelClientProperties props, Environment env) {
+    ModelClient modelClient(ModelClientProperties props, Environment env,
+            ObjectProvider<ObservationRegistry> observationRegistry) {
+        ObservationRegistry observations = observationRegistry.getIfAvailable(() -> ObservationRegistry.NOOP);
         ModelClientProperties.Gateway gateway = props.getGateway();
         if (gateway.isEnabled()) {
             String baseUrl = firstText(gateway.getBaseUrl(), env.getProperty("TRUSTSCF_AI_GATEWAY_URL"));
             String callerOverride = firstText(gateway.getCallerId(), env.getProperty("TRUSTSCF_AI_GATEWAY_CALLER_ID"));
             String callerId = firstText(callerOverride, env.getProperty("spring.application.name"));
             log.warn("Claude is unavailable in ModelClient gateway mode");
-            return ModelClients.createViaGateway(props, baseUrl, callerId);
+            return ModelClients.createViaGateway(props, baseUrl, callerId, observations);
         }
         String qwenKey = firstText(props.getQwen().getApiKey(), env.getProperty(QWEN_KEY_ENV));
         String claudeKey = firstText(props.getClaude().getApiKey(), env.getProperty(CLAUDE_KEY_ENV));
         String openAiKey = firstText(props.getOpenai().getApiKey(), env.getProperty(OPENAI_KEY_ENV));
         String deepSeekKey = firstText(props.getDeepseek().getApiKey(), env.getProperty(DEEPSEEK_KEY_ENV));
-        DefaultModelClient client = ModelClients.create(props, qwenKey, claudeKey, openAiKey, deepSeekKey);
+        DefaultModelClient client = ModelClients.create(props, qwenKey, claudeKey, openAiKey, deepSeekKey,
+                observations);
         log.info("ModelClient wired: chat providers={} default={} embeddings={}",
                 client.configuredChatProviders(), props.getDefaultChatProvider(),
                 ModelClients.hasText(qwenKey) ? "QWEN" : "none");

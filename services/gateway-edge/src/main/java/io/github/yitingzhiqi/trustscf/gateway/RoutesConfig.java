@@ -56,6 +56,11 @@ class RoutesConfig {
     }
 
     @Bean
+    TraceBoundary traceBoundary() {
+        return new TraceBoundary();
+    }
+
+    @Bean
     RequestIdWebFilter requestIdWebFilter() {
         return new RequestIdWebFilter();
     }
