@@ -1,16 +1,33 @@
 # TrustSCF
 
-**Trusted supply-chain finance platform with AI.** A Java microservices project that combines IoT data ingestion, consortium-chain anchoring, and AI applications (RAG, risk Agent, LLM gateway). Built as a portfolio project with synthetic data only.
+[![CI](https://github.com/yitingzhiqi/trustscf/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yitingzhiqi/trustscf/actions/workflows/ci.yml)
+[![Live demo](https://github.com/yitingzhiqi/trustscf/actions/workflows/static-demo-pages.yml/badge.svg?branch=main)](https://yitingzhiqi.github.io/trustscf/)
 
-> Status: **P1–P6 delivered**: four end-to-end demos (IoT anchoring and receivable financing, document Q&A, risk Agent, LLM gateway), load tests, observability, a run guide and a browser demo (Vue 3, [`web/`](web/README.md)). Build: Maven on JDK 25, versions fixed in [ADR-001](docs/adr/0001-build-tool-and-version-matrix.md).
+**Trusted supply-chain finance platform with AI.** Java microservices that combine IoT data ingestion, consortium-chain anchoring and AI applications (RAG, risk Agent, LLM gateway). A portfolio project; all data is synthetic.
+
+**[Try it in the browser](https://yitingzhiqi.github.io/trustscf/)** (static replay of recorded answers) · [Demo videos](#demo-videos) · [Architecture](docs/01-architecture.md) · [Run guide](docs/guide.md) · [中文说明](#中文说明)
+
+| Measured result | Value | Report |
+|---|---|---|
+| RAG retrieval, Recall@5 | **1.00** (Recall@1 0.67) on 75 answerable questions; 15/15 unanswerable ones refused | [RAG evaluation](docs/eval/p2-rag-2026-12-10-t209.md) |
+| Risk Agent, rule-graded runs passed | **58/60** (20 tasks × 3, Qwen), including prompt-injection tasks 20/21 | [Agent evaluation](docs/eval/p3-agent-2026-12-11.md) |
+| IoT ingest at 100 readings/s | p99 **10.7 s → 0.49 s**, loss 7.5% → 0, after moving from one thread to 8 per-device lanes | [Load tests](docs/perf/pc2-baseline.md) |
+
+## Architecture
+
+![Architecture: devices and the browser enter through EMQX and gateway-edge; business services share events over Kafka; hashes go through ledger to the FISCO BCOS chain; AI services reach models only through llm-gateway](docs/architecture.svg)
+
+Simplified: MySQL, Redis and SeaweedFS (S3 originals) are left out, as are the services' smaller calls to each other. See [`docs/01-architecture.md`](docs/01-architecture.md) for the full data flow.
+
+## Demo videos
 
 [![TrustSCF demo video (8:39, Chinese narration and subtitles)](docs/demo/video-cover.jpg)](https://www.youtube.com/watch?v=3yjYNl03ero)
 
-Demo video, command line (8:39, Chinese, AI narration): <https://www.youtube.com/watch?v=3yjYNl03ero>
+Command line (8:39, Chinese, AI narration): <https://www.youtube.com/watch?v=3yjYNl03ero>
+
+In the browser (5:13, Chinese, AI narration): <https://www.youtube.com/watch?v=HVVjD4-uU7Y>
 
 ## Browser demo
-
-Browser demo video (5:13, Chinese, AI narration): <https://www.youtube.com/watch?v=HVVjD4-uU7Y>
 
 `make demo-web` starts the backend, gateway-edge and the pages in a throwaway cloud session; the whole story then runs in the browser ([guide](docs/demo/web.md)). Screens from one run (synthetic data, real Qwen answers):
 
@@ -22,8 +39,6 @@ Browser demo video (5:13, Chinese, AI narration): <https://www.youtube.com/watch
 | Risk Agent advises; only the funder's confirmation approves | Device readings re-hashed from storage and matched on chain |
 | ![Four-party reconciliation: flagged cells](docs/demo/web-reconcile.jpg) | ![Document Q&A: contract and policy disagree, both cited](docs/demo/web-knowledge.jpg) |
 | Four-party reconciliation with every kind of discrepancy | Document Q&A: conflicting sources cited side by side |
-
-[中文说明](#中文说明)
 
 ## Demo story
 
@@ -96,7 +111,7 @@ Prerequisite: JDK 25 on `PATH`. Maven is fetched by the wrapper (`./mvnw`).
 
 ```bash
 make help              # list targets
-make verify            # compile, unit tests, static checks (no containers)
+make verify            # compile, unit tests, static checks (no containers); CI runs it on every pull request
 make test-integration  # + integration tests with Testcontainers; run on the remote/CI host only
 ```
 
@@ -111,6 +126,14 @@ Never commit secrets. Connection settings live in `.env` (ignored by Git); only 
 ## 中文说明
 
 TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 IoT 数据采集、联盟链存证，以及 RAG、风控 Agent 与 LLM 网关等 AI 应用。本项目为求职作品集，全部使用合成数据。
+
+[在线点一点演示网页](https://yitingzhiqi.github.io/trustscf/)（静态版，回放录制的真实返回）。架构图见上方 [Architecture](#architecture)。
+
+实测数据：
+
+- 文档问答：75 道可答题 Recall@5 1.00（Recall@1 0.67），15 道无答案题全部拒答，见 [RAG 评测](docs/eval/p2-rag-2026-12-10-t209.md)。
+- 风控 Agent：20 个任务各跑 3 次，千问按规则判分通过 58/60，见 [Agent 评测](docs/eval/p3-agent-2026-12-11.md)。
+- IoT 接入：每秒 100 条读数下，由单线程改为按设备分 8 道后，p99 从 10.7 秒降到 0.49 秒，丢失从 7.5% 降到 0，见[压测报告](docs/perf/pc2-baseline.md)。
 
 当前阶段：P1–P6 已交付，包括四场端到端演示（IoT 存证与应收融资、文档问答、风控 Agent、LLM 网关）、压测、可观测性、运行指南和浏览器演示页（Vue 3，`web/`）。构建用 JDK 25 + Maven，版本矩阵见 ADR-001，常用命令见上方 Quick start。
 
