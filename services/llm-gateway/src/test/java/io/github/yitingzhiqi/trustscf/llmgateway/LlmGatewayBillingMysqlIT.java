@@ -8,6 +8,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -18,6 +19,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -63,6 +65,9 @@ class LlmGatewayBillingMysqlIT {
     static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
             .withDatabaseName("trustscf_llm_gateway").withUsername("trustscf_llm_gateway").withPassword(PASSWORD);
 
+    @TempDir
+    static Path spool;
+
     @TestBean(name = "rateLimitClock")
     Clock fixedGatewayClock;
 
@@ -87,6 +92,7 @@ class LlmGatewayBillingMysqlIT {
         registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
         registry.add("spring.datasource.username", MYSQL::getUsername);
         registry.add("spring.datasource.password", MYSQL::getPassword);
+        registry.add("trustscf.llm-gateway.billing.spool.directory", spool::toString);
         registry.add("trustscf.llm-gateway.qwen.base-url", () -> UPSTREAM.url("/v1"));
         registry.add("trustscf.llm-gateway.qwen.api-key", () -> KEY);
     }
