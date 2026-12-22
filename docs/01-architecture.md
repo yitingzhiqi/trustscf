@@ -89,6 +89,7 @@ public interface LedgerService {
   - 经 `ModelClient` 向量化后写入两处：Milvus（`<env>_trustscf_kn_chunks_<维度>`，HNSW + COSINE）和 ES（`<env>-trustscf-kn-chunks`，`cjk` 分析器）。
   - 片 id 为 `<文档>:v<版本>:<序号>`，重跑只会覆盖。
   - 只有每个文档的最新版本可以被检索，新版本建好后删除旧版本的片。
+- 索引重建（T617，ADR-0041）：改了切片规则或设置后，在旧索引旁边建新一代，补齐后在库里一次切换 Milvus 与 ES；旧一代继续写入，可随时回滚。接口 `/api/knowledge/ops/index`，须 `OPERATOR` 角色，命令 `make index-rebuild`，见 `docs/knowledge/index-rebuild.md`。
 - 混合检索（T205，ADR-0007）：`POST /api/knowledge/search`。问题向量化后查 Milvus，同时 ES 做 BM25，各取前 30，应用层 RRF（k=60）融合；按库里 INDEXED 版本号过滤残留旧片；前 20 个经 `ModelClient.rerank`（千问 `qwen3-rerank`）重排后返回 topK，每段带文档、版本、章节、原文偏移量与内容哈希。向量或重排失败时降级并在响应里写明，ES 故障返回 503。
 - 文档问答（T206，ADR-0018）：`POST /api/knowledge/answer`。检索前 8 段；无片段或最高重排分低于 0.3 直接拒答；对涉及的文档版本从 S3 读原文重算哈希、经 ledger 与链上比对，并核对片段原文与偏移，被改过或原文丢失的剔除并警告，未上链的照用并标注；再由 `ModelClient.chat`（千问）仅依据片段作答，句末 `[n]` 引用；模型拒答或答案无合法引用时拒答。ledger、S3、ES 或模型故障返回 503。
 - 问答评测（T207）：`tools/rag-eval`（`make rag-eval`）从 doc-datagen 的事实清单出题，调检索与问答接口，按规则判分；加参数时由另一家模型（OpenAI，经 `ModelClient`）当裁判。结果见 `docs/eval/`。

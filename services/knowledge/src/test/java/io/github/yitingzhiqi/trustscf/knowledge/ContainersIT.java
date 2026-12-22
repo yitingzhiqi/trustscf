@@ -15,6 +15,7 @@ import org.springframework.test.context.DynamicPropertySource;
         "trustscf.knowledge.anchoring.initial-backoff=100ms",
         "trustscf.knowledge.anchoring.max-backoff=500ms",
         "trustscf.knowledge.index.env=it",
+        "trustscf.knowledge.index.drop-grace=3s",
         "trustscf.knowledge.index.embedding.slice-size=3",
         "trustscf.knowledge.index.dispatch.poll-interval=200ms",
         "trustscf.knowledge.index.dispatch.initial-backoff=100ms",

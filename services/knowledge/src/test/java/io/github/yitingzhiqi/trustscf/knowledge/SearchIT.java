@@ -8,10 +8,10 @@ import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentVersion;
 import io.github.yitingzhiqi.trustscf.knowledge.index.Chunk;
 import io.github.yitingzhiqi.trustscf.knowledge.index.ChunkBatch;
-import io.github.yitingzhiqi.trustscf.knowledge.index.ElasticsearchChunkStore;
 import io.github.yitingzhiqi.trustscf.knowledge.index.DocumentLead;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexDispatcher;
-import io.github.yitingzhiqi.trustscf.knowledge.index.MilvusChunkStore;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStores;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -51,10 +51,10 @@ class SearchIT extends ContainersIT {
     DocumentRepository versions;
 
     @Autowired
-    MilvusChunkStore milvus;
+    IndexGenerations generations;
 
     @Autowired
-    ElasticsearchChunkStore elasticsearch;
+    IndexStores stores;
 
     private RestClient http;
     private String contract;
@@ -205,8 +205,9 @@ class SearchIT extends ContainersIT {
         DocumentLead lead = DocumentLead.of(contract(8600), v1.title(), DocumentLead.DEFAULT_MAX_CHARS);
         float[] vector = FakeModelClient.vector(IndexDispatcher.embeddingInput(v1, ghost, lead), 1024);
         ChunkBatch batch = new ChunkBatch(v1, List.of(ghost), List.of(vector), lead);
-        milvus.upsert(batch);
-        elasticsearch.upsert(batch);
+        IndexStores.Pair active = stores.of(generations.active());
+        active.milvus().upsert(batch);
+        active.elasticsearch().upsert(batch);
 
         JsonNode result = search("单价 8600 元/吨", "topK", 20);
 

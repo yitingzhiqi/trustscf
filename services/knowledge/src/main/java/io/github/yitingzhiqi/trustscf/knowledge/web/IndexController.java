@@ -7,10 +7,10 @@ import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentIds;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentImportService;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentVersion;
 import io.github.yitingzhiqi.trustscf.knowledge.index.Chunk;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexState;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStatus;
-import io.github.yitingzhiqi.trustscf.knowledge.index.MarkdownChunker;
 import io.github.yitingzhiqi.trustscf.knowledge.storage.StorageUnavailableException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -24,8 +24,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Index state and chunks of a version (T204, ADR-0016). Chunks are recomputed from the original in S3 with the
- * configured chunker, which is what the indexer writes, so this shows exactly what retrieval can return.
+ * Index state and chunks of a version (T204, ADR-0016). Both describe the index generation that answers
+ * searches (ADR-0041): chunks are recomputed from the original in S3 with the settings that generation was built with.
  */
 @Tag(name = "Index", description = "What retrieval sees of a version")
 @RestController
@@ -34,12 +34,12 @@ class IndexController {
 
     private final DocumentImportService documents;
     private final IndexRepository index;
-    private final MarkdownChunker chunker;
+    private final IndexGenerations generations;
 
-    IndexController(DocumentImportService documents, IndexRepository index, MarkdownChunker chunker) {
+    IndexController(DocumentImportService documents, IndexRepository index, IndexGenerations generations) {
         this.documents = documents;
         this.index = index;
-        this.chunker = chunker;
+        this.generations = generations;
     }
 
     record IndexView(String docId, int version, IndexStatus status, int attempts, String error, Integer chunks,
@@ -65,7 +65,7 @@ class IndexController {
     @GetMapping("/{docId}/versions/{version}/index")
     IndexView state(@PathVariable String docId, @PathVariable int version) {
         requireDocId(docId);
-        return IndexView.of(index.find(docId, version)
+        return IndexView.of(index.find(generations.active().id(), docId, version)
                 .orElseThrow(() -> new BusinessException(KnowledgeErrorCode.VERSION_NOT_FOUND)));
     }
 
@@ -83,7 +83,8 @@ class IndexController {
         } catch (StorageUnavailableException e) {
             throw new BusinessException(KnowledgeErrorCode.STORAGE_UNAVAILABLE, e.getMessage(), e);
         }
-        return chunker.chunk(docId, version, new String(original, StandardCharsets.UTF_8)).stream()
+        return generations.active().spec().chunker()
+                .chunk(docId, version, new String(original, StandardCharsets.UTF_8)).stream()
                 .map(ChunkView::of).toList();
     }
 

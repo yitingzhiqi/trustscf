@@ -208,6 +208,21 @@ ai-probe: ## Time DashScope/Anthropic reachability and tiny model calls, e.g. AR
 rag-eval: ## Evaluate knowledge question answering, e.g. ARGS="--manifest target/doc-datagen/manifest.json --judge openai" (see tools/rag-eval/README.md)
 	java -jar tools/rag-eval/target/rag-eval-0.1.0-SNAPSHOT.jar $(ARGS)
 
+# Search index of knowledge (T617, ADR-0041): build one with the current rules next to the running one, switch, roll back.
+# KNOWLEDGE_URL (default http://localhost:8083) and, through the gateway, TRUSTSCF_OPERATOR_TOKEN. Embeds every document again.
+.PHONY: index-status index-rebuild index-rollback index-drop
+index-status: ## Show the knowledge search indexes, their settings and progress (see docs/knowledge/index-rebuild.md)
+	@tools/knowledge-index/index.sh status
+
+index-rebuild: ## Rebuild the knowledge search index with the current rules, then switch to it (ARGS="--no-switch" only builds; costs embedding tokens)
+	@tools/knowledge-index/index.sh rebuild $(ARGS)
+
+index-rollback: ## Switch searches back to the previous knowledge index
+	@tools/knowledge-index/index.sh rollback
+
+index-drop: ## Delete the standby knowledge index (the previous one, or an unfinished rebuild)
+	@tools/knowledge-index/index.sh drop
+
 # T306 live evaluation. Compile the reactor, then run only the opt-in Failsafe test.
 agent-eval: ## Run live risk-agent evaluation, e.g. ARGS="--models qwen,deepseek,openai --repeat 3"
 	$(MVN) $(MVN_FLAGS) -pl services/risk-agent -am verify -Dtest='!*' -Dsurefire.failIfNoSpecifiedTests=false \

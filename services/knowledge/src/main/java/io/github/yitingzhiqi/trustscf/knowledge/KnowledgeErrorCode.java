@@ -17,7 +17,13 @@ public enum KnowledgeErrorCode implements ErrorCode {
     /** Elasticsearch holds the chunk text: without it a search has nothing to return (T205). */
     SEARCH_UNAVAILABLE(503, "The keyword index could not be reached; retry later"),
     /** The chat model failed; no answer is made up in its place (T206). */
-    ANSWER_UNAVAILABLE(503, "The answer model could not be reached; retry later");
+    ANSWER_UNAVAILABLE(503, "The answer model could not be reached; retry later"),
+    INDEX_GENERATION_NOT_FOUND(404, "Index generation not found"),
+    /** The generation answers searches, or was dropped, so it cannot be dropped or activated (T617). */
+    INDEX_GENERATION_STATE(409, "The index generation is not in a state that allows this"),
+    /** Switching would lose documents that searches find now (T617). */
+    INDEX_GENERATION_BEHIND(409, "The index generation is not complete yet"),
+    INDEX_STANDBY_EXISTS(409, "Another index generation is kept as standby; drop it first");
 
     private final int httpStatus;
     private final String defaultMessage;

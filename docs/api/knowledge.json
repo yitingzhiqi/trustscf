@@ -2,7 +2,7 @@
   "openapi" : "3.1.0",
   "info" : {
     "title" : "Knowledge: documents, search and grounded answers",
-    "description" : "Imports contracts and policies, anchors their hash on chain, and answers questions with citations\n(BM25 plus vector search, fusion, rerank).\n\nA document whose original no longer matches the chain is not used in answers. When the documents do not\nhold the answer, the service refuses instead of guessing.",
+    "description" : "Imports contracts and policies, anchors their hash on chain, and answers questions with citations\n(BM25 plus vector search, fusion, rerank).\n\nA document whose original no longer matches the chain is not used in answers. When the documents do not\nhold the answer, the service refuses instead of guessing.\n\nAn OPERATOR rebuilds and switches the search index under `/api/knowledge/ops/index`.",
     "version" : "0.1.0"
   },
   "servers" : [ {
@@ -21,6 +21,9 @@
   }, {
     "name" : "Index",
     "description" : "What retrieval sees of a version"
+  }, {
+    "name" : "Index operations",
+    "description" : "OPERATOR only: rebuild, switch and roll back the search index"
   }, {
     "name" : "Search",
     "description" : "Hybrid retrieval"
@@ -585,6 +588,234 @@
         }
       }
     },
+    "/api/knowledge/ops/index" : {
+      "get" : {
+        "tags" : [ "Index operations" ],
+        "summary" : "List the index generations and their progress",
+        "description" : "OPERATOR only. `upToDate` is false while searches use an index built with other rules or settings than the service has now. `behind` lists documents a generation still lacks in the version that searches find now; it can be activated once that is empty.",
+        "operationId" : "listIndexGenerationsAndTheirProgress",
+        "responses" : {
+          "200" : {
+            "description" : "Every generation ever built, oldest first",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/IndexesView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/ops/index/generations/{generation}" : {
+      "delete" : {
+        "tags" : [ "Index operations" ],
+        "summary" : "Drop a standby generation",
+        "description" : "OPERATOR only. Deletes its Milvus collection and Elasticsearch index in the background, after the searches still using it are over; it can no longer be rolled back to.",
+        "operationId" : "dropStandbyGeneration",
+        "parameters" : [ {
+          "name" : "generation",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The generation, DROPPING or already DROPPED",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GenerationView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such generation",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "It answers searches; switch to another one first",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/ops/index/generations/{generation}/activate" : {
+      "post" : {
+        "tags" : [ "Index operations" ],
+        "summary" : "Switch searches to a generation",
+        "description" : "OPERATOR only. Also the rollback: the previous index stays as standby and keeps receiving new documents until it is dropped.",
+        "operationId" : "switchSearchesToGeneration",
+        "parameters" : [ {
+          "name" : "generation",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The generation, now ACTIVE",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GenerationView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such generation",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "It lacks documents that searches find now, or was dropped",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/ops/index/rebuild" : {
+      "post" : {
+        "tags" : [ "Index operations" ],
+        "summary" : "Rebuild the index with the current rules and settings",
+        "description" : "OPERATOR only. Builds a new index next to the running one, in the background; searches do not change until it is activated. Every document is embedded again, which costs model tokens. Calling it again returns the same rebuild and retries the versions that failed.",
+        "operationId" : "rebuildIndexWithCurrentRulesAndSettings",
+        "responses" : {
+          "200" : {
+            "description" : "STARTED, RESUMED, or UP_TO_DATE when nothing has to be done",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RebuildView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "A standby index with other settings exists; drop it first",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/knowledge/search" : {
       "post" : {
         "tags" : [ "Search" ],
@@ -857,6 +1088,78 @@
           }
         }
       },
+      "GenerationView" : {
+        "type" : "object",
+        "properties" : {
+          "generation" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "ACTIVE", "STANDBY", "DROPPING", "DROPPED" ]
+          },
+          "spec" : {
+            "$ref" : "#/components/schemas/IndexSpec"
+          },
+          "vectorCollection" : {
+            "type" : "string"
+          },
+          "keywordIndex" : {
+            "type" : "string"
+          },
+          "createdBy" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "activatedBy" : {
+            "type" : "string"
+          },
+          "activatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "droppedBy" : {
+            "type" : "string"
+          },
+          "dropRequestedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "droppedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "IndexSpec" : {
+        "type" : "object",
+        "properties" : {
+          "rulesVersion" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "dimensions" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "maxChars" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "overlapChars" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "leadChars" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
       "IndexView" : {
         "type" : "object",
         "properties" : {
@@ -885,6 +1188,23 @@
           "indexedAt" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "IndexesView" : {
+        "type" : "object",
+        "properties" : {
+          "configured" : {
+            "$ref" : "#/components/schemas/IndexSpec"
+          },
+          "upToDate" : {
+            "type" : "boolean"
+          },
+          "generations" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ProgressView"
+            }
           }
         }
       },
@@ -933,6 +1253,46 @@
                 }
               }
             }
+          }
+        }
+      },
+      "ProgressView" : {
+        "type" : "object",
+        "properties" : {
+          "index" : {
+            "$ref" : "#/components/schemas/GenerationView"
+          },
+          "matchesConfiguration" : {
+            "type" : "boolean"
+          },
+          "versions" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          },
+          "behindCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "behind" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
+      "RebuildView" : {
+        "type" : "object",
+        "properties" : {
+          "outcome" : {
+            "type" : "string",
+            "enum" : [ "STARTED", "RESUMED", "UP_TO_DATE" ]
+          },
+          "index" : {
+            "$ref" : "#/components/schemas/GenerationView"
           }
         }
       },

@@ -47,6 +47,13 @@ public final class FakeModelClient implements ModelClient {
         this.rerankFailureWhen = when;
     }
 
+    private volatile java.util.concurrent.CountDownLatch embedGate;
+
+    /** Makes embedding calls wait until the latch opens; {@code null} lets them through again. */
+    public void holdEmbeddings(java.util.concurrent.CountDownLatch gate) {
+        this.embedGate = gate;
+    }
+
     public int rerankCalls() {
         return rerankCalls.get();
     }
@@ -115,6 +122,16 @@ public final class FakeModelClient implements ModelClient {
             throw new ModelClientException(kind, ModelProvider.QWEN, 0, "simulated", null);
         }
         embedCalls.incrementAndGet();
+        java.util.concurrent.CountDownLatch gate = embedGate;
+        if (gate != null) {
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ModelClientException(ModelClientException.Kind.UNAVAILABLE, ModelProvider.QWEN, 0,
+                        "interrupted", e);
+            }
+        }
         embeddedTexts.addAndGet(request.texts().size());
         int dims = request.dimensions() == null ? 1024 : request.dimensions();
         List<float[]> vectors = new ArrayList<>();

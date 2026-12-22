@@ -23,7 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Chunk text in Elasticsearch for BM25 (ADR-0016), through the plain REST API. Text fields use the built-in
  * {@code cjk} analyzer (overlapping two-character tokens for Chinese, no plugin needed); switching analyzers
- * later means a new index and a re-index from the originals in S3. Every write uses
+ * later means a new index generation, rebuilt from the originals in S3 (ADR-0041). Every write uses
  * {@code refresh=wait_for}, so once a version is INDEXED its chunks are searchable.
  */
 public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
@@ -74,7 +74,19 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         ready = true;
     }
 
-    private void create() {
+    /** For searches: false when the index does not exist. Like in Milvus, a search never creates it (ADR-0041). */
+    private boolean readable() {
+        return ready || send(() -> http.head().uri("/{index}", index).exchange((req, res) -> {
+            HttpStatusCode status = res.getStatusCode();
+            if (!status.is2xxSuccessful() && status.value() != 404) {
+                throw new IndexUnavailableException(ERROR, "Elasticsearch answered " + status + " for index " + index,
+                        null);
+            }
+            return status.is2xxSuccessful();
+        }));
+    }
+
+    static Map<String, Object> createRequest() {
         Map<String, Object> cjkText = Map.of("type", "text", "analyzer", "cjk");
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("chunk_id", Map.of("type", "keyword"));
@@ -90,10 +102,13 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         properties.put("start_offset", Map.of("type", "integer", "index", false));
         properties.put("end_offset", Map.of("type", "integer", "index", false));
         // One shard, no replica: a single-node cluster (deploy/compose) holding a few thousand chunks.
-        var body = Map.of("settings", Map.of("number_of_shards", 1, "number_of_replicas", 0),
+        return Map.of("settings", Map.of("number_of_shards", 1, "number_of_replicas", 0),
                 "mappings", Map.of("dynamic", "strict", "properties", properties));
+    }
+
+    private void create() {
         try {
-            http.put().uri("/{index}", index).body(body).retrieve().toBodilessEntity();
+            http.put().uri("/{index}", index).body(createRequest()).retrieve().toBodilessEntity();
             log.info("Created Elasticsearch index {} (cjk analyzer)", index);
         } catch (HttpClientErrorException e) {
             // Another instance created it first.
@@ -176,6 +191,15 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         deleteByQuery(List.of(term("doc_id", docId), term("version", version)));
     }
 
+    @Override
+    public void drop() {
+        ready = false;
+        send(() -> {
+            http.delete().uri("/{index}?ignore_unavailable=true", index).retrieve().toBodilessEntity();
+            return null;
+        });
+    }
+
     /**
      * BM25 over the chunk text, its section path, the document title (T205) and the document's opening (T208,
      * ADR-0019). {@code multi_match} treats the query as plain text, never as query syntax, so user input cannot
@@ -184,7 +208,9 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
      */
     @Override
     public List<KeywordHit> searchKeywords(String query, int limit, SearchFilter filter) {
-        ensureReady();
+        if (!readable()) {
+            return List.of(); // nothing indexed yet
+        }
         List<Map<String, Object>> filters = new ArrayList<>();
         if (filter.docType() != null) {
             filters.add(term("doc_type", filter.docType().name()));
@@ -211,7 +237,9 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         if (chunkIds.isEmpty()) {
             return found;
         }
-        ensureReady();
+        if (!readable()) {
+            return found;
+        }
         var body = Map.of("ids", List.copyOf(chunkIds));
         JsonNode response = send(() -> http.post().uri("/{index}/_mget", index).body(body).retrieve()
                 .body(JsonNode.class));
@@ -248,7 +276,7 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         }
     }
 
-    private JsonNode send(java.util.function.Supplier<JsonNode> call) {
+    private <T> T send(java.util.function.Supplier<T> call) {
         try {
             return call.get();
         } catch (RestClientException e) {
