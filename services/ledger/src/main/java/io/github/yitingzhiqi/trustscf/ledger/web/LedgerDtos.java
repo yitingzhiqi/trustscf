@@ -5,6 +5,7 @@ import io.github.yitingzhiqi.trustscf.ledger.api.LedgerEvent;
 import io.github.yitingzhiqi.trustscf.ledger.api.ReceivableState;
 import io.github.yitingzhiqi.trustscf.ledger.api.VerifyResult;
 import io.github.yitingzhiqi.trustscf.ledger.outbox.LedgerMessage;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -21,12 +22,16 @@ final class LedgerDtos {
     }
 
     record AnchorBody(
+            @Schema(example = "DOC:CONTRACT-0001:v1")
             @NotBlank @Size(max = 128) @Pattern(regexp = KEY_PATTERN) String businessKey,
+            @Schema(example = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
             @NotBlank @Pattern(regexp = HASH_PATTERN) String hash) {
     }
 
     record StateChangeBody(
+            @Schema(example = "RCV-0001")
             @NotBlank @Size(max = 128) @Pattern(regexp = KEY_PATTERN) String businessKey,
+            @Schema(example = "RCV-0001-confirm")
             @NotBlank @Size(max = 128) @Pattern(regexp = KEY_PATTERN) String requestId,
             @NotNull ReceivableState from,
             @NotNull ReceivableState to) {

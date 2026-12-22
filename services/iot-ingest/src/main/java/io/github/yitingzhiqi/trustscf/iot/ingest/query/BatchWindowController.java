@@ -2,6 +2,9 @@ package io.github.yitingzhiqi.trustscf.iot.ingest.query;
 
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.iot.api.IotTopics;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +19,7 @@ import org.springframework.web.client.RestClientException;
  * aggregated and anchored them (T104). Read-only; service-to-service (the risk agent, T302). gateway-edge has
  * no route to it.
  */
+@Tag(name = "Batches", description = "Temperature windows of a shipment batch")
 @RestController
 @RequestMapping("/api/iot/batches")
 class BatchWindowController {
@@ -49,6 +53,10 @@ class BatchWindowController {
         this.repository = repository;
     }
 
+    @Operation(summary = "List the temperature windows of a batch", description = "Oldest first.")
+    @ApiResponse(responseCode = "200", description = "The windows; empty for an unknown batch")
+    @ApiResponse(responseCode = "400", description = "Malformed batch id or limit")
+    @ApiResponse(responseCode = "503", description = "The time-series store cannot be reached; retry later")
     @GetMapping("/{batchId}/windows")
     BatchWindowsView windows(@PathVariable String batchId, @RequestParam(defaultValue = "2016") int limit) {
         if (!IotTopics.isValidId(batchId)) {

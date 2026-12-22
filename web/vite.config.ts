@@ -6,9 +6,10 @@ import vue from '@vitejs/plugin-vue'
 // so gateway-edge needs no CORS (ADR-0031). The built files are served the same way by `vite preview`
 // in the web demo environment (make demo-web, T605, ADR-0031 补充).
 const gateway = process.env.TRUSTSCF_GATEWAY_URL ?? 'http://localhost:8080'
+// With the closing slash: /api-docs/ of the static site (T613) is a page, not a backend call.
 const proxy = {
-  '/api': { target: gateway, changeOrigin: true },
-  '/auth': { target: gateway, changeOrigin: true },
+  '/api/': { target: gateway, changeOrigin: true },
+  '/auth/': { target: gateway, changeOrigin: true },
 }
 
 // `--mode static` (T607) builds the pages with the recorded answers instead of a gateway, under relative paths

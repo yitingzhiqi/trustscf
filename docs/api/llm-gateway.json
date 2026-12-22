@@ -1,0 +1,870 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "LLM Gateway: one entry to all model vendors",
+    "description" : "OpenAI-compatible endpoints in front of Qwen, DeepSeek and OpenAI, with fallback, circuit breaking,\nper-caller limits, exact-match cache, redaction of personal data and billing.\n\nInternal: other services call it, browsers and gateway-edge do not. Streaming is not supported.\nA vendor error that ends the request keeps the vendor's status and body.",
+    "version" : "0.1.0"
+  },
+  "servers" : [ {
+    "url" : "http://llm-gateway:8080",
+    "description" : "Inside the platform network only"
+  } ],
+  "security" : [ {
+    "callerId" : [ ]
+  } ],
+  "tags" : [ {
+    "name" : "Models",
+    "description" : "`model` is always `<provider>/<model>`, for example `qwen/qwen-plus`"
+  }, {
+    "name" : "Usage",
+    "description" : "Tokens and cost"
+  } ],
+  "paths" : {
+    "/v1/chat/completions" : {
+      "post" : {
+        "tags" : [ "Models" ],
+        "summary" : "Create a chat completion",
+        "description" : "OpenAI Chat Completions format; fields not listed are passed on. Falls back to another vendor on 429, 5xx, timeout or an open circuit.",
+        "operationId" : "createChatCompletion",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The completion, as the vendor sent it",
+            "headers" : {
+              "X-Gateway-Cache" : {
+                "description" : "hit, miss, skip, bypass, disabled or unavailable",
+                "style" : "simple",
+                "schema" : {
+                  "type" : "string"
+                }
+              },
+              "X-Gateway-Served-Model" : {
+                "description" : "The model that answered, `<provider>/<model>`",
+                "style" : "simple",
+                "schema" : {
+                  "type" : "string"
+                }
+              },
+              "X-Gateway-Attempts" : {
+                "description" : "Vendor calls made; 0 on a cache hit",
+                "style" : "simple",
+                "schema" : {
+                  "type" : "integer"
+                }
+              }
+            },
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ChatCompletion"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Not a JSON object, unknown provider or model format, or streaming requested",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "`X-Caller-Id` is missing or malformed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413" : {
+            "description" : "The request body is too large",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "The caller used up its requests per minute or tokens per day; see `Retry-After`",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "502" : {
+            "description" : "The vendor connection failed, or its answer was unusable",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "No vendor available: key missing or circuit open",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "504" : {
+            "description" : "The vendor timed out",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/embeddings" : {
+      "post" : {
+        "tags" : [ "Models" ],
+        "summary" : "Create embeddings",
+        "description" : "Qwen only.",
+        "operationId" : "createEmbeddings",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/EmbeddingsRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The embeddings",
+            "headers" : {
+              "X-Gateway-Cache" : {
+                "description" : "hit, miss, skip, bypass, disabled or unavailable",
+                "style" : "simple",
+                "schema" : {
+                  "type" : "string"
+                }
+              },
+              "X-Gateway-Served-Model" : {
+                "description" : "The model that answered, `<provider>/<model>`",
+                "style" : "simple",
+                "schema" : {
+                  "type" : "string"
+                }
+              },
+              "X-Gateway-Attempts" : {
+                "description" : "Vendor calls made; 0 on a cache hit",
+                "style" : "simple",
+                "schema" : {
+                  "type" : "integer"
+                }
+              }
+            },
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/EmbeddingsResponse"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Not a JSON object, unknown provider or model format, or streaming requested",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "`X-Caller-Id` is missing or malformed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413" : {
+            "description" : "The request body is too large",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "The caller used up its requests per minute or tokens per day; see `Retry-After`",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "502" : {
+            "description" : "The vendor connection failed, or its answer was unusable",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "No vendor available: key missing or circuit open",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "504" : {
+            "description" : "The vendor timed out",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reranks" : {
+      "post" : {
+        "tags" : [ "Models" ],
+        "summary" : "Rerank documents",
+        "description" : "Qwen only.",
+        "operationId" : "rerankDocuments",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RerankRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The ranking",
+            "headers" : {
+              "X-Gateway-Cache" : {
+                "description" : "hit, miss, skip, bypass, disabled or unavailable",
+                "style" : "simple",
+                "schema" : {
+                  "type" : "string"
+                }
+              },
+              "X-Gateway-Served-Model" : {
+                "description" : "The model that answered, `<provider>/<model>`",
+                "style" : "simple",
+                "schema" : {
+                  "type" : "string"
+                }
+              },
+              "X-Gateway-Attempts" : {
+                "description" : "Vendor calls made; 0 on a cache hit",
+                "style" : "simple",
+                "schema" : {
+                  "type" : "integer"
+                }
+              }
+            },
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RerankResponse"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Not a JSON object, unknown provider or model format, or streaming requested",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "`X-Caller-Id` is missing or malformed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413" : {
+            "description" : "The request body is too large",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "The caller used up its requests per minute or tokens per day; see `Retry-After`",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "502" : {
+            "description" : "The vendor connection failed, or its answer was unusable",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "No vendor available: key missing or circuit open",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "504" : {
+            "description" : "The vendor timed out",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/usage" : {
+      "get" : {
+        "tags" : [ "Usage" ],
+        "summary" : "Get usage and cost per day",
+        "description" : "Callers see their own usage; administrators see everyone's. At most 31 days, both ends included.",
+        "operationId" : "getUsageAndCostPerDay",
+        "parameters" : [ {
+          "name" : "from",
+          "in" : "query",
+          "description" : "First day, UTC",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          },
+          "example" : "2026-12-01"
+        }, {
+          "name" : "to",
+          "in" : "query",
+          "description" : "Last day, UTC",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          },
+          "example" : "2026-12-07"
+        }, {
+          "name" : "callerId",
+          "in" : "query",
+          "description" : "Only this caller; administrators may name any",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Usage per day, caller and model",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/UsageResponse"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Missing, malformed or too long date range",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "`X-Caller-Id` is missing or malformed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "Another caller's usage was requested",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "Billing is disabled",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "ChatChoice" : {
+        "type" : "object",
+        "properties" : {
+          "index" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "$ref" : "#/components/schemas/ChatMessage"
+          },
+          "finish_reason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ChatCompletion" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "model" : {
+            "type" : "string"
+          },
+          "choices" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ChatChoice"
+            }
+          },
+          "usage" : {
+            "$ref" : "#/components/schemas/TokenUsage"
+          }
+        }
+      },
+      "ChatMessage" : {
+        "type" : "object",
+        "properties" : {
+          "role" : {
+            "type" : "string",
+            "enum" : [ "system", "user", "assistant", "tool" ]
+          },
+          "content" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "role" ]
+      },
+      "ChatRequest" : {
+        "type" : "object",
+        "properties" : {
+          "model" : {
+            "type" : "string",
+            "description" : "`<provider>/<model>`",
+            "example" : "qwen/qwen-plus"
+          },
+          "messages" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ChatMessage"
+            },
+            "minItems" : 1
+          },
+          "temperature" : {
+            "type" : "number",
+            "format" : "double",
+            "description" : "0 makes the answer eligible for the cache"
+          },
+          "max_tokens" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "tools" : {
+            "type" : "array",
+            "description" : "OpenAI function tools",
+            "items" : {
+              "type" : "object",
+              "additionalProperties" : { }
+            }
+          },
+          "stream" : {
+            "type" : "boolean",
+            "description" : "Must be absent or false"
+          }
+        },
+        "required" : [ "messages", "model" ]
+      },
+      "EmbeddingVector" : {
+        "type" : "object",
+        "properties" : {
+          "index" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "embedding" : {
+            "type" : "array",
+            "items" : {
+              "type" : "number",
+              "format" : "double"
+            }
+          }
+        }
+      },
+      "EmbeddingsRequest" : {
+        "type" : "object",
+        "properties" : {
+          "model" : {
+            "type" : "string",
+            "description" : "`<provider>/<model>`",
+            "example" : "qwen/text-embedding-v4"
+          },
+          "input" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "minItems" : 1
+          },
+          "dimensions" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "input", "model" ]
+      },
+      "EmbeddingsResponse" : {
+        "type" : "object",
+        "properties" : {
+          "model" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/EmbeddingVector"
+            }
+          },
+          "usage" : {
+            "$ref" : "#/components/schemas/TokenUsage"
+          }
+        }
+      },
+      "GatewayError" : {
+        "type" : "object",
+        "description" : "Same shape as an OpenAI API error.",
+        "properties" : {
+          "error" : {
+            "type" : "object",
+            "properties" : {
+              "message" : {
+                "type" : "string"
+              },
+              "type" : {
+                "type" : "string",
+                "description" : "For example invalid_request_error"
+              },
+              "code" : {
+                "type" : "string",
+                "description" : "For example invalid_model"
+              }
+            }
+          }
+        }
+      },
+      "RankedDocument" : {
+        "type" : "object",
+        "properties" : {
+          "index" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "relevance_score" : {
+            "type" : "number",
+            "format" : "double"
+          }
+        }
+      },
+      "RerankRequest" : {
+        "type" : "object",
+        "properties" : {
+          "model" : {
+            "type" : "string",
+            "description" : "`<provider>/<model>`",
+            "example" : "qwen/qwen3-rerank"
+          },
+          "query" : {
+            "type" : "string"
+          },
+          "documents" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "minItems" : 1
+          },
+          "top_n" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "documents", "model", "query" ]
+      },
+      "RerankResponse" : {
+        "type" : "object",
+        "properties" : {
+          "model" : {
+            "type" : "string"
+          },
+          "results" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RankedDocument"
+            }
+          },
+          "usage" : {
+            "$ref" : "#/components/schemas/TokenUsage"
+          }
+        }
+      },
+      "TokenUsage" : {
+        "type" : "object",
+        "properties" : {
+          "prompt_tokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "completion_tokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "total_tokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "UsageItem" : {
+        "type" : "object",
+        "properties" : {
+          "date" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "callerId" : {
+            "type" : "string"
+          },
+          "provider" : {
+            "type" : "string"
+          },
+          "model" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "requests" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "cacheHits" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "failures" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "promptTokens" : {
+            "type" : "integer"
+          },
+          "completionTokens" : {
+            "type" : "integer"
+          },
+          "totalTokens" : {
+            "type" : "integer"
+          },
+          "cost" : {
+            "type" : "string"
+          },
+          "savedCost" : {
+            "type" : "string"
+          },
+          "priceMissingRequests" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "usageMissingRequests" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "UsageResponse" : {
+        "type" : "object",
+        "properties" : {
+          "from" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "to" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "callerId" : {
+            "type" : "string"
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/UsageItem"
+            }
+          },
+          "totals" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/UsageTotal"
+            }
+          }
+        }
+      },
+      "UsageTotal" : {
+        "type" : "object",
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "requests" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "cost" : {
+            "type" : "string"
+          },
+          "savedCost" : {
+            "type" : "string"
+          }
+        }
+      }
+    },
+    "securitySchemes" : {
+      "callerId" : {
+        "type" : "apiKey",
+        "description" : "Name of the calling service, `[A-Za-z0-9:._-]{1,64}`. Limits, cache and billing are kept per caller. Not a secret: the network is the boundary.",
+        "name" : "X-Caller-Id",
+        "in" : "header"
+      }
+    }
+  }
+}

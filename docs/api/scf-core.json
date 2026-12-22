@@ -1,0 +1,1557 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "SCF Core: orders, receivables, financing",
+    "description" : "Purchase orders, goods receipts, receivables and financings, each with its own state machine.\nUsual order of calls: place order, ship, receive (creates the receivable), confirm receivable,\napply for financing, approve, prepare disbursement, settle.\n\nFunds are released only by an operator, on an internal endpoint that gateway-edge does not expose.\nEvery write needs an `Idempotency-Key`; a replayed answer carries `Idempotent-Replayed: true`.\nIds are 64-bit numbers sent as strings.",
+    "version" : "0.1.0"
+  },
+  "servers" : [ {
+    "url" : "http://localhost:8080",
+    "description" : "gateway-edge"
+  } ],
+  "security" : [ {
+    "bearerAuth" : [ ]
+  } ],
+  "tags" : [ {
+    "name" : "Financings",
+    "description" : "Financing against a receivable, from application to settlement"
+  }, {
+    "name" : "Orders",
+    "description" : "Purchase orders and goods receipts"
+  }, {
+    "name" : "Receivables",
+    "description" : "Confirmation by the debtor, withdrawal by the creditor"
+  } ],
+  "paths" : {
+    "/api/scf/orders" : {
+      "post" : {
+        "tags" : [ "Orders" ],
+        "summary" : "Place an order",
+        "description" : "BUYER only, in its own name. Currency defaults to CNY, payment term to 90 days.",
+        "operationId" : "placeOrder",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PlaceOrderBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "A repeat of an earlier request: the stored result",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "201" : {
+            "description" : "Order placed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "A field is invalid, or the total is out of range",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not this buyer",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "The key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/orders/{id}" : {
+      "get" : {
+        "tags" : [ "Orders" ],
+        "summary" : "Get an order",
+        "description" : "The two parties, FUNDER and RISK_AGENT.",
+        "operationId" : "getOrder",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The order",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such order",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/orders/{id}/cancellation" : {
+      "post" : {
+        "tags" : [ "Orders" ],
+        "summary" : "Cancel an order",
+        "description" : "Either party.",
+        "operationId" : "cancelOrder",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Order cancelled",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such order",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not allowed in the current state, changed by someone else meanwhile, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/orders/{id}/receipt" : {
+      "get" : {
+        "tags" : [ "Orders" ],
+        "summary" : "Get the goods receipt of an order",
+        "description" : "The two parties, FUNDER and RISK_AGENT.",
+        "operationId" : "getGoodsReceiptOfOrder",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The receipt and its receivable",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReceiptView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such order, or nothing received yet",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Orders" ],
+        "summary" : "Receive the goods",
+        "description" : "BUYER of this order only. Creates the goods receipt and the supplier's receivable for the quantity received.",
+        "operationId" : "receiveGoods",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReceiveBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "Receipt with the new receivable",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReceiptView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Quantity is not between 1 and the ordered quantity",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such order",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not allowed in the current state, changed by someone else meanwhile, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/orders/{id}/shipment" : {
+      "post" : {
+        "tags" : [ "Orders" ],
+        "summary" : "Ship an order",
+        "description" : "SUPPLIER of this order only.",
+        "operationId" : "shipOrder",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Order shipped",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such order",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not allowed in the current state, changed by someone else meanwhile, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/receivables/{id}" : {
+      "get" : {
+        "tags" : [ "Receivables" ],
+        "summary" : "Get a receivable",
+        "description" : "The two parties, FUNDER and RISK_AGENT.",
+        "operationId" : "getReceivable",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The receivable",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReceivableView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such receivable",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/receivables/{id}/cancellation" : {
+      "post" : {
+        "tags" : [ "Receivables" ],
+        "summary" : "Withdraw a receivable",
+        "description" : "Only the creditor (the SUPPLIER).",
+        "operationId" : "withdrawReceivable",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Receivable cancelled",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReceivableView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such receivable",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not allowed in the current state, changed by someone else meanwhile, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/receivables/{id}/confirmation" : {
+      "post" : {
+        "tags" : [ "Receivables" ],
+        "summary" : "Confirm a receivable",
+        "description" : "Only the debtor (the BUYER of the order) can acknowledge the debt.",
+        "operationId" : "confirmReceivable",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Receivable confirmed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReceivableView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such receivable",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not allowed in the current state, changed by someone else meanwhile, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/receivables/{receivableId}/financings" : {
+      "post" : {
+        "tags" : [ "Financings" ],
+        "summary" : "Apply for financing",
+        "description" : "Only the creditor (the SUPPLIER). The sum of open financings cannot exceed the receivable.",
+        "operationId" : "applyForFinancing",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "receivableId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ApplicationBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "A repeat of an earlier request: the stored result",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FinancingView"
+                }
+              }
+            }
+          },
+          "201" : {
+            "description" : "Application stored",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FinancingView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "The amount is invalid",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such receivable",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not enough credit left on the receivable, application reference already used, or wrong state",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/receivables/{receivableId}/financings/{id}" : {
+      "get" : {
+        "tags" : [ "Financings" ],
+        "summary" : "Get a financing",
+        "description" : "The two parties, FUNDER and RISK_AGENT.",
+        "operationId" : "getFinancing",
+        "parameters" : [ {
+          "name" : "receivableId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The financing",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FinancingView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such receivable or financing",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/receivables/{receivableId}/financings/{id}/approval" : {
+      "post" : {
+        "tags" : [ "Financings" ],
+        "summary" : "Approve a financing",
+        "description" : "FUNDER only.",
+        "operationId" : "approveFinancing",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "receivableId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Financing approved",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FinancingView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such receivable or financing",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not allowed in the current state, changed by someone else meanwhile, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/receivables/{receivableId}/financings/{id}/disbursement-preparation" : {
+      "post" : {
+        "tags" : [ "Financings" ],
+        "summary" : "Prepare the disbursement",
+        "description" : "FUNDER only. Moves no money: it returns a confirmation id with an expiry, and an operator must confirm it on an internal endpoint.",
+        "operationId" : "prepareDisbursement",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "receivableId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "A repeat of an earlier request: the stored result",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ConfirmationView"
+                }
+              }
+            }
+          },
+          "201" : {
+            "description" : "Confirmation created",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ConfirmationView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such receivable or financing",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not allowed in the current state, changed by someone else meanwhile, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/receivables/{receivableId}/financings/{id}/rejection" : {
+      "post" : {
+        "tags" : [ "Financings" ],
+        "summary" : "Reject a financing",
+        "description" : "FUNDER only.",
+        "operationId" : "rejectFinancing",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "receivableId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Financing rejected",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FinancingView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such receivable or financing",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not allowed in the current state, changed by someone else meanwhile, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scf/receivables/{receivableId}/financings/{id}/settlement" : {
+      "post" : {
+        "tags" : [ "Financings" ],
+        "summary" : "Settle a financing",
+        "description" : "FUNDER only.",
+        "operationId" : "settleFinancing",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "description" : "Chosen by the client, 1-128 visible ASCII characters. Repeating a request with the same key returns the first result instead of acting twice.",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        }, {
+          "name" : "receivableId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Financing settled",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FinancingView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller may not do this on this record",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such receivable or financing",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Not allowed in the current state, changed by someone else meanwhile, or the key was used for a different request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "ApplicationBody" : {
+        "type" : "object",
+        "properties" : {
+          "applicationRef" : {
+            "type" : "string",
+            "example" : "APP-0001",
+            "maxLength" : 64,
+            "minLength" : 0,
+            "pattern" : "[A-Za-z0-9][A-Za-z0-9:._-]*"
+          },
+          "amount" : {
+            "type" : "number"
+          }
+        },
+        "required" : [ "amount", "applicationRef" ]
+      },
+      "ConfirmationView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "financingId" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "FinancingView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "financingNo" : {
+            "type" : "string"
+          },
+          "receivableId" : {
+            "type" : "string"
+          },
+          "applicationRef" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "type" : "number"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "REQUESTED", "APPROVED", "PENDING_CONFIRMATION", "DISBURSED", "SETTLED", "REJECTED" ]
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "batchNo" : {
+            "type" : "string"
+          },
+          "buyerId" : {
+            "type" : "string"
+          },
+          "supplierId" : {
+            "type" : "string"
+          },
+          "sku" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "unitPrice" : {
+            "type" : "number"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "paymentTermDays" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "PLACED", "SHIPPED", "RECEIVED", "CANCELLED" ]
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "shippedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PlaceOrderBody" : {
+        "type" : "object",
+        "properties" : {
+          "buyerId" : {
+            "type" : "string",
+            "example" : "BUYER-0001",
+            "maxLength" : 64,
+            "minLength" : 0,
+            "pattern" : "[A-Za-z0-9][A-Za-z0-9:._-]*"
+          },
+          "supplierId" : {
+            "type" : "string",
+            "example" : "SUPPLIER-0001",
+            "maxLength" : 64,
+            "minLength" : 0,
+            "pattern" : "[A-Za-z0-9][A-Za-z0-9:._-]*"
+          },
+          "sku" : {
+            "type" : "string",
+            "example" : "CHERRY-5KG",
+            "maxLength" : 64,
+            "minLength" : 0,
+            "pattern" : "[A-Za-z0-9][A-Za-z0-9:._-]*"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32",
+            "maximum" : 1000000,
+            "minimum" : 1
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "minimum" : 0.01
+          },
+          "currency" : {
+            "type" : "string",
+            "example" : "CNY",
+            "pattern" : "[A-Z]{3}"
+          },
+          "paymentTermDays" : {
+            "type" : "integer",
+            "format" : "int32",
+            "maximum" : 365,
+            "minimum" : 0
+          },
+          "batchNo" : {
+            "type" : "string",
+            "example" : "BATCH-00001",
+            "pattern" : "[A-Za-z0-9][A-Za-z0-9_-]{0,39}"
+          }
+        },
+        "required" : [ "buyerId", "quantity", "sku", "supplierId", "unitPrice" ]
+      },
+      "Problem" : {
+        "type" : "object",
+        "description" : "RFC 9457 problem. Branch on `code`, not on `detail`.",
+        "properties" : {
+          "type" : {
+            "type" : "string",
+            "description" : "urn:trustscf:error: plus the code"
+          },
+          "title" : {
+            "type" : "string",
+            "description" : "Name of the HTTP status"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "detail" : {
+            "type" : "string"
+          },
+          "instance" : {
+            "type" : "string",
+            "description" : "Request path"
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "Stable, for example COMMON.FORBIDDEN"
+          },
+          "requestId" : {
+            "type" : "string",
+            "description" : "Quote this when reporting a problem"
+          },
+          "errors" : {
+            "type" : "array",
+            "description" : "Rejected fields, on validation errors only",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "field" : {
+                  "type" : "string"
+                },
+                "message" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ReceiptView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "receivedQuantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "amount" : {
+            "type" : "number"
+          },
+          "receivedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "receivable" : {
+            "$ref" : "#/components/schemas/ReceivableView"
+          }
+        }
+      },
+      "ReceivableView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "receivableNo" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "creditorId" : {
+            "type" : "string"
+          },
+          "debtorId" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "type" : "number"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "dueDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "CREATED", "CONFIRMED", "FINANCING_REQUESTED", "FINANCED", "SETTLED", "CANCELLED" ]
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ReceiveBody" : {
+        "type" : "object",
+        "properties" : {
+          "receivedQuantity" : {
+            "type" : "integer",
+            "format" : "int32",
+            "minimum" : 1
+          }
+        },
+        "required" : [ "receivedQuantity" ]
+      }
+    },
+    "securitySchemes" : {
+      "bearerAuth" : {
+        "type" : "http",
+        "description" : "JWT checked by gateway-edge. The roles claim (BUYER, SUPPLIER, FUNDER, RISK_AGENT) decides what the caller may do.",
+        "scheme" : "bearer",
+        "bearerFormat" : "JWT"
+      }
+    }
+  }
+}

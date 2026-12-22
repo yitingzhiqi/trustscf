@@ -12,6 +12,9 @@ import io.github.yitingzhiqi.trustscf.knowledge.index.IndexState;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStatus;
 import io.github.yitingzhiqi.trustscf.knowledge.index.MarkdownChunker;
 import io.github.yitingzhiqi.trustscf.knowledge.storage.StorageUnavailableException;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
@@ -24,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Index state and chunks of a version (T204, ADR-0016). Chunks are recomputed from the original in S3 with the
  * configured chunker, which is what the indexer writes, so this shows exactly what retrieval can return.
  */
+@Tag(name = "Index", description = "What retrieval sees of a version")
 @RestController
 @RequestMapping("/api/knowledge/documents")
 class IndexController {
@@ -55,6 +59,9 @@ class IndexController {
         }
     }
 
+    @Operation(summary = "Get the index state of a version")
+    @ApiResponse(responseCode = "200", description = "The state")
+    @ApiResponse(responseCode = "404", description = "No such document or version")
     @GetMapping("/{docId}/versions/{version}/index")
     IndexView state(@PathVariable String docId, @PathVariable int version) {
         requireDocId(docId);
@@ -62,6 +69,10 @@ class IndexController {
                 .orElseThrow(() -> new BusinessException(KnowledgeErrorCode.VERSION_NOT_FOUND)));
     }
 
+    @Operation(summary = "List the chunks of a version")
+    @ApiResponse(responseCode = "200", description = "The chunks, in document order")
+    @ApiResponse(responseCode = "404", description = "No such document or version")
+    @ApiResponse(responseCode = "503", description = "The object store cannot be reached; retry later")
     @GetMapping("/{docId}/versions/{version}/chunks")
     List<ChunkView> chunks(@PathVariable String docId, @PathVariable int version) {
         requireDocId(docId);

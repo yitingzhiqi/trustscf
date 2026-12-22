@@ -8,6 +8,9 @@ import io.github.yitingzhiqi.trustscf.riskagent.audit.AuditRun;
 import io.github.yitingzhiqi.trustscf.riskagent.audit.RunVerification;
 import io.github.yitingzhiqi.trustscf.riskagent.review.Caller;
 import io.github.yitingzhiqi.trustscf.riskagent.tool.ToolRegistry;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -22,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** A funder can run the allow-listed agent and read or verify their own stored runs. */
+@Tag(name = "Runs", description = "Free questions to the agent, and the audit trail")
 @RestController
 @RequestMapping("/api/risk-agent")
 class RiskAgentController {
@@ -68,6 +72,13 @@ class RiskAgentController {
         this.verification = verification;
     }
 
+    @Operation(summary = "Ask the agent a question", description = "Read-only tools only. Can take tens of seconds.")
+    @ApiResponse(responseCode = "200", description = "The finished run, or the stored one on a repeat")
+    @ApiResponse(responseCode = "400", description = "Empty or oversized question, or malformed idempotency key")
+    @ApiResponse(responseCode = "403", description = "The caller is not a FUNDER")
+    @ApiResponse(responseCode = "409",
+            description = "The key was used for a different question, or that run is still in progress")
+    @ApiResponse(responseCode = "503", description = "The model cannot be reached; retry later")
     @PostMapping("/runs")
     RunView run(@RequestHeader(name = Caller.ID_HEADER, required = false) String callerId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles,
@@ -80,6 +91,10 @@ class RiskAgentController {
         return RunView.of(runs.runQuestion(body.question(), funder.id(), requestId), null);
     }
 
+    @Operation(summary = "Get one of your runs")
+    @ApiResponse(responseCode = "200", description = "The run with every tool call")
+    @ApiResponse(responseCode = "403", description = "The caller is not a FUNDER")
+    @ApiResponse(responseCode = "404", description = "No such run, or it belongs to someone else")
     @GetMapping("/runs/{runId}")
     RunView get(@RequestHeader(name = Caller.ID_HEADER, required = false) String callerId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles, @PathVariable String runId) {
@@ -88,6 +103,13 @@ class RiskAgentController {
         return RunView.of(run, run.status());
     }
 
+    @Operation(summary = "Verify a run against the chain",
+            description = "Recomputes the summary hash of the stored run. A changed record is a normal answer (200).")
+    @ApiResponse(responseCode = "200", description = "The comparison")
+    @ApiResponse(responseCode = "403", description = "The caller is not a FUNDER")
+    @ApiResponse(responseCode = "404", description = "No such run, or it belongs to someone else")
+    @ApiResponse(responseCode = "409", description = "The run is not completed")
+    @ApiResponse(responseCode = "503", description = "The ledger cannot be asked; retry later")
     @GetMapping("/runs/{runId}/verification")
     RunVerification.View verify(@RequestHeader(name = Caller.ID_HEADER, required = false) String callerId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles, @PathVariable String runId) {
@@ -95,6 +117,9 @@ class RiskAgentController {
         return verification.verify(runs.findOwned(runId, funder.id()));
     }
 
+    @Operation(summary = "List the tools the agent may use")
+    @ApiResponse(responseCode = "200", description = "The allow-listed tools")
+    @ApiResponse(responseCode = "403", description = "The caller is not a FUNDER")
     @GetMapping("/tools")
     List<ToolRegistry.OfferedTool> tools(@RequestHeader(name = Caller.ID_HEADER, required = false) String callerId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {

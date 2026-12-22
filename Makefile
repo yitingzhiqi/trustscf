@@ -27,6 +27,18 @@ coverage: ## Same checks as make verify, plus the unit test coverage report in t
 coverage-badge: ## Print the coverage table and draw the badge from the last make coverage run
 	tools/coverage/coverage-summary.sh $(COVERAGE_DIR)/jacoco.csv tools/coverage/target/badge/coverage.svg
 
+# T613, ADR-0037: docs/api/<service>.json comes from the controllers through one unit test per service.
+# `make verify` runs the same tests in compare mode, so a changed endpoint without this step fails the build.
+API_DOC_SERVICES := scf-core ledger reconcile knowledge risk-agent iot-ingest llm-gateway
+comma := ,
+empty :=
+space := $(empty) $(empty)
+
+.PHONY: api-docs
+api-docs: ## Regenerate the OpenAPI documents in docs/api from the controllers (no containers)
+	$(MVN) $(MVN_FLAGS) -q test -pl $(subst $(space),$(comma),$(addprefix services/,$(API_DOC_SERVICES))) -am \
+	  -Dtest=OpenApiDocsTest -Dsurefire.failIfNoSpecifiedTests=false -Dapidoc.update=true
+
 # Start one service with throwaway dependencies (Testcontainers) for debugging. Cloud session or
 # remote host only, never a laptop (AGENTS.md 5.1). See docs/cloud-debugging.md.
 S ?= demo-service
