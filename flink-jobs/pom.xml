@@ -348,8 +348,9 @@
   <profiles>
     <!--
       Dependency vulnerability scan (T009): OWASP Dependency-Check against the NVD. Not part of
-      `make verify-flink` because it needs an NVD API key and a local vulnerability database; run with
-      `make dependency-scan` (CI runs it on every build). Fails on CVSS >= 7.
+      `make verify-flink` because it needs a local vulnerability database (first download takes minutes); run with
+      `make dependency-scan` (Jenkins on every build, GitHub Actions weekly). With NVD_API_KEY it uses
+      the NVD API, without it the Makefile points it at NVD's public data feed files. Fails on CVSS >= 7.
     -->
     <profile>
       <id>dependency-scan</id>

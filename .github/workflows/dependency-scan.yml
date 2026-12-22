@@ -1,0 +1,46 @@
+# Known vulnerabilities in the Java dependencies (T609, ADR-0009): the same `make dependency-scan` as in Jenkins,
+# every Monday and on pull requests that touch a POM, the suppressions or this file. Fails on CVSS >= 7.
+# Needs no secret: without NVD_API_KEY the scan reads NVD's public data files. With a repository secret of that
+# name it uses the NVD API instead. New CVEs appear without any commit, hence the schedule.
+name: dependency-scan
+
+on:
+  schedule:
+    - cron: '17 1 * * 1' # Monday 09:17 in Guangzhou
+  pull_request:
+    paths:
+      - '**/pom.xml'
+      - deploy/jenkins/dependency-check-suppressions.xml
+      - .github/workflows/dependency-scan.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: OWASP Dependency-Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # The last version listed becomes the default JDK; Flink jobs build on 21 (ADR-0003).
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            25
+      - run: make dependency-scan JAVA21_HOME="$JAVA_HOME_21_X64"
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dependency-check-report
+          path: '**/target/dependency-check-report.html'
+          if-no-files-found: ignore
