@@ -21,6 +21,11 @@ export class ApiError extends Error {
   }
 }
 
+/** What to show for anything a call threw. */
+export function toProblem(e: unknown): ApiProblem {
+  return e instanceof ApiError ? e.problem : { status: 0, title: String(e) }
+}
+
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }

@@ -11,6 +11,9 @@ export const STORY_PAGES = [
   { path: '/risk-agent', name: 'risk-agent', title: '风控 Agent', task: 'T604' },
 ] as const
 
+/** Not part of the story: usage, cache and failed messages for operators (T621). */
+export const ADMIN_PAGE = { path: '/admin', name: 'admin', title: '后台管理' } as const
+
 /** One view per story page (T602–T604). */
 const PAGE_VIEWS: Record<(typeof STORY_PAGES)[number]['name'], () => Promise<unknown>> = {
   overview: () => import('./views/OverviewView.vue'),
@@ -26,11 +29,14 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/',
     component: () => import('./views/HomeView.vue'),
-    children: STORY_PAGES.map((page) => ({
-      path: page.path === '/' ? '' : page.path.slice(1),
-      name: page.name,
-      component: PAGE_VIEWS[page.name],
-    })),
+    children: [
+      ...STORY_PAGES.map((page) => ({
+        path: page.path === '/' ? '' : page.path.slice(1),
+        name: page.name,
+        component: PAGE_VIEWS[page.name],
+      })),
+      { path: ADMIN_PAGE.path.slice(1), name: ADMIN_PAGE.name, component: () => import('./views/AdminView.vue') },
+    ],
   },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

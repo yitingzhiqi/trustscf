@@ -36,6 +36,7 @@ import org.springframework.test.context.bean.override.convention.TestBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.JsonNode;
 
 @Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
@@ -161,12 +162,50 @@ class LlmGatewayBillingMysqlIT {
             assertThat(summary.at("/totals/1/currency").stringValue()).isEqualTo("USD");
             assertThat(summary.at("/totals/1/cost").isNull()).isTrue();
             assertThat(jdbc.sql("SELECT COUNT(*) FROM llm_usage_record").query(Long.class).single()).isEqualTo(6L);
+
+            operatorReports(client);
         }
         var statement = mybatis.getConfiguration().getMappedStatement(UsageMapper.class.getName() + ".summarize");
         assertThat(statement.getBoundSql(Map.of("from", DATE, "to", DATE, "callerId", "knowledge")).getSql())
                 .contains("GROUP BY usage_date, caller_id, served_provider, served_model, currency");
         assertThat(output.getAll()).contains("\"currency\":\"CNY\"", "\"priceMissing\":false")
                 .doesNotContain(PROMPT, KEY, PASSWORD, ANSWER);
+    }
+
+    /** The admin page's two reports (T621) over the same rows, plus one row per cache outcome. */
+    private void operatorReports(HttpClient client) throws Exception {
+        var target = ModelTarget.parse("qwen/test");
+        for (String cache : new String[]{"too_large", "skip", "bypass", "unavailable", "disabled"}) {
+            store.insert(new UsageRecord(UUID.randomUUID().toString(), DATE.atStartOfDay(), DATE, "knowledge", "chat",
+                    target, target, 200, cache, 1, new UsageRecord.Tokens(7L, 0L, 7L), false, "CNY", BigDecimal.ONE,
+                    BigDecimal.ONE, BigDecimal.ZERO, null, false, 2));
+        }
+        var usage = operatorGet(client, "usage?from=2026-12-10&to=2026-12-11");
+        assertThat(usage.path("callerId").isNull()).isTrue();
+        assertThat(usage.path("items").size()).isEqualTo(5);
+        assertThat(usage.at("/totals/0/savedCost").stringValue()).isEqualTo("0.00120000");
+
+        var items = operatorGet(client, "cache?from=2026-12-11&to=2026-12-11").path("items");
+        assertThat(items.size()).isEqualTo(3); // knowledge, Knowledge and risk-agent on the requested model
+        var knowledge = items.valueStream().filter(i -> i.path("callerId").stringValue().equals("knowledge"))
+                .findFirst().orElseThrow();
+        assertThat(knowledge.path("model").stringValue()).isEqualTo("test");
+        assertThat(knowledge.path("requests").longValue()).isEqualTo(7);
+        assertThat(knowledge.path("hits").longValue()).isEqualTo(1);
+        assertThat(knowledge.path("misses").longValue()).isEqualTo(2);
+        for (String field : new String[]{"skipped", "bypassed", "unavailable", "disabled"}) {
+            assertThat(knowledge.path(field).longValue()).as(field).isEqualTo(1);
+        }
+        assertThat(knowledge.path("savedTokens").longValue()).isEqualTo(1200);
+        assertThat(operatorGet(client, "cache?from=2026-12-01&to=2026-12-02").path("items").size()).isZero();
+    }
+
+    private JsonNode operatorGet(HttpClient client, String path) throws Exception {
+        var response = client.send(HttpRequest.newBuilder(uri("/api/llm-gateway/ops/" + path))
+                .header("X-Caller-Id", "ops-001").header("X-Caller-Roles", "OPERATOR").build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return FakeUpstream.JSON.readTree(response.body());
     }
 
     private void addOtherGroups() {

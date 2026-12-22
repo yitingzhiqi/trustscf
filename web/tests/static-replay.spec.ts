@@ -51,7 +51,7 @@ function client(fetch: typeof globalThis.fetch, token: () => string | null) {
   return createApiClient({ token, onUnauthorized: () => {}, fetch })
 }
 
-async function as(backend: ReturnType<typeof createStaticBackend>, persona: 'BUYER' | 'SUPPLIER' | 'FUNDER') {
+async function as(backend: ReturnType<typeof createStaticBackend>, persona: 'BUYER' | 'SUPPLIER' | 'FUNDER' | 'OPERATOR') {
   const login = await client(backend.fetch, () => null).login(persona)
   return client(backend.fetch, () => login.accessToken)
 }
@@ -66,12 +66,27 @@ async function problemOf(call: Promise<unknown>) {
 }
 
 describe('static demo replay (T607)', () => {
-  it('logs in any of the three personas without a gateway', async () => {
+  it('logs in the recorded personas without a gateway', async () => {
     const backend = createStaticBackend(story())
     const login = await client(backend.fetch, () => null).login('SUPPLIER')
     expect(login.callerId).toBe('SUPPLIER-0001')
     expect(login.roles).toEqual(['SUPPLIER'])
     expect(login.accessToken).not.toMatch(/^eyJ/)
+  })
+
+  it('lets the operator into the sample admin data and nobody else, and never into the story', async () => {
+    const backend = createStaticBackend(story())
+    const buyer = await as(backend, 'BUYER')
+    await buyer.request('/api/scf/orders', { method: 'POST', body: { batchNo: 'BATCH-00000' } })
+    const operator = await as(backend, 'OPERATOR')
+    for (const path of ['/api/llm-gateway/ops/usage?from=2026-12-01&to=2026-12-07', '/api/ledger/ops/messages', '/api/scf/ops/outbox']) {
+      expect((await problemOf(buyer.request(path))).status, path).toBe(403)
+      await operator.request(path)
+    }
+    expect((await problemOf(operator.request('/api/scf/orders/o1'))).status).toBe(403)
+    // Handling a message is not a step of the story.
+    await operator.request('/api/scf/ops/outbox/90000000000000342/replay', { method: 'POST' })
+    expect(await buyer.request('/api/scf/orders/o1')).toEqual({ id: 'o1', status: 'PLACED' })
   })
 
   it('refuses calls without a login, like the gateway', async () => {

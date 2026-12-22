@@ -57,7 +57,7 @@
 - 令牌可带可选声明 `roles`：字符串数组，最多 8 个，每个必须匹配 `[A-Z][A-Z0-9_]{0,31}`。格式不对（不是数组、小写、含逗号或空格、超过 8 个）整个令牌 401，不说明原因。没有 `roles` 是合法的，表示没有角色。
 - 网关只保证角色是签发方给的、格式安全，不判断角色能做什么：转发前删掉客户端自带的 `X-Caller-Roles`，有角色时写入去重、排序、逗号分隔的值。
 - 授权在各服务里做：scf-core 的角色表与「角色 + 单据上的当事方 id」规则见 `services/scf-core/README.md`。服务不认识的角色名忽略，不报错（令牌可能带给别的服务的角色）。
-- 角色名约定：`BUYER`、`SUPPLIER`、`FUNDER`、`RISK_AGENT`（P3 风控 Agent，只读）、`OPERATOR`（运维：T615 处理失败消息，ADR-0039；T618 查看 Agent 审计核验报告，ADR-0042；T617 重建与切换检索索引，ADR-0041；演示登录不签发）。新增角色先在使用它的服务里定义含义，再由签发方发放。
+- 角色名约定：`BUYER`、`SUPPLIER`、`FUNDER`、`RISK_AGENT`（P3 风控 Agent，只读）、`OPERATOR`（运维：T615 处理失败消息，ADR-0039；T618 查看 Agent 审计核验报告，ADR-0042；T617 重建与切换检索索引，ADR-0041；T621 后台管理页与用量报表，ADR-0045，演示登录从此也签发）。新增角色先在使用它的服务里定义含义，再由签发方发放。
 - 调用方 id 字母表加入冒号：scf-core 授权时把 `X-Caller-Id` 与单据上的当事方 id 逐字比较，当事方 id 允许 `[A-Za-z0-9][A-Za-z0-9:._-]*`（最长 64），调用方 id 必须能表示每一个合法当事方，否则带冒号的当事方永远无法操作自己的单据（Codex 在 PR 43 指出）。冒号对 Redis 限流键无歧义：键的前缀固定，`sub` 只出现在末尾。
 - 开发令牌：`ROLES=BUYER services/gateway-edge/scripts/dev-token.sh BUYER-0001`。
 - 代价：改角色要重新签发令牌（有效期短，影响小）；HS256 密钥泄露的后果从「冒充任意调用方」扩大到「冒充任意调用方并自封任意角色」，密钥保管要求不变。
@@ -68,11 +68,11 @@
 
 - 新端点 `POST /auth/demo/token`，请求体 `{"persona":"BUYER"}`，不需要 `Authorization`。成功 200：`{"accessToken","tokenType":"Bearer","expiresIn":900,"callerId","roles"}`，带 `Cache-Control: no-store`。
 - 默认关闭：只有 `GATEWAY_DEMO_LOGIN_ENABLED=true`（`trustscf.gateway.demo-login.enabled`）时才注册签发 bean、路由，并在安全链里放行这条路径；关闭时它和其他未知路径一样被拒（401），不签发任何东西。开启时启动打 WARN：`demo login is enabled; never enable it outside a throwaway environment`。默认配置、`.env.example`、compose 文件都不打开它（T605 决定演示环境怎么开）。
-- 角色表是配置 `trustscf.gateway.demo-login.personas`（persona → `caller-id` + `roles`），默认 `BUYER → BUYER-0001 [BUYER]`、`SUPPLIER → SUPPLIER-0001 [SUPPLIER]`、`FUNDER → FUNDER-0001 [FUNDER]`，与演示数据的当事方 id 一致。浏览器只能选 persona 名，不能自己指定 `sub` 或 `roles`。启动时按本 ADR 的 `sub`、`roles` 规则校验配置，不合法拒绝启动。
+- 角色表是配置 `trustscf.gateway.demo-login.personas`（persona → `caller-id` + `roles`），默认 `BUYER → BUYER-0001 [BUYER]`、`SUPPLIER → SUPPLIER-0001 [SUPPLIER]`、`FUNDER → FUNDER-0001 [FUNDER]`，与演示数据的当事方 id 一致；T621 加了 `OPERATOR → OPERATOR-0001 [OPERATOR]`（ADR-0045）。浏览器只能选 persona 名，不能自己指定 `sub` 或 `roles`。启动时按本 ADR 的 `sub`、`roles` 规则校验配置，不合法拒绝启动。
 - 签发：同一把 `GATEWAY_JWT_SECRET`、同样的 `iss`/`aud`，HS256，带 `iat`、`exp`、`sub`、`roles`；有效期默认 15 分钟，配置超过 15 分钟拒绝启动。用 Spring Security 自带的 `NimbusJwtEncoder`，不加依赖。签出的令牌走与其他令牌完全相同的校验、限流和转发。
 - 失败：persona 未知、缺失、请求体不是 JSON 或 Content-Type 不对，一律 400 `COMMON.BAD_REQUEST`，不回显输入；其他方法 405 `COMMON.METHOD_NOT_ALLOWED`。
 - 不限流：它不在 `/api/**` 路由上，演示环境只有几个人用。日志只有访问日志的白名单字段，任何级别都不打印令牌。
-- 风险：开启后**任何能访问网关的人都能拿到三种角色的令牌**，等于没有鉴权。所以只能在一次性演示环境（云端临时会话、本地演示）开启，绝不能在共享的 dev-aws、Kamatera 或任何公网可达的网关上开。
+- 风险：开启后**任何能访问网关的人都能拿到全部演示角色的令牌（T621 起含运维）**，等于没有鉴权。所以只能在一次性演示环境（云端临时会话、本地演示）开启，绝不能在共享的 dev-aws、Kamatera 或任何公网可达的网关上开。
 - 验证：`DemoLoginTest`（开启：三种 persona 的令牌被网关接受并以对应 `X-Caller-Id`、`X-Caller-Roles` 转发；`exp - iat = 900`；400、405；`/api/**` 仍要令牌；DEBUG 日志里没有令牌）、`DemoLoginConfigTest`（ttl、`caller-id`、角色、persona 名的启动校验与 WARN）、`GatewayEdgeTest.demoLoginIsOffByDefaultAndMintsNothing`（默认关闭时 401、无令牌）。
 
 ## 补充：只读路由（T602，2026-12-20）

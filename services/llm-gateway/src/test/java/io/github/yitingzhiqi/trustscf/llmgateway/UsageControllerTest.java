@@ -28,6 +28,11 @@ class UsageControllerTest {
         }
 
         @Override
+        public List<OperationsController.CacheItem> summarizeCache(LocalDate from, LocalDate to) {
+            throw new AssertionError("Not part of /v1/usage");
+        }
+
+        @Override
         public List<Summary> summarize(LocalDate from, LocalDate to, String callerId) {
             assertThat(from).isEqualTo(LocalDate.of(2026, 12, 1));
             assertThat(to).isEqualTo(DATE);

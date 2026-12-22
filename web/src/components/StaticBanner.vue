@@ -11,7 +11,7 @@ const recordedOn = fixtures.recordedAt.slice(0, 10)
     role="note"
   >
     <strong>静态演示</strong>
-    页面回放 {{ recordedOn }} 用真实后端录制的接口返回：不连接任何服务，风控 Agent 和文档问答不会调用千问，只能按录制的故事和示例问题操作。
+    页面回放 {{ recordedOn }} 用真实后端录制的接口返回：不连接任何服务，风控 Agent 和文档问答不会调用千问，只能按录制的故事和示例问题操作；「后台管理」页用的是虚构的示例数据。
     完整环境用仓库里的 <code>make demo-web</code> 启动，见
     <a
       href="https://github.com/yitingzhiqi/trustscf"

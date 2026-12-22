@@ -112,6 +112,20 @@ test('the static demo replays the whole story without a backend', async ({ page 
   }
   await shot(page, 'overview-done')
 
+  // The admin page (T621) runs on made-up data and says so.
+  await page.getByTestId('logout').click()
+  await page.locator('[data-persona="OPERATOR"]').click()
+  await expect(page.getByTestId('sample-data')).toBeVisible()
+  await expect(page.getByTestId('usage-table')).toContainText('qwen/qwen-plus')
+  await expect(page.getByTestId('cache-total')).toContainText('命中率')
+  await shot(page, 'admin-usage')
+  await page.getByRole('tab', { name: '失败消息' }).click()
+  const messages = page.getByTestId('messages-table')
+  await expect(messages.getByTestId('replay')).toHaveCount(4)
+  await shot(page, 'admin-messages')
+  await messages.getByRole('row').filter({ hasText: 'CHAIN_UNAVAILABLE' }).getByTestId('replay').click()
+  await expect(messages.getByTestId('replay')).toHaveCount(3)
+
   // Every answer came from the recording: the browser never asked a server for /api or /auth.
   expect(backendCalls).toEqual([])
 })
