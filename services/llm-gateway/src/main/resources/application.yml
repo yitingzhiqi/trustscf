@@ -9,6 +9,13 @@ spring:
       # Let the proxy enforce one body limit and JSON error shape for every request.
       enabled: false
   # SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD configure the billing database.
+  datasource:
+    hikari:
+      # A dead MySQL must fail quickly, so that usage rows move to the spool and retries can start.
+      connection-timeout: 5000
+      data-source-properties:
+        connectTimeout: 5000
+        socketTimeout: 30000
   flyway:
     locations: classpath:db/migration
 
@@ -60,6 +67,9 @@ trustscf:
     billing:
       enabled: ${TRUSTSCF_LLM_GATEWAY_BILLING_ENABLED:true}
       queue-capacity: ${TRUSTSCF_LLM_GATEWAY_BILLING_QUEUE_CAPACITY:10000}
+      spool:
+        directory: ${TRUSTSCF_LLM_GATEWAY_BILLING_SPOOL_DIRECTORY:}
+        max-size: ${TRUSTSCF_LLM_GATEWAY_BILLING_SPOOL_MAX_SIZE:32MB}
       admin-callers: ${TRUSTSCF_LLM_GATEWAY_BILLING_ADMIN_CALLERS:}
       prices:
         # Alibaba Cloud Model Studio, mainland China, standard online rates (checked 2026-12-11).

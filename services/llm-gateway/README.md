@@ -307,13 +307,21 @@ prices and uses the UTC date at request completion. Non-2xx requests have zero
 tokens and zero cost. Cache hits retain usage and record zero cost, with the
 estimated upstream amount in `saved_cost`. Unknown estimates stay null.
 The proxy logs `cost`, `currency`, and `priceMissing` after `chargedTokens`.
-The asynchronous writer logs `usage_record_failed` for failed inserts and
-`usage_dropped` when its bounded queue rejects a record.
+
+Rows are written by one background thread. When MySQL fails or the queue is
+full, rows go to a spool on local disk and are written later, also after a
+restart ([ADR-0040](../../docs/adr/0040-usage-spool.md)). Until then
+`/v1/usage` does not include them. The writer logs `usage_record_failed` for
+each failed attempt, `usage_store_recovered` when writes work again, and
+`usage_dropped` with a `reason` for a row that is lost. The metrics are in the
+[metric catalog](../../docs/observability/metrics.md).
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
 | `TRUSTSCF_LLM_GATEWAY_BILLING_ENABLED` | `true` | Enable MySQL, migrations, recording, and the usage endpoint |
-| `TRUSTSCF_LLM_GATEWAY_BILLING_QUEUE_CAPACITY` | `10000` | Pending writes |
+| `TRUSTSCF_LLM_GATEWAY_BILLING_QUEUE_CAPACITY` | `10000` | Pending writes in memory |
+| `TRUSTSCF_LLM_GATEWAY_BILLING_SPOOL_DIRECTORY` | `<java.io.tmpdir>/trustscf-llm-gateway-usage` | Spool directory; use a persistent path outside temporary environments |
+| `TRUSTSCF_LLM_GATEWAY_BILLING_SPOOL_MAX_SIZE` | `32MB` | Spool limit, roughly 70,000 rows |
 | `TRUSTSCF_LLM_GATEWAY_BILLING_ADMIN_CALLERS` | empty | Comma-separated caller IDs with cross-caller access |
 | `SPRING_DATASOURCE_URL` | supplied by deployment | JDBC URL for `trustscf_llm_gateway` |
 | `SPRING_DATASOURCE_USERNAME` / `SPRING_DATASOURCE_PASSWORD` | supplied by deployment | Dedicated `trustscf_llm_gateway` account |
@@ -321,6 +329,10 @@ The asynchronous writer logs `usage_record_failed` for failed inserts and
 Set `MYSQL_LLM_GATEWAY_PASSWORD` in the MySQL deployment to provision that
 account. The gateway reads its login through the datasource variables above.
 Flyway initializes the schema when billing is enabled.
+
+Each gateway needs its own spool directory. A second gateway that points to a
+directory in use fails to start, so set it when running two on one host. Spool
+files hold the same columns as the table and no prompts or answers.
 
 Configure the exact model prices under `trustscf.llm-gateway.billing.prices`:
 

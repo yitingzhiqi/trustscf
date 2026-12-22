@@ -12,8 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.spi.LoggingEventBuilder;
@@ -25,15 +24,13 @@ final class BillingUsage {
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(8);
 
     private final BillingSettings settings;
-    private final UsageStore store;
-    private final Executor writer;
+    private final Consumer<UsageRecord> writer;
     private final Clock clock;
     private final Map<ModelTarget, BillingSettings.Price> prices = new HashMap<>();
     private final Map<ModelTarget, Instant> warnings = new LinkedHashMap<>();
 
-    BillingUsage(BillingSettings settings, UsageStore store, Executor writer, Clock clock) {
+    BillingUsage(BillingSettings settings, Consumer<UsageRecord> writer, Clock clock) {
         this.settings = settings;
-        this.store = store;
         this.writer = writer;
         this.clock = clock;
         for (var price : settings.prices()) {
@@ -42,7 +39,7 @@ final class BillingUsage {
     }
 
     static BillingUsage disabled() {
-        return new BillingUsage(new BillingSettings(false, 1, Set.of(), null), null, null, Clock.systemUTC());
+        return new BillingUsage(new BillingSettings(false, 1, null, Set.of(), null), null, Clock.systemUTC());
     }
 
     UsageRecord prepare(String caller, String endpoint, String provider, String model, ModelTarget served,
@@ -86,21 +83,8 @@ final class BillingUsage {
     }
 
     void record(UsageRecord row) {
-        if (row == null) {
-            return;
-        }
-        try {
-            writer.execute(() -> {
-                try {
-                    store.insert(row);
-                } catch (RuntimeException error) {
-                    log.atWarn().addKeyValue("event", "usage_record_failed")
-                            .addKeyValue("exception", error.getClass().getSimpleName())
-                            .log("LLM gateway usage write failed");
-                }
-            });
-        } catch (RejectedExecutionException error) {
-            log.atWarn().addKeyValue("event", "usage_dropped").log("LLM gateway usage writer rejected record");
+        if (row != null) {
+            writer.accept(row);
         }
     }
 

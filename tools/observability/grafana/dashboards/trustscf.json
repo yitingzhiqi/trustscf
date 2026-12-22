@@ -707,6 +707,72 @@
           "legendFormat": "{{from_provider}} → {{to_provider}} / {{reason}}"
         }
       ]
+    },
+    {
+      "type": "timeseries",
+      "id": 23,
+      "title": "计费待补写行数",
+      "gridPos": {
+        "x": 12,
+        "y": 79,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trustscf-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trustscf-prometheus"
+          },
+          "expr": "sum by (application) (llm_gateway_usage_spool_rows)",
+          "legendFormat": "{{application}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "id": 24,
+      "title": "过去五分钟计费丢弃数",
+      "gridPos": {
+        "x": 0,
+        "y": 87,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trustscf-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trustscf-prometheus"
+          },
+          "expr": "sum by (reason) (increase(llm_gateway_usage_dropped_total[5m]))",
+          "legendFormat": "{{reason}}"
+        }
+      ]
     }
   ]
 }

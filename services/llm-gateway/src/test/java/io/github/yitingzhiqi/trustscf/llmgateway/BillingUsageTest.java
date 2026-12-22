@@ -1,10 +1,13 @@
 package io.github.yitingzhiqi.trustscf.llmgateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -17,12 +20,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executor;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -52,7 +55,7 @@ class BillingUsageTest {
     @Test
     void completionLogUsesTheStoredUsageId(CapturedOutput output) throws Exception {
         var store = new MemoryStore();
-        try (var gateway = new Gateway(store, Runnable::run, false, false, KEY)) {
+        try (var gateway = new Gateway(store::insert, false, false, KEY)) {
             assertThat(gateway.send(CHAT, null, BODY).getStatus()).isEqualTo(401);
             assertThat(gateway.send(CHAT, CALLER, BODY).getStatus()).isEqualTo(200);
         }
@@ -65,7 +68,7 @@ class BillingUsageTest {
     @Test
     void recordsCombinedCostAndCacheSavingsWithoutChangingProxyResponse(CapturedOutput output) throws Exception {
         var store = new MemoryStore();
-        try (var gateway = new Gateway(store, Runnable::run, false, true, KEY)) {
+        try (var gateway = new Gateway(store::insert, false, true, KEY)) {
             var first = gateway.send(CHAT, CALLER, BODY);
             var second = gateway.send(CHAT, CALLER, BODY);
             assertThat(first.getContentAsString()).isEqualTo(second.getContentAsString()).isEqualTo(OK);
@@ -97,7 +100,7 @@ class BillingUsageTest {
     @Test
     void chargesTheFallbackAndUsesInputRateForTotalOnly(CapturedOutput output) throws Exception {
         var store = new MemoryStore();
-        try (var gateway = new Gateway(store, Runnable::run, false, false, KEY)) {
+        try (var gateway = new Gateway(store::insert, false, false, KEY)) {
             gateway.reply.set(FakeUpstream.Reply.json(500, "{}"));
             assertThat(gateway.send(CHAT, CALLER, BODY).getStatus()).isEqualTo(200);
             var fallback = store.rows.getFirst();
@@ -127,7 +130,7 @@ class BillingUsageTest {
     @Test
     void logsUnknownUsageAndCacheSavingsRemainUnknown() throws Exception {
         var store = new MemoryStore();
-        try (var gateway = new Gateway(store, Runnable::run, false, true, KEY)) {
+        try (var gateway = new Gateway(store::insert, false, true, KEY)) {
             gateway.reply.set(FakeUpstream.Reply.json(200, "{}"));
             gateway.send(CHAT, CALLER, BODY);
             gateway.send(CHAT, CALLER, BODY);
@@ -172,7 +175,7 @@ class BillingUsageTest {
     @Test
     void storesUpstreamErrorsAndSkipsAdmissionRejections() throws Exception {
         var store = new MemoryStore();
-        try (var gateway = new Gateway(store, Runnable::run, true, false, KEY)) {
+        try (var gateway = new Gateway(store::insert, true, false, KEY)) {
             assertThat(gateway.send(CHAT, null, BODY).getStatus()).isEqualTo(401);
             assertThat(gateway.send(CHAT, CALLER, "{}").getStatus()).isEqualTo(400);
             assertThat(gateway.send(CHAT, CALLER, "x".repeat(4096)).getStatus()).isEqualTo(413);
@@ -184,7 +187,7 @@ class BillingUsageTest {
             gateway.reply.set(FakeUpstream.Reply.json(200, "x".repeat(4096)));
             assertThat(gateway.send("/v1/reranks", "risk-agent", "{\"model\":\"qwen/rank\"}").getStatus()).isEqualTo(502);
         }
-        try (var gateway = new Gateway(store, Runnable::run, false, false, "")) {
+        try (var gateway = new Gateway(store::insert, false, false, "")) {
             assertThat(gateway.send("/v1/reranks", CALLER, "{\"model\":\"qwen/rank\"}").getStatus()).isEqualTo(503);
         }
         assertThat(store.rows).extracting(UsageRecord::status).containsExactly(400, 429, 502, 503);
@@ -200,7 +203,7 @@ class BillingUsageTest {
     @Test
     void doesNotReportMissingPriceForFailedRequests(CapturedOutput output) throws Exception {
         var store = new MemoryStore();
-        try (var gateway = new Gateway(store, Runnable::run, false, false, KEY)) {
+        try (var gateway = new Gateway(store::insert, false, false, KEY)) {
             gateway.reply.set(FakeUpstream.Reply.json(400, "{}"));
             assertThat(gateway.send(CHAT, CALLER, BODY.replace("qwen/primary", "qwen/unpriced")).getStatus())
                     .isEqualTo(400);
@@ -214,45 +217,39 @@ class BillingUsageTest {
     }
 
     @Test
-    void storageErrorsAndAFullQueueLeaveTheResponseIntact(CapturedOutput output) throws Exception {
-        var failingStore = new MemoryStore() {
+    void responseIsIntactWhileMysqlFailsAndTheRowIsWrittenLater(@TempDir Path directory, CapturedOutput output)
+            throws Exception {
+        var available = new AtomicBoolean();
+        var store = new MemoryStore() {
             @Override
             public void insert(UsageRecord row) {
-                throw new IllegalStateException("synthetic-secret-error-message");
-            }
-        };
-        try (var gateway = new Gateway(failingStore, Runnable::run, false, false, KEY)) {
-            assertThat(gateway.send(CHAT, CALLER, BODY).getStatus()).isEqualTo(200);
-        }
-        var entered = new CountDownLatch(1);
-        var release = new CountDownLatch(1);
-        var blockedStore = new MemoryStore() {
-            @Override
-            public void insert(UsageRecord row) {
-                entered.countDown();
-                try {
-                    assertTrue(release.await(5, TimeUnit.SECONDS));
-                } catch (InterruptedException error) {
-                    Thread.currentThread().interrupt();
-                    throw new AssertionError(error);
+                if (!available.get()) {
+                    throw new IllegalStateException("synthetic-secret-error-message");
                 }
                 super.insert(row);
             }
         };
-        try (var writer = new UsageWriter(1);
-                var gateway = new Gateway(blockedStore, writer, false, false, KEY)) {
-            try {
-                assertThat(gateway.send(CHAT, CALLER, BODY).getStatus()).isEqualTo(200);
-                assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
-                assertThat(gateway.send(CHAT, CALLER, BODY).getStatus()).isEqualTo(200);
-                assertThat(gateway.send(CHAT, CALLER, BODY).getStatus()).isEqualTo(200);
-            } finally {
-                release.countDown();
+        try (var spool = new UsageSpool(directory, 100_000);
+                var writer = new UsageWriter(store, spool, 1, UsageWriterTest.FAST, new SimpleMeterRegistry());
+                var gateway = new Gateway(writer::write, false, false, KEY)) {
+            var response = gateway.send(CHAT, CALLER, BODY);
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.getContentAsString()).isEqualTo(OK);
+            await().untilAsserted(() -> assertThat(spool.rows()).isEqualTo(1));
+            try (var files = Files.list(directory)) {
+                for (Path file : files.toList()) {
+                    assertThat(Files.readString(file)).doesNotContain(PROMPT, KEY, "synthetic-private-answer");
+                }
             }
+            available.set(true);
+            await().untilAsserted(() -> assertThat(spool.rows()).isZero());
         }
-        assertThat(blockedStore.rows).hasSize(2);
+        assertThat(store.rows).singleElement().satisfies(row -> {
+            assertThat(row.cost()).isEqualTo(new BigDecimal("0.00120000"));
+            assertThat(row.usageDate()).isEqualTo(LocalDate.of(2026, 12, 11));
+        });
         assertThat(output.getAll()).contains("event=\"usage_record_failed\"", "exception=\"IllegalStateException\"",
-                "event=\"usage_dropped\"").doesNotContain("synthetic-secret-error-message");
+                "event=\"usage_store_recovered\"").doesNotContain("synthetic-secret-error-message", "usage_dropped");
     }
 
     private static BillingSettings.Price price(String model, String currency, String input, String output) {
@@ -301,7 +298,7 @@ class BillingUsageTest {
         private final ProxyService service;
         private final MockMvc mvc;
 
-        Gateway(UsageStore store, Executor writer, boolean rateLimit, boolean caching, String key) {
+        Gateway(Consumer<UsageRecord> writer, boolean rateLimit, boolean caching, String key) {
             var qwen = new GatewayProperties.Provider(primary.url("/v1"), primary.url("/v1"), key);
             var deepseek = new GatewayProperties.Provider(backup.url("/v1"), null, KEY);
             var route = new GatewayProperties.Route(null, "qwen/*", null, List.of("deepseek/backup"));
@@ -326,7 +323,7 @@ class BillingUsageTest {
             var caches = caching ? new ResponseCaches(new CacheSettings(true, "billing", Duration.ofMinutes(1),
                     Duration.ofMinutes(1), DataSize.ofKilobytes(1)), new MemoryResponseCache(clock), clock)
                     : MemoryResponseCache.disabled();
-            var billing = new BillingUsage(new BillingSettings(true, 1, Set.of(), PRICES), store, writer, clock);
+            var billing = new BillingUsage(new BillingSettings(true, 1, null, Set.of(), PRICES), writer, clock);
             mvc = MockMvcBuilders.standaloneSetup(
                     new ProxyController(service, FakeUpstream.JSON, properties, limits, caches,
                             new PromptRedactor(FakeUpstream.JSON, true, PromptRedactor.DEFAULT_TYPES),
