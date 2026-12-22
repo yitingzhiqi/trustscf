@@ -93,8 +93,23 @@ public final class Evaluator {
         Integer goldVector = null;
         Integer goldKeyword = null;
         Integer goldFused = null;
+        List<Integer> evidenceRanks = List.of();
         Boolean allDocs = null;
-        if (hits != null && q.category() != EvalQuestion.Category.UNANSWERABLE) {
+        if (hits != null && !q.evidence().isEmpty()) {
+            List<Set<String>> gold = evidenceChunks(q);
+            if (gold == null || gold.stream().anyMatch(Set::isEmpty)) {
+                // An evidence statement no chunk contains is a broken question, not a retrieval miss.
+                error = error != null ? error : gold == null ? "chunks lookup failed" : "evidence not in the document";
+            } else {
+                evidenceRanks = ranks(hits, gold);
+                goldRank = covered(evidenceRanks);
+                JsonNode debug = search.body().path("debug");
+                goldVector = covered(ranks(debug.path("vector"), gold));
+                goldKeyword = covered(ranks(debug.path("keyword"), gold));
+                goldFused = covered(gold.stream().map(g -> fusedRank(debug.path("fused"), g))
+                        .map(r -> r == null ? 0 : r).toList());
+            }
+        } else if (hits != null && q.answerable()) {
             Set<String> seen = new HashSet<>();
             for (JsonNode h : hits) {
                 DocRef ref = new DocRef(h.path("docId").asString(), h.path("version").asInt());
@@ -182,7 +197,7 @@ public final class Evaluator {
             }
         }
         return new QuestionResult(q.id(), q.category(), q.question(), q.expectedAnswer(), q.expectedDocs(), topScore,
-                reranked, goldRank, goldVector, goldKeyword, goldFused, allDocs, search.millis(), answered, refusal,
+                reranked, goldRank, goldVector, goldKeyword, goldFused, evidenceRanks, allDocs, search.millis(), answered, refusal,
                 text, citations, warnings, answer.millis(), ruleCorrect, citesExpected, precision, judgeCorrect,
                 verdict, error);
     }
@@ -195,14 +210,9 @@ public final class Evaluator {
     private Set<String> goldChunks(EvalQuestion q) {
         Set<String> gold = new HashSet<>();
         for (DocRef ref : q.expectedDocs()) {
-            JsonNode chunks = chunkCache.get(ref);
+            JsonNode chunks = chunks(ref);
             if (chunks == null) {
-                KnowledgeClient.Timed t = knowledge.chunks(ref.docId(), ref.version());
-                if (t.status() != 200 || !t.body().isArray()) {
-                    return null;
-                }
-                chunks = t.body();
-                chunkCache.put(ref, chunks);
+                return null;
             }
             for (JsonNode c : chunks) {
                 if (AnswerMatcher.matches(c.path("text").asString(), q.matchers())) {
@@ -211,6 +221,49 @@ public final class Evaluator {
             }
         }
         return gold;
+    }
+
+    /** For each evidence statement the chunks that contain it, or {@code null} when a chunk list could not be read. */
+    private List<Set<String>> evidenceChunks(EvalQuestion q) {
+        List<Set<String>> out = new ArrayList<>();
+        for (EvalQuestion.Evidence e : q.evidence()) {
+            JsonNode chunks = chunks(e.doc());
+            if (chunks == null) {
+                return null;
+            }
+            Set<String> ids = new HashSet<>();
+            for (JsonNode c : chunks) {
+                if (c.path("text").asString().contains(e.text())) {
+                    ids.add(c.path("chunkId").asString());
+                }
+            }
+            out.add(ids);
+        }
+        return out;
+    }
+
+    /** The chunk list of a version, or {@code null} when it could not be read. */
+    private JsonNode chunks(DocRef ref) {
+        JsonNode chunks = chunkCache.get(ref);
+        if (chunks == null) {
+            KnowledgeClient.Timed t = knowledge.chunks(ref.docId(), ref.version());
+            if (t.status() != 200 || !t.body().isArray()) {
+                return null;
+            }
+            chunks = t.body();
+            chunkCache.put(ref, chunks);
+        }
+        return chunks;
+    }
+
+    /** The best rank of each evidence statement's chunks in a hit list; 0 for a statement that is not in it. */
+    static List<Integer> ranks(JsonNode hits, List<Set<String>> gold) {
+        return gold.stream().map(g -> bestRank(hits, g)).map(r -> r == null ? 0 : r).toList();
+    }
+
+    /** The rank by which every statement has been seen, or {@code null} when one is missing. */
+    static Integer covered(List<Integer> ranks) {
+        return ranks.isEmpty() || ranks.contains(0) ? null : java.util.Collections.max(ranks);
     }
 
     static Integer bestRank(JsonNode route, Set<String> gold) {

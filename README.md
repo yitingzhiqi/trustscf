@@ -10,7 +10,7 @@
 
 | Measured result | Value | Report |
 |---|---|---|
-| RAG retrieval, Recall@5 | **1.00** (Recall@1 0.67) on 75 answerable questions; 15/15 unanswerable ones refused | [RAG evaluation](docs/eval/p2-rag-2026-12-10-t209.md) |
+| RAG on 30 hard questions (colloquial, multi-hop, cross-document) | All evidence in the top 5 for **80%**; **23/25** and 22/25 answered correctly in two runs; 5/5 near-miss questions refused. Template questions: Recall@5 1.00 with 9 documents, 0.96 with 33 | [RAG evaluation](docs/eval/rag-hard-2026-12-22.md) |
 | Risk Agent, rule-graded runs passed | **58/60** (20 tasks × 3, Qwen), including prompt-injection tasks 20/21 | [Agent evaluation](docs/eval/p3-agent-2026-12-11.md) |
 | Same task asked 10 times, same recommendation | **9/12 → 11/12** financing reviews; malformed answers 8/120 → 0/120 | [Agent consistency](docs/eval/agent-consistency-2026-12-22.md) |
 | IoT ingest at 100 readings/s | p99 **10.7 s → 0.49 s**, loss 7.5% → 0, after moving from one thread to 8 per-device lanes | [Load tests](docs/perf/pc2-baseline.md) |
@@ -135,7 +135,7 @@ TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 Io
 
 实测数据：
 
-- 文档问答：75 道可答题 Recall@5 1.00（Recall@1 0.67），15 道无答案题全部拒答，见 [RAG 评测](docs/eval/p2-rag-2026-12-10-t209.md)。
+- 文档问答：30 道难题（口语化、多跳、跨文档比较）中，前 5 条找齐全部依据的占 80%，两轮分别答对 23/25、22/25，5 道近似无答案题全部拒答；模板题 Recall@5 在 9 份文档时为 1.00，33 份时为 0.96，见 [RAG 评测](docs/eval/rag-hard-2026-12-22.md)。
 - 风控 Agent：20 个任务各跑 3 次，千问按规则判分通过 58/60，见 [Agent 评测](docs/eval/p3-agent-2026-12-11.md)。同一题问 10 次，建议全部一致的融资题从 9/12 提高到 11/12，见[一致性评测](docs/eval/agent-consistency-2026-12-22.md)。
 - IoT 接入：每秒 100 条读数下，由单线程改为按设备分 8 道后，p99 从 10.7 秒降到 0.49 秒，丢失从 7.5% 降到 0，见[压测报告](docs/perf/pc2-baseline.md)。
 

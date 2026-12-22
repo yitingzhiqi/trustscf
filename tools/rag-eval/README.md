@@ -26,6 +26,7 @@ before running, or recall will be low for the wrong reason.
 | `--judge` | none | `openai` or `claude`; `qwen` is refused (it writes the answers) |
 | `--judge-model` | `gpt-5.5` / `claude-haiku-5-5` | judge model |
 | `--judge-effort` | `medium` | OpenAI `reasoning_effort` |
+| `--set` | `all` | `base` (template questions), `hard` (hand-written) or `all`; with `hard` the template numbers are left at 0 |
 | `--questions-only` | off | write `questions.json` and stop |
 
 Outputs: `questions.json` (the set), `results.json` (per question: search ranks, best rerank score, answer, citations,
@@ -40,6 +41,16 @@ rule and judge verdicts), `summary.json` (headline numbers and the threshold swe
 | CROSS | the largest value of one fact across a kind of contract (only when the maximum is unique) | names the winner |
 | UNANSWERABLE | `src/main/resources/unanswerable.txt`, written for the default data (seed 42) | refusal |
 
+The hard set (T610, ADR-0034) is hand-written in `src/main/resources/hard-questions.json` for the default data
+(seed 42, `--revise 1`); with other data the whole set is skipped and the run says so.
+
+| Category | Asks | Right outcome |
+|---|---|---|
+| COLLOQUIAL | one fact in everyday words, without the clause's name | the value |
+| MULTI_HOP | two to four statements combined, sometimes with arithmetic or a policy rule | the conclusion |
+| COMPARE | two documents against each other | names the winner |
+| NEAR_MISS | a plausible term a real document does not contain | refusal |
+
 ## Scores
 
 - Retrieval: the gold hit is the first hit from an expected document version whose text contains the value. Recall@k,
@@ -52,8 +63,13 @@ rule and judge verdicts), `summary.json` (headline numbers and the threshold swe
 - Judge: `answer_correct` against the reference, `answer_supported` (all cited passages together support every claim)
   and per citation whether it gives evidence for the sentence citing it. A refusal is graded without a call. An
   unusable reply is retried once, then recorded as a judge failure; the run goes on.
+- Hard set, reported under `hard` and never mixed into the numbers above: a question lists every statement its answer
+  needs. `allEvidence@k` counts questions with all of them in the first k hits, `evidenceRecall@k` counts statements,
+  and the route numbers use the same all-evidence rule. Questions whose evidence could not be looked up
+  are left out of these and counted in `retrievalUnmeasured`. A matcher may list alternatives (`a|b`). Trust the judge over
+  the rules here: an answer can contain the right numbers and the wrong conclusion.
 - Threshold sweep: replays `min-rerank-score` from 0.00 to 0.80 on the recorded best rerank scores. Questions the run
   itself refused before the model are counted as unknown at lower thresholds, not guessed.
 
-The 2026-12-10 results are in `docs/eval/p2-rag-2026-12-10.md`. Exit codes: 0 done, 1 knowledge unreachable, manifest
+Results: `docs/eval/p2-rag-2026-12-10.md`, and the hard set in `docs/eval/rag-hard-2026-12-22.md`. Exit codes: 0 done, 1 knowledge unreachable, manifest
 missing or judge key missing, 2 bad options.

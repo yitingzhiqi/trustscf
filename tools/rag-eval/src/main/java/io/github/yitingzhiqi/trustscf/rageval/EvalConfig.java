@@ -10,10 +10,16 @@ import java.util.Locale;
  *
  * @param judge null for rules only; never QWEN, which writes the answers being judged
  * @param judgeModel null for the common-ai default of that provider
+ * @param set which questions to run
  * @param questionsOnly write {@code questions.json} and stop, without calling knowledge
  */
 public record EvalConfig(Path manifest, URI knowledgeUrl, int topK, int concurrency, Path out, ModelProvider judge,
-        String judgeModel, String judgeEffort, boolean questionsOnly) {
+        String judgeModel, String judgeEffort, boolean questionsOnly, QuestionSet set) {
+
+    /** Which questions to run: the template set, the hand-written hard set, or both. */
+    public enum QuestionSet {
+        BASE, HARD, ALL
+    }
 
     public static final String USAGE = """
             Usage: java -jar rag-eval.jar [options]
@@ -25,6 +31,7 @@ public record EvalConfig(Path manifest, URI knowledgeUrl, int topK, int concurre
               --judge PROVIDER     also grade with a model: openai or claude (default none: rules only)
               --judge-model NAME   judge model (default gpt-5.5 for openai, claude-haiku-5-5 for claude)
               --judge-effort LVL   OpenAI reasoning effort: none, minimal, low, medium, high, xhigh (default medium)
+              --set NAME           base (template questions), hard (hand-written, default data only) or all (default)
               --questions-only     write questions.json and stop, without calling knowledge
             """;
 
@@ -44,6 +51,7 @@ public record EvalConfig(Path manifest, URI knowledgeUrl, int topK, int concurre
         String judgeModel = null;
         String judgeEffort = null;
         boolean questionsOnly = false;
+        QuestionSet set = QuestionSet.ALL;
         for (int i = 0; i < args.length; i++) {
             String option = args[i];
             if (option.equals("--help") || option.equals("-h")) {
@@ -65,6 +73,7 @@ public record EvalConfig(Path manifest, URI knowledgeUrl, int topK, int concurre
                     case "--judge" -> judge = ModelProvider.valueOf(value.toUpperCase(Locale.ROOT));
                     case "--judge-model" -> judgeModel = value;
                     case "--judge-effort" -> judgeEffort = value;
+                    case "--set" -> set = QuestionSet.valueOf(value.toUpperCase(Locale.ROOT));
                     default -> throw new IllegalArgumentException("Unknown option " + option);
                 }
             } catch (NumberFormatException e) {
@@ -77,7 +86,7 @@ public record EvalConfig(Path manifest, URI knowledgeUrl, int topK, int concurre
             }
         }
         return new EvalConfig(manifest, knowledge, topK, concurrency, out, judge, judgeModel, judgeEffort,
-                questionsOnly);
+                questionsOnly, set);
     }
 
     private static void require(boolean ok, String message) {

@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Builds the evaluation set from doc-datagen's {@code manifest.json} (T203) plus the fixed list of unanswerable
@@ -156,6 +157,57 @@ public final class QuestionSetBuilder {
                     "资料中没有答案，正确的做法是拒答。", List.of(), List.of()));
         }
         return List.copyOf(out);
+    }
+
+    /** The hand-written hard questions, bundled as {@code hard-questions.json} (T610). */
+    public static JsonNode defaultHard() {
+        try (InputStream in = QuestionSetBuilder.class.getResourceAsStream("/hard-questions.json")) {
+            Objects.requireNonNull(in, "hard-questions.json missing from the jar");
+            return JsonMapper.builder().build().readTree(in);
+        } catch (IOException e) {
+            throw new IllegalStateException("cannot read hard-questions.json", e);
+        }
+    }
+
+    /**
+     * The hard questions, bound to the latest version of the documents they name. They are written for the default
+     * doc-datagen data, so they apply all together or not at all: when a document is missing, or a quoted
+     * {@code label：value} differs from the manifest's fact, the data is not theirs and the result is empty.
+     */
+    public static List<EvalQuestion> hard(JsonNode manifest, JsonNode hard) {
+        Map<String, Doc> latest = new LinkedHashMap<>();
+        for (Doc d : readDocs(manifest)) {
+            latest.merge(d.docId(), d, (a, b) -> b.version() > a.version() ? b : a);
+        }
+        List<EvalQuestion> out = new ArrayList<>();
+        for (JsonNode h : hard) {
+            List<EvalQuestion.Evidence> evidence = new ArrayList<>();
+            for (JsonNode e : h.path("evidence")) {
+                Doc doc = latest.get(e.path("doc").asString());
+                String text = e.path("text").asString();
+                if (doc == null || contradicts(doc, text)) {
+                    return List.of();
+                }
+                evidence.add(new EvalQuestion.Evidence(new DocRef(doc.docId(), doc.version()), text));
+            }
+            Category category = Category.valueOf(h.path("category").asString());
+            List<String> matchers = new ArrayList<>();
+            h.path("matchers").forEach(m -> matchers.add(m.asString()));
+            out.add(new EvalQuestion(h.path("id").asString(), category, h.path("question").asString(),
+                    category.answerable() ? h.path("answer").asString() : "资料中没有答案，正确的做法是拒答。", matchers,
+                    evidence.stream().map(EvalQuestion.Evidence::doc).distinct().toList(), evidence));
+        }
+        return List.copyOf(out);
+    }
+
+    /** True when the text states one of the document's facts with another value than the manifest records. */
+    private static boolean contradicts(Doc doc, String text) {
+        int colon = text.indexOf('：');
+        if (colon < 0) {
+            return false;
+        }
+        return doc.labels().entrySet().stream().noneMatch(l -> l.getValue().equals(text.substring(0, colon))
+                && doc.facts().get(l.getKey()).equals(text.substring(colon + 1)));
     }
 
     static List<Doc> readDocs(JsonNode manifest) {
