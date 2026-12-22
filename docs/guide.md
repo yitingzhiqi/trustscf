@@ -408,7 +408,7 @@ docker image rm "${DEMO_IMAGE:?先选择一个演示镜像标签}"
 - Jenkins 的配置与流水线核对见[CI 手册](ci-jenkins.md)。
 - 可观测故障演练使用 `make obs-drill`。[T502 演练](observability/drill-T502.md)
 - 压测环境、启动和结果口径见[压测工具](../tools/perf/README.md)。
-- Helm/k3s 部署见 [Kubernetes 部署](k8s-deploy.md)，已在云端临时 k3s 验收，交付主机上还没有常驻集群。
+- Helm/k3s 部署见 [Kubernetes 部署](k8s-deploy.md)，已在云端临时 k3s 和交付主机 dev-kamatera 上验收；交付主机上的 k3s 默认停止，需要时再启动。
 
 ## 8. 故障排查
 

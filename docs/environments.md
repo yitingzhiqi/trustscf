@@ -52,7 +52,7 @@
 | Elasticsearch 9.5.7 | 1 GB（堆 512 MB） | 9200 | 用户 `elastic` / `ELASTIC_PASSWORD` | 单节点，关闭 ML、HTTP 不加 TLS（只经隧道），中文用内置 `cjk` 分析器（ADR-0016） |
 | Milvus 2.6.27 | 2 GB | 19530（gRPC 与 REST）、9091（健康检查） | 用户 `root` / `MILVUS_ROOT_PASSWORD`，令牌 `root:<密码>` | 密码只在初始化空数据卷时生效 |
 
-同机常驻：Jenkins 控制器约 0.9 GB（127.0.0.1:8080）；k3s 目前没有常驻运行。实测占用见下文“部署记录”。
+同机常驻：Jenkins 控制器约 0.9 GB（127.0.0.1:8080）；k3s 已安装但默认停止，2026-12-22 实跑后关闭（`docs/k8s-deploy.md` 第 7 节），连同三个服务运行时约占 2.3 GB。实测占用见下文“部署记录”。
 
 **主机准备（管理员 `ubuntu`，一次）**：ES 需要 `vm.max_map_count ≥ 262144`（系统默认 65530）：
 
