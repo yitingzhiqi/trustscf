@@ -1,0 +1,317 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "IoT: temperature windows of a shipment batch",
+    "description" : "Ten-minute temperature windows per batch, and a check of the original readings against the chain.\nDevices report over MQTT, not over this API.",
+    "version" : "0.1.0"
+  },
+  "servers" : [ {
+    "url" : "http://localhost:8080",
+    "description" : "gateway-edge"
+  } ],
+  "security" : [ {
+    "bearerAuth" : [ ]
+  } ],
+  "tags" : [ {
+    "name" : "Batches",
+    "description" : "Temperature windows of a shipment batch"
+  } ],
+  "paths" : {
+    "/api/iot/batches/{batchId}/windows" : {
+      "get" : {
+        "tags" : [ "Batches" ],
+        "summary" : "List the temperature windows of a batch",
+        "description" : "Oldest first.",
+        "operationId" : "listTemperatureWindowsOfBatch",
+        "parameters" : [ {
+          "name" : "batchId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "limit",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 2016
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The windows; empty for an unknown batch",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BatchWindowsView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Malformed batch id or limit",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The time-series store cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/iot/batches/{batchId}/windows/{window}/verification" : {
+      "get" : {
+        "tags" : [ "Batches" ],
+        "summary" : "Verify a window against the chain",
+        "description" : "Recomputes the Merkle root from the original readings. A mismatch is a normal answer (200).",
+        "operationId" : "verifyWindowAgainstChain",
+        "parameters" : [ {
+          "name" : "batchId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "window",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The comparison",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/WindowVerification"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Malformed batch id or window",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such window",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "Object storage, the ledger or the time-series store cannot be reached",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "BatchWindowsView" : {
+        "type" : "object",
+        "properties" : {
+          "batchId" : {
+            "type" : "string"
+          },
+          "windows" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/WindowView"
+            }
+          },
+          "truncated" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "Problem" : {
+        "type" : "object",
+        "description" : "RFC 9457 problem. Branch on `code`, not on `detail`.",
+        "properties" : {
+          "type" : {
+            "type" : "string",
+            "description" : "urn:trustscf:error: plus the code"
+          },
+          "title" : {
+            "type" : "string",
+            "description" : "Name of the HTTP status"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "detail" : {
+            "type" : "string"
+          },
+          "instance" : {
+            "type" : "string",
+            "description" : "Request path"
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "Stable, for example COMMON.FORBIDDEN"
+          },
+          "requestId" : {
+            "type" : "string",
+            "description" : "Quote this when reporting a problem"
+          },
+          "errors" : {
+            "type" : "array",
+            "description" : "Rejected fields, on validation errors only",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "field" : {
+                  "type" : "string"
+                },
+                "message" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "WindowVerification" : {
+        "type" : "object",
+        "properties" : {
+          "status" : {
+            "type" : "string",
+            "enum" : [ "MATCH", "MISMATCH", "NOT_ANCHORED", "OBJECT_MISSING" ]
+          },
+          "anchorKey" : {
+            "type" : "string"
+          },
+          "objectKey" : {
+            "type" : "string"
+          },
+          "recomputedRoot" : {
+            "type" : "string"
+          },
+          "onChainRoot" : {
+            "type" : "string"
+          },
+          "readings" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "problems" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
+      "WindowView" : {
+        "type" : "object",
+        "properties" : {
+          "windowStart" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "windowEnd" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "anchorKey" : {
+            "type" : "string"
+          },
+          "merkleRoot" : {
+            "type" : "string"
+          },
+          "readings" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "deviceCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "temperatureMin" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "temperatureMax" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "temperatureAvg" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "excursionReadings" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "anchorStatus" : {
+            "type" : "string"
+          }
+        }
+      }
+    },
+    "securitySchemes" : {
+      "bearerAuth" : {
+        "type" : "http",
+        "description" : "JWT checked by gateway-edge. The roles claim (BUYER, SUPPLIER, FUNDER, RISK_AGENT) decides what the caller may do.",
+        "scheme" : "bearer",
+        "bearerFormat" : "JWT"
+      }
+    }
+  }
+}

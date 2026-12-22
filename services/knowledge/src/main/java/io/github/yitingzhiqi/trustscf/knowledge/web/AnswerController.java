@@ -9,6 +9,10 @@ import io.github.yitingzhiqi.trustscf.knowledge.answer.AnswerUnavailableExceptio
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentType;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchFilter;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchUnavailableException;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -20,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
  * changes nothing, so no idempotency key is needed; the answer may differ between calls only as the model or the
  * documents change.
  */
+@Tag(name = "Answers", description = "Grounded question answering")
 @RestController
 @RequestMapping("/api/knowledge")
 class AnswerController {
@@ -34,9 +39,16 @@ class AnswerController {
      * @param docType only this type of document, or {@code null} for all
      * @param docIds only these documents, or {@code null}/empty for all
      */
-    record AnswerBody(String question, DocumentType docType, List<String> docIds) {
+    record AnswerBody(@Schema(requiredMode = Schema.RequiredMode.REQUIRED) String question,
+            DocumentType docType, List<String> docIds) {
     }
 
+    @Operation(summary = "Ask a question",
+            description = "Read-only. Answers only from the documents, with citations. Refusals and conflicting "
+                    + "sources are normal answers (200).")
+    @ApiResponse(responseCode = "200", description = "The answer, or a refusal with its reason")
+    @ApiResponse(responseCode = "400", description = "Empty or oversized question")
+    @ApiResponse(responseCode = "503", description = "The keyword index or the model cannot be reached; retry later")
     @PostMapping("/answer")
     AnswerResult answer(@RequestBody AnswerBody body) {
         try {

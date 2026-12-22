@@ -115,3 +115,33 @@ test('the static demo replays the whole story without a backend', async ({ page 
   // Every answer came from the recording: the browser never asked a server for /api or /auth.
   expect(backendCalls).toEqual([])
 })
+
+test('the API reference shows every service without sending requests', async ({ page }) => {
+  test.skip(!STATIC, 'set TRUSTSCF_E2E_STATIC=1 to run against web/dist-static')
+  const origin = new URL(test.info().project.use.baseURL!).origin
+  const elsewhere: string[] = []
+  page.on('request', (request) => {
+    if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== origin) elsewhere.push(request.url())
+  })
+
+  await page.goto('./api-docs/')
+  const select = page.locator('.topbar select')
+  const services = await select.locator('option').allTextContents()
+  expect(services).toHaveLength(7)
+  for (const service of services) {
+    await select.selectOption({ label: service })
+    await expect(page.locator('.info .link')).toHaveText(`specs/${service}.json`)
+    await expect(page.locator('.opblock').first()).toBeVisible()
+    await expect(page.locator('.errors-wrapper')).toHaveCount(0)
+  }
+
+  await select.selectOption({ label: 'scf-core' })
+  await page.locator('#operations-Orders-placeOrder .opblock-summary-control').click()
+  const operation = page.locator('#operations-Orders-placeOrder')
+  await expect(operation).toContainText('Idempotency-Key')
+  await expect(operation.locator('.responses-table')).toContainText('409')
+  await expect(operation.getByRole('button', { name: 'Try it out' })).toHaveCount(0)
+  await page.screenshot({ path: `${SHOTS}/T613-api-docs.png` })
+  // Everything is served from the same site: no CDN, no validator badge.
+  expect(elsewhere).toEqual([])
+})

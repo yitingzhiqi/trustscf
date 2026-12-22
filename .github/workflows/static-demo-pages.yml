@@ -1,12 +1,12 @@
-# Publishes the static web demo (T607) to GitHub Pages: the pages replay answers recorded from the real backend,
-# so this needs no secret, no backend and no model key. Runs when web/ changes on main, or by hand.
+# Publishes the static web demo (T607) and the API reference (T613, /api-docs/) to GitHub Pages: the pages replay answers recorded from the real backend,
+# so this needs no secret, no backend and no model key. Runs when web/ or docs/api/ changes on main, or by hand.
 # One-time setting by the repository owner: Settings > Pages > Source: GitHub Actions.
 name: static-demo-pages
 
 on:
   push:
     branches: [main]
-    paths: ['web/**', '.github/workflows/static-demo-pages.yml']
+    paths: ['web/**', 'docs/api/**', '.github/workflows/static-demo-pages.yml']
   workflow_dispatch:
 
 permissions:

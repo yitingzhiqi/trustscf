@@ -3,6 +3,7 @@ package io.github.yitingzhiqi.trustscf.riskagent.audit;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentErrorCode;
 import io.github.yitingzhiqi.trustscf.riskagent.downstream.LedgerApi;
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 
@@ -38,6 +39,7 @@ public class RunVerification {
         return "agent-run:" + runId;
     }
 
+    @Schema(name = "RunVerification")
     public record View(String runId, String storedSha256, String recomputedSha256, String ledgerStatus,
             boolean intact) {
     }

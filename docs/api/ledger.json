@@ -1,0 +1,505 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "Ledger: anchoring on the consortium chain",
+    "description" : "Writes hashes and receivable state changes to the FISCO BCOS chain and reads them back.\nOnly hashes, states and key events go on chain, never the originals.\n\nWrites are stored first and sent afterwards, so they are accepted while the chain is down.\nReads ask the chain directly.",
+    "version" : "0.1.0"
+  },
+  "servers" : [ {
+    "url" : "http://localhost:8080",
+    "description" : "gateway-edge"
+  } ],
+  "security" : [ {
+    "bearerAuth" : [ ]
+  } ],
+  "tags" : [ {
+    "name" : "Ledger",
+    "description" : "Anchor, verify, history"
+  } ],
+  "paths" : {
+    "/api/ledger/anchors" : {
+      "post" : {
+        "tags" : [ "Ledger" ],
+        "summary" : "Anchor a hash",
+        "description" : "Idempotent by business key and hash: anchoring the same pair again changes nothing.",
+        "operationId" : "anchorHash",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AnchorBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "On chain",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MessageView"
+                }
+              }
+            }
+          },
+          "202" : {
+            "description" : "Stored; it will be sent when the chain is reachable",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MessageView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Malformed key or hash",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "A different hash is already anchored under this key",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ledger/anchors/{businessKey}/verification" : {
+      "get" : {
+        "tags" : [ "Ledger" ],
+        "summary" : "Compare a hash with the chain",
+        "description" : "A mismatch is a normal answer (200), not an error.",
+        "operationId" : "compareHashWithChain",
+        "parameters" : [ {
+          "name" : "businessKey",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "hash",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The comparison",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/VerifyView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Malformed key or hash",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The chain cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ledger/history/{businessKey}" : {
+      "get" : {
+        "tags" : [ "Ledger" ],
+        "summary" : "List the chain events of a business key",
+        "operationId" : "listChainEventsOfBusinessKey",
+        "parameters" : [ {
+          "name" : "businessKey",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Events in chain order; empty when there are none",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/EventView"
+                  }
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Malformed key",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The chain cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ledger/state-changes" : {
+      "post" : {
+        "tags" : [ "Ledger" ],
+        "summary" : "Record a receivable state change",
+        "description" : "Idempotent by business key and request id.",
+        "operationId" : "recordReceivableStateChange",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/StateChangeBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "On chain",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MessageView"
+                }
+              }
+            }
+          },
+          "202" : {
+            "description" : "Stored; it will be sent when the chain is reachable",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MessageView"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Malformed request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "The state on chain is not `from`, or the request id was used for a different change",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422" : {
+            "description" : "Not a step of the receivable state machine",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "AnchorBody" : {
+        "type" : "object",
+        "properties" : {
+          "businessKey" : {
+            "type" : "string",
+            "example" : "DOC:CONTRACT-0001:v1",
+            "maxLength" : 128,
+            "minLength" : 0,
+            "pattern" : "[A-Za-z0-9][A-Za-z0-9:._-]*"
+          },
+          "hash" : {
+            "type" : "string",
+            "example" : "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "minLength" : 1,
+            "pattern" : "(0[xX])?[0-9a-fA-F]{64}"
+          }
+        },
+        "required" : [ "businessKey", "hash" ]
+      },
+      "EventView" : {
+        "type" : "object",
+        "properties" : {
+          "kind" : {
+            "type" : "string",
+            "enum" : [ "ANCHOR", "STATE_CHANGE" ]
+          },
+          "hash" : {
+            "type" : "string"
+          },
+          "from" : {
+            "type" : "string",
+            "enum" : [ "NONE", "CREATED", "CONFIRMED", "FINANCING_REQUESTED", "FINANCED", "SETTLED", "CANCELLED" ]
+          },
+          "to" : {
+            "type" : "string",
+            "enum" : [ "NONE", "CREATED", "CONFIRMED", "FINANCING_REQUESTED", "FINANCED", "SETTLED", "CANCELLED" ]
+          },
+          "blockNumber" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "MessageView" : {
+        "type" : "object",
+        "properties" : {
+          "messageId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "kind" : {
+            "type" : "string",
+            "enum" : [ "ANCHOR", "STATE_CHANGE" ]
+          },
+          "businessKey" : {
+            "type" : "string"
+          },
+          "hash" : {
+            "type" : "string"
+          },
+          "requestId" : {
+            "type" : "string"
+          },
+          "from" : {
+            "type" : "string",
+            "enum" : [ "NONE", "CREATED", "CONFIRMED", "FINANCING_REQUESTED", "FINANCED", "SETTLED", "CANCELLED" ]
+          },
+          "to" : {
+            "type" : "string",
+            "enum" : [ "NONE", "CREATED", "CONFIRMED", "FINANCING_REQUESTED", "FINANCED", "SETTLED", "CANCELLED" ]
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "PENDING", "SUCCEEDED", "FAILED", "DEAD" ]
+          },
+          "attempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "nextAttemptAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "lastErrorCode" : {
+            "type" : "string"
+          },
+          "txHash" : {
+            "type" : "string"
+          },
+          "blockNumber" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "applied" : {
+            "type" : "boolean"
+          },
+          "duplicate" : {
+            "type" : "boolean"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "Problem" : {
+        "type" : "object",
+        "description" : "RFC 9457 problem. Branch on `code`, not on `detail`.",
+        "properties" : {
+          "type" : {
+            "type" : "string",
+            "description" : "urn:trustscf:error: plus the code"
+          },
+          "title" : {
+            "type" : "string",
+            "description" : "Name of the HTTP status"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "detail" : {
+            "type" : "string"
+          },
+          "instance" : {
+            "type" : "string",
+            "description" : "Request path"
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "Stable, for example COMMON.FORBIDDEN"
+          },
+          "requestId" : {
+            "type" : "string",
+            "description" : "Quote this when reporting a problem"
+          },
+          "errors" : {
+            "type" : "array",
+            "description" : "Rejected fields, on validation errors only",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "field" : {
+                  "type" : "string"
+                },
+                "message" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "StateChangeBody" : {
+        "type" : "object",
+        "properties" : {
+          "businessKey" : {
+            "type" : "string",
+            "example" : "RCV-0001",
+            "maxLength" : 128,
+            "minLength" : 0,
+            "pattern" : "[A-Za-z0-9][A-Za-z0-9:._-]*"
+          },
+          "requestId" : {
+            "type" : "string",
+            "example" : "RCV-0001-confirm",
+            "maxLength" : 128,
+            "minLength" : 0,
+            "pattern" : "[A-Za-z0-9][A-Za-z0-9:._-]*"
+          },
+          "from" : {
+            "type" : "string",
+            "enum" : [ "NONE", "CREATED", "CONFIRMED", "FINANCING_REQUESTED", "FINANCED", "SETTLED", "CANCELLED" ]
+          },
+          "to" : {
+            "type" : "string",
+            "enum" : [ "NONE", "CREATED", "CONFIRMED", "FINANCING_REQUESTED", "FINANCED", "SETTLED", "CANCELLED" ]
+          }
+        },
+        "required" : [ "businessKey", "from", "requestId", "to" ]
+      },
+      "VerifyView" : {
+        "type" : "object",
+        "properties" : {
+          "status" : {
+            "type" : "string",
+            "enum" : [ "MATCH", "MISMATCH", "NOT_ANCHORED" ]
+          },
+          "onChainHash" : {
+            "type" : "string"
+          }
+        }
+      }
+    },
+    "securitySchemes" : {
+      "bearerAuth" : {
+        "type" : "http",
+        "description" : "JWT checked by gateway-edge. The roles claim (BUYER, SUPPLIER, FUNDER, RISK_AGENT) decides what the caller may do.",
+        "scheme" : "bearer",
+        "bearerFormat" : "JWT"
+      }
+    }
+  }
+}
