@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 544" role="img" aria-label="TrustSCF architecture">
+<style>
+text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f2933}
+.t{font-size:15px;font-weight:600;text-anchor:middle}.s{font-size:12px;text-anchor:middle;fill:#52606d}.l{font-size:12px;fill:#52606d}
+rect{stroke-width:1.5}.svc{fill:#e8f1fc;stroke:#4a86cf}.ai{fill:#e6f6ee;stroke:#3a9d6c}.inf{fill:#fdf3e1;stroke:#d0963a}.ext{fill:#f3f4f6;stroke:#8a94a0}
+.g{fill:none;stroke:#b8c1cc;stroke-dasharray:5 4}.a{fill:none;stroke:#66727f;stroke-width:1.5}
+</style>
+<defs><marker id="h" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#66727f"/></marker></defs>
+<rect width="960" height="544" rx="12" fill="#ffffff"/>
+<rect class="g" x="16" y="116" width="928" height="96" rx="12"/>
+<path class="a" d="M100 80V142" marker-end="url(#h)"/>
+<text class="l" x="108" y="102" text-anchor="start">MQTT via EMQX</text>
+<path class="a" d="M364 52H404" marker-end="url(#h)"/>
+<path class="a" d="M674 80V116" marker-end="url(#h)"/>
+<text class="l" x="684" y="102" text-anchor="start">JWT, rate limit</text>
+<path class="a" d="M100 198V252" marker-end="url(#h)"/>
+<path class="a" d="M290 252V198" marker-end="url(#h)"/>
+<text class="l" x="298" y="236" text-anchor="start">order events</text>
+<path class="a" d="M424 198V252" marker-end="url(#h)"/>
+<text class="l" x="418" y="236" text-anchor="end">events</text>
+<path class="a" d="M530 198V362" marker-end="url(#h)"/>
+<text class="l" x="522" y="330" text-anchor="end">state changes</text>
+<path class="a" d="M594 170H556" marker-end="url(#h)"/>
+<path class="a" d="M744 170H784" marker-end="url(#h)"/>
+<path class="a" d="M669 198V252" marker-end="url(#h)"/>
+<path class="a" d="M810 198V252" marker-end="url(#h)"/>
+<path class="a" d="M846 198V335H545V362" marker-end="url(#h)"/>
+<text class="l" x="838" y="328" text-anchor="end">document hash</text>
+<path class="a" d="M900 198V362" marker-end="url(#h)"/>
+<path class="a" d="M669 308V362" marker-end="url(#h)"/>
+<path class="a" d="M100 308V362" marker-end="url(#h)"/>
+<path class="a" d="M176 390H404" marker-end="url(#h)"/>
+<text class="l" x="290" y="382" text-anchor="middle">Merkle root</text>
+<path class="a" d="M100 418V472" marker-end="url(#h)"/>
+<path class="a" d="M480 418V472" marker-end="url(#h)"/>
+<rect class="ext" x="24" y="24" width="152" height="56" rx="8"/><text class="t" x="100.0" y="48">IoT devices</text><text class="s" x="100.0" y="66">Ed25519-signed</text>
+<rect class="ext" x="212" y="24" width="152" height="56" rx="8"/><text class="t" x="288.0" y="48">Browser demo</text><text class="s" x="288.0" y="66">Vue 3</text>
+<rect class="svc" x="404" y="24" width="532" height="56" rx="8"/><text class="t" x="670.0" y="48">gateway-edge</text><text class="s" x="670.0" y="66">Spring Cloud Gateway</text>
+<rect class="svc" x="24" y="142" width="152" height="56" rx="8"/><text class="t" x="100.0" y="166">iot-ingest</text><text class="s" x="100.0" y="184">verify, deduplicate</text>
+<rect class="svc" x="214" y="142" width="152" height="56" rx="8"/><text class="t" x="290.0" y="166">reconcile</text><text class="s" x="290.0" y="184">four-party matching</text>
+<rect class="svc" x="404" y="142" width="152" height="56" rx="8"/><text class="t" x="480.0" y="166">scf-core</text><text class="s" x="480.0" y="184">receivables, financing</text>
+<rect class="ai" x="594" y="142" width="150" height="56" rx="8"/><text class="t" x="669.0" y="166">risk-agent</text><text class="s" x="669.0" y="184">tools, human confirms</text>
+<rect class="ai" x="784" y="142" width="152" height="56" rx="8"/><text class="t" x="860.0" y="166">knowledge</text><text class="s" x="860.0" y="184">hybrid RAG, citations</text>
+<rect class="inf" x="24" y="252" width="412" height="56" rx="8"/><text class="t" x="230.0" y="285">Kafka</text>
+<rect class="ai" x="594" y="252" width="232" height="56" rx="8"/><text class="t" x="710.0" y="276">llm-gateway</text><text class="s" x="710.0" y="294">routing, cache, redaction, billing</text>
+<rect class="svc" x="24" y="362" width="152" height="56" rx="8"/><text class="t" x="100.0" y="386">flink-jobs</text><text class="s" x="100.0" y="404">windows, Merkle trees</text>
+<rect class="svc" x="404" y="362" width="152" height="56" rx="8"/><text class="t" x="480.0" y="386">ledger</text><text class="s" x="480.0" y="404">outbox, retries</text>
+<rect class="ext" x="582" y="362" width="174" height="56" rx="8"/><text class="t" x="669.0" y="386">Models</text><text class="s" x="669.0" y="404">Qwen, OpenAI, DeepSeek</text>
+<rect class="inf" x="784" y="362" width="152" height="56" rx="8"/><text class="t" x="860.0" y="386">Search stores</text><text class="s" x="860.0" y="404">Milvus, Elasticsearch</text>
+<rect class="inf" x="24" y="472" width="152" height="56" rx="8"/><text class="t" x="100.0" y="496">ClickHouse</text><text class="s" x="100.0" y="514">time series</text>
+<rect class="inf" x="404" y="472" width="152" height="56" rx="8"/><text class="t" x="480.0" y="496">FISCO BCOS</text><text class="s" x="480.0" y="514">consortium chain</text>
+<rect class="svc" x="594" y="478" width="18" height="14" rx="3"/><text class="l" x="620" y="490">Java service</text>
+<rect class="ai" x="764" y="478" width="18" height="14" rx="3"/><text class="l" x="790" y="490">AI service</text>
+<rect class="inf" x="594" y="504" width="18" height="14" rx="3"/><text class="l" x="620" y="516">Middleware</text>
+<rect class="ext" x="764" y="504" width="18" height="14" rx="3"/><text class="l" x="790" y="516">External</text>
+</svg>
