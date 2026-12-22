@@ -315,7 +315,7 @@ class ProxyRedactionTest {
         var settings = new RateLimitSettings(true, PREFIX, new RateLimitSettings.Limits(2, 100), Map.of());
         try (var gateway = new Gateway(true, PromptRedactor.DEFAULT_TYPES, incoming -> reply(200, CHAT_REPLY),
                 null, new CallerRateLimits(settings, limiter, CLOCK))) {
-            var invalid = gateway.send(CHAT, chat("qwen/test", ALL).put("stream", true));
+            var invalid = gateway.send(CHAT, chat("claude/test", ALL));
             assertThat(invalid.getStatus()).isEqualTo(400);
             assertThat(invalid.getHeader(HEADER)).isNull();
             var rateLimited = gateway.send(CHAT, chat("qwen/test", ALL));

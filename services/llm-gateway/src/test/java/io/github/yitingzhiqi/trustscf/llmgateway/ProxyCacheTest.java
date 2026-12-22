@@ -225,7 +225,7 @@ class ProxyCacheTest {
         }
         try (var gateway = new TestGateway(request -> reply(200), null, true,
                 new ResponseCaches(settings, cache, clock))) {
-            var invalid = gateway.send(CHAT, CALLER, "{\"model\":\"qwen/test\",\"stream\":true}");
+            var invalid = gateway.send(EMBED, CALLER, "{\"model\":\"qwen/test\",\"stream\":true}");
             assertThat(invalid.getStatus()).isEqualTo(400);
             assertThat(invalid.getHeader(HEADER)).isNull();
             assertThat(cache.lookups).isZero();

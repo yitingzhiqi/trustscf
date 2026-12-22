@@ -323,6 +323,11 @@ final class PromptRedactor {
             return counts;
         }
 
+        /** What each placeholder stands for. */
+        Map<String, String> originals() {
+            return originals;
+        }
+
         void setReplyHeader(HttpServletResponse response) {
             if (cacheSegment != null) {
                 response.setIntHeader(HEADER, originals.size());
