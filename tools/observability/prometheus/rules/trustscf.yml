@@ -43,3 +43,13 @@ groups:
         for: 1m
         annotations:
           summary: "{{ $labels.application }} {{ $labels.pool }} exceeds 80% utilization"
+      - alert: LlmUsageDropped
+        expr: sum by (application, reason) (increase(llm_gateway_usage_dropped_total[5m])) > 0
+        for: 0s
+        annotations:
+          summary: "{{ $labels.application }} lost usage records ({{ $labels.reason }})"
+      - alert: LlmUsageSpoolBacklog
+        expr: sum by (application) (llm_gateway_usage_spool_rows) > 0
+        for: 2m
+        annotations:
+          summary: "{{ $labels.application }} cannot write usage records to MySQL"

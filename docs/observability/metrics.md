@@ -15,6 +15,7 @@
 | Kafka 消费积压 | `kafka_consumer_fetch_manager_records_lag_max{application="reconcile"}`。Boot 的消费者工厂自定义器挂接 Micrometer 监听器，活跃消费者按客户端导出最大分区滞后 | 条 |
 | 数据库连接池 | `sum by (application,pool) (hikaricp_connections_active) / sum by (application,pool) (hikaricp_connections_max)`，另显示 `hikaricp_connections_pending` | 比例、等待线程 |
 | 网关上游 | `sum by (provider,endpoint,outcome) (rate(llm_gateway_upstream_requests_total[1m]))`。上游错误率用所有非 `success` 的尝试速率除以同 `provider,endpoint` 的总速率。延迟 p99 按 `provider,endpoint,le` 聚合 `llm_gateway_upstream_latency_seconds_bucket` 的一分钟速率再求分位数。回退按 `from_provider,to_provider,reason` 对 `llm_gateway_fallbacks_total` 求一分钟 `increase`；熔断图读取 `llm_gateway_circuit_state` | 次/秒、比例、秒、次、状态值 |
+| 网关计费写入 | `sum by (application) (llm_gateway_usage_spool_rows)`；`sum by (reason) (increase(llm_gateway_usage_dropped_total[5m]))` | 行 |
 
 HTTP 5xx 错误率阈值 1%，p99 阈值 2 秒，沿用 [T501](https://github.com/yitingzhiqi/trustscf/issues/78)。4xx 单独显示。直方图包含 100 ms、500 ms、1 s 和 2 s 的 SLO 桶。聚合服务实例时先对累计桶速率求和，再估算 p99。各实例的 p99 直接求平均会给出错误结果。
 
@@ -46,6 +47,25 @@ HTTP 5xx 错误率阈值 1%，p99 阈值 2 秒，沿用 [T501](https://github.co
 
 每次非 `success` 的上游尝试记录 `event=upstream_failure`。通过外部 `requestId` 关联 k6、失败日志和网关请求完成日志，再用完成日志的 `usageRecordId` 查询 `llm_usage_record.request_id`。后者是内部 UUID，只有构造了用量行才会出现在日志中。模型、调用方和请求 ID 仅用于日志，指标标签使用有界的提供方、端点和结果。
 
+## 网关计费写入
+
+MySQL 写不进去或内存队列满时，计费行先存到网关本地磁盘，恢复后补写（[ADR-0040](../adr/0040-usage-spool.md)）。
+
+| 指标 | 含义 |
+|---|---|
+| `llm_gateway_usage_spool_rows` | 磁盘上还没写进 MySQL 的行数，正常为 0 |
+| `llm_gateway_usage_spooled_total` | 转存到磁盘的累计行数 |
+| `llm_gateway_usage_dropped_total` | 真正丢失的行数，按 `reason` 区分 |
+
+| `reason` | 来源 |
+|---|---|
+| `spool_full` | 磁盘文件达到 `billing.spool.max-size` |
+| `spool_failed` | 写本地文件失败，例如磁盘满 |
+| `rejected` | MySQL 拒绝这一行的内容，例如模型名超过 128 个字符 |
+| `unreadable` | 本地文件里的行读不回来，例如进程崩溃时只写了半行，或文件被删 |
+
+每次丢弃都有 `event=usage_dropped` 日志。除 `unreadable` 外都带 `usageRecordId`，可在同一 ID 的请求完成日志里找到 token 和费用。
+
 ## 告警
 
 | 告警 | 触发条件 | `for` |
@@ -57,5 +77,7 @@ HTTP 5xx 错误率阈值 1%，p99 阈值 2 秒，沿用 [T501](https://github.co
 | `OutboxBacklogAged` | 最老待投递消息 > 300s | 1m |
 | `KafkaConsumerLag` | reconcile 消费滞后 > 1000 条 | 2m |
 | `DbPoolSaturated` | 应用连接池利用率 > 80% | 1m |
+| `LlmUsageDropped` | 五分钟内有计费行丢失 | 0s |
+| `LlmUsageSpoolBacklog` | 有计费行等待补写 | 2m |
 
 `for` 要求表达式持续成立，短于窗口的尖峰只进入 pending。通过 `/api/v1/alerts` 查看当前状态，演练通过 `ALERTS` 的样本确定进入 firing 的时间。
