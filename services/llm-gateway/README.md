@@ -271,24 +271,34 @@ independently of caller rate limiting.
 
 ## 脱敏
 
-Before routing `/v1/chat/completions`, the gateway replaces supported personal
-identifiers in message strings, text parts and string-valued tool-call arguments.
-Tool definitions, message metadata and other fields retain their original values.
+Before routing `/v1/chat/completions`, the gateway replaces supported identifiers in:
+
+- message `content` (string, `text` and `refusal` parts), `reasoning_content` and `refusal`
+- tool-call `arguments`, including the older `function_call`
+- the top-level `user`, and every string in `tools` and `response_format` except `name`
+
+Names, ids, image parts and other fields such as `metadata` keep their original values.
 Embeddings and reranks continue to use the original text.
 
 | Type | Detection |
 |---|---|
-| `PHONE` | Mainland China mobile number, optionally prefixed by `+86` or `86` with an optional space or hyphen |
-| `ID_CARD` | 18-character Chinese resident ID with a valid birth date and GB 11643 check digit |
-| `BANK_CARD` | 16–19 consecutive digits passing Luhn validation |
+| `PHONE` | Mainland China mobile number, also as `139 0000 0001` or `139-0000-0001`, optionally prefixed by `+86`, `0086` or `86` |
+| `ID_CARD` | 18-character Chinese resident ID, also grouped 6-8-4, with a valid birth date and GB 11643 check digit |
+| `CREDIT_CODE` | 18-character unified social credit code with a valid GB 32100 check character, in either case |
+| `BANK_CARD` | 16–19 digits passing Luhn validation; when written in groups of four, it must start with 3–6 |
 | `EMAIL` | Common `local@domain.tld` format |
 
-Matches have ASCII alphanumeric boundaries. Overlaps are resolved in the order
-`ID_CARD`, `BANK_CARD`, `PHONE`, `EMAIL`. A distinct value receives a stable
+Matches have ASCII alphanumeric boundaries; a JSON escape such as `\n` in serialized text
+also counts as a boundary. Digits after `0.` are treated as a fraction and stay. In
+tool-call arguments, an identifier sent as a bare JSON number becomes a quoted
+placeholder so that the arguments still parse, and it comes back as a string if the model
+repeats it. Decimal and negative numbers there stay.
+
+Overlaps are resolved in the order `ID_CARD`, `CREDIT_CODE`, `BANK_CARD`, `PHONE`,
+`EMAIL`. A distinct spelling receives a stable
 placeholder such as `[PHONE_1]` within the request. Literal placeholders already
 present in the request reserve their numbers. The gateway restores only issued
-placeholders, in successful chat message content, text parts, tool-call arguments
-and `reasoning_content`. Non-2xx upstream replies keep their original bodies.
+placeholders, in the same message fields of a successful reply. Non-2xx upstream replies keep their original bodies.
 An invalid JSON success body is returned as received with a
 `redaction_restore_failed` warning.
 
@@ -300,14 +310,16 @@ after `cache`. The mapping exists only in memory for the current request.
 The cache hashes the original request and stores the redacted upstream response.
 The chat key segment is `chat-r<fingerprint>` for an enabled type set and `chat`
 with redaction disabled. Existing `chat` entries expire according to their TTL.
-See [ADR-0027](../../docs/adr/0027-llm-gateway-redaction.md) for the fingerprint.
+See [ADR-0027](../../docs/adr/0027-llm-gateway-redaction.md) for the fingerprint and
+[ADR-0044](../../docs/adr/0044-redaction-coverage.md) for the coverage and known gaps.
 
 | Environment variable | Default |
 |---|---|
 | `TRUSTSCF_LLM_GATEWAY_REDACTION_ENABLED` | `true` |
-| `TRUSTSCF_LLM_GATEWAY_REDACTION_TYPES` | `PHONE,ID_CARD,BANK_CARD,EMAIL` |
+| `TRUSTSCF_LLM_GATEWAY_REDACTION_TYPES` | `PHONE,ID_CARD,CREDIT_CODE,BANK_CARD,EMAIL` |
 
-Use a comma-separated list of enabled types. Unknown type names fail startup.
+Use a comma-separated list of enabled types. An environment that already sets the list
+must add `CREDIT_CODE` itself. Unknown type names fail startup.
 When redaction is disabled, chat uses the original bodies and omits the
 redaction header, and the log counts are empty.
 

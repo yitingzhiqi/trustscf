@@ -3,12 +3,14 @@ package io.github.yitingzhiqi.trustscf.llmgateway;
 import jakarta.servlet.http.HttpServletResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -25,14 +27,16 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 @Component
 final class PromptRedactor {
 
-    static final String DEFAULT_TYPES = "PHONE,ID_CARD,BANK_CARD,EMAIL";
+    static final String DEFAULT_TYPES = "PHONE,ID_CARD,CREDIT_CODE,BANK_CARD,EMAIL";
     private static final String HEADER = "X-Gateway-Redactions";
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\[(?:PHONE|ID_CARD|BANK_CARD|EMAIL)_[0-9]+\\]");
+    private static final Pattern PLACEHOLDER = Pattern.compile(Arrays.stream(PiiRules.values())
+            .map(Enum::name).collect(Collectors.joining("|", "\\[(?:", ")_[0-9]+\\]")));
     private static final Logger log = LoggerFactory.getLogger(PromptRedactor.class);
 
     private final JsonMapper json;
@@ -62,14 +66,18 @@ final class PromptRedactor {
         }
         ObjectNode body = original.deepCopy();
         var replacements = new Replacements(reservedPlaceholders(original));
-        forEachObject(body.path("messages"), message -> transformMessage(message, replacements::redact, false));
+        transformString(body, "user", replacements::redact);
+        forEachObject(body.path("messages"),
+                message -> transformMessage(message, replacements::redact, replacements::redactArguments));
+        transformStrings(body.path("tools"), replacements::redact);
+        transformStrings(body.path("response_format"), replacements::redact);
         return new Redaction(body, cacheSegment, Map.copyOf(replacements.originals),
                 Map.copyOf(replacements.counts));
     }
 
     private static String cacheSegment(Set<PiiRules> types) {
         String sorted = types.stream().map(Enum::name).sorted().collect(Collectors.joining(","));
-        byte[] digest = CacheKeys.sha256().digest(("redaction-v1:" + sorted).getBytes(StandardCharsets.UTF_8));
+        byte[] digest = CacheKeys.sha256().digest(("redaction-v2:" + sorted).getBytes(StandardCharsets.UTF_8));
         return "chat-r" + HexFormat.of().formatHex(digest, 0, 4);
     }
 
@@ -100,20 +108,51 @@ final class PromptRedactor {
         }
     }
 
-    private static void transformMessage(ObjectNode message, UnaryOperator<String> transform, boolean response) {
-        transformString(message, "content", transform);
+    private static void transformMessage(ObjectNode message, UnaryOperator<String> text,
+            UnaryOperator<String> arguments) {
+        transformString(message, "content", text);
         forEachObject(message.path("content"), part -> {
-            if ("text".equals(part.path("type").asString(""))) {
-                transformString(part, "text", transform);
+            switch (part.path("type").asString("")) {
+                case "text" -> transformString(part, "text", text);
+                case "refusal" -> transformString(part, "refusal", text);
+                default -> { }
             }
         });
-        forEachObject(message.path("tool_calls"), call -> {
-            if (call.path("function") instanceof ObjectNode function) {
-                transformString(function, "arguments", transform);
+        transformString(message, "reasoning_content", text);
+        transformString(message, "refusal", text);
+        forEachObject(message.path("tool_calls"), call -> transformArguments(call.path("function"), arguments));
+        transformArguments(message.path("function_call"), arguments);
+    }
+
+    private static void transformArguments(JsonNode function, UnaryOperator<String> transform) {
+        if (function instanceof ObjectNode object) {
+            transformString(object, "arguments", transform);
+        }
+    }
+
+    /** Rewrites every string value below a schema. Names stay: vendors restrict their characters. */
+    private static void transformStrings(JsonNode root, UnaryOperator<String> transform) {
+        var pending = new ArrayDeque<JsonNode>();
+        pending.push(root);
+        while (!pending.isEmpty()) {
+            JsonNode node = pending.pop();
+            if (node instanceof ObjectNode object) {
+                for (String field : List.copyOf(object.propertyNames())) {
+                    if (!"name".equals(field)) {
+                        transformString(object, field, transform);
+                    }
+                    pending.push(object.path(field));
+                }
+            } else if (node instanceof ArrayNode array) {
+                for (int i = 0; i < array.size(); i++) {
+                    JsonNode element = array.get(i);
+                    if (element.isString()) {
+                        array.set(i, transform.apply(element.stringValue()));
+                    } else {
+                        pending.push(element);
+                    }
+                }
             }
-        });
-        if (response) {
-            transformString(message, "reasoning_content", transform);
         }
     }
 
@@ -150,20 +189,69 @@ final class PromptRedactor {
         }
 
         String redact(String text) {
-            var matches = new TreeMap<Integer, Match>();
-            // Resolve overlaps by type priority, then assign numbers in reading order.
-            for (PiiRules type : types) {
-                Matcher matcher = type.pattern().matcher(text);
-                while (matcher.find()) {
-                    var before = matches.floorEntry(matcher.start());
-                    var after = matches.ceilingEntry(matcher.start());
-                    if ((before == null || before.getValue().end() <= matcher.start())
-                            && (after == null || matcher.end() <= after.getKey())
-                            && type.valid(matcher.group())) {
-                        matches.put(matcher.start(), new Match(matcher.end(), type));
+            return replace(text, find(text), Set.of());
+        }
+
+        /**
+         * Tool-call arguments are JSON, and vendors reject a call whose arguments no longer parse. An
+         * identifier sent as a bare number therefore becomes a quoted placeholder.
+         */
+        String redactArguments(String text) {
+            var matches = find(text);
+            if (matches.isEmpty() || !isJson(text)) {
+                return replace(text, matches, Set.of());
+            }
+            var bare = new HashSet<Integer>();
+            boolean inString = false;
+            int position = 0;
+            for (var entry : List.copyOf(matches.entrySet())) {
+                int start = entry.getKey();
+                for (; position < start; position++) {
+                    char current = text.charAt(position);
+                    if (inString && current == '\\') {
+                        position++;
+                    } else if (current == '"') {
+                        inString = !inString;
+                    }
+                }
+                if (!inString) {
+                    if (isWholeNumber(text, start, entry.getValue().end())) {
+                        bare.add(start);
+                    } else {
+                        // Part of a decimal, negative or exponent number, so not an identifier.
+                        matches.remove(start);
                     }
                 }
             }
+            return replace(text, matches, bare);
+        }
+
+        private TreeMap<Integer, Match> find(String text) {
+            var matches = new TreeMap<Integer, Match>();
+            // Resolve overlaps by type priority, then assign numbers in reading order.
+            for (PiiRules type : types) {
+                for (Pattern pattern : type.patterns()) {
+                    Matcher matcher = pattern.matcher(text);
+                    int from = 0;
+                    while (from <= text.length() && matcher.find(from)) {
+                        var before = matches.floorEntry(matcher.start());
+                        var after = matches.ceilingEntry(matcher.start());
+                        if ((before == null || before.getValue().end() <= matcher.start())
+                                && (after == null || matcher.end() <= after.getKey())
+                                && type.valid(matcher.group())) {
+                            matches.put(matcher.start(), new Match(matcher.end(), type));
+                            from = matcher.end();
+                        } else {
+                            // A rejected group of digits can hide a valid one that starts inside it.
+                            from = matcher.start() + 1;
+                        }
+                    }
+                }
+            }
+            return matches;
+        }
+
+        private String replace(String text, TreeMap<Integer, Match> matches, Set<Integer> quoted) {
             if (matches.isEmpty()) {
                 return text;
             }
@@ -171,12 +259,29 @@ final class PromptRedactor {
             int end = 0;
             for (var match : matches.entrySet()) {
                 int start = match.getKey();
+                String quote = quoted.contains(start) ? "\"" : "";
                 result.append(text, end, start);
                 end = match.getValue().end();
                 String original = text.substring(start, end);
-                result.append(placeholders.computeIfAbsent(original, value -> next(match.getValue().type(), value)));
+                result.append(quote)
+                        .append(placeholders.computeIfAbsent(original, value -> next(match.getValue().type(), value)))
+                        .append(quote);
             }
             return result.append(text, end, text.length()).toString();
+        }
+
+        private boolean isJson(String text) {
+            try {
+                return !json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(text)
+                        .isMissingNode();
+            } catch (JacksonException ignored) {
+                return false;
+            }
+        }
+
+        private static boolean isWholeNumber(String text, int start, int end) {
+            return (start == 0 || "+-.eE".indexOf(text.charAt(start - 1)) < 0)
+                    && (end == text.length() || "+-.eE".indexOf(text.charAt(end)) < 0);
         }
 
         private String next(PiiRules type, String original) {
@@ -240,12 +345,13 @@ final class PromptRedactor {
                     boolean[] changed = {false};
                     forEachObject(reply.path("choices"), choice -> {
                         if (choice.path("message") instanceof ObjectNode message) {
-                            transformMessage(message, text -> {
+                            UnaryOperator<String> restore = text -> {
                                 String restored = PLACEHOLDER.matcher(text).replaceAll(match ->
                                         Matcher.quoteReplacement(originals.getOrDefault(match.group(), match.group())));
                                 changed[0] |= !restored.equals(text);
                                 return restored;
-                            }, true);
+                            };
+                            transformMessage(message, restore, restore);
                         }
                     });
                     return changed[0] ? json.writeValueAsBytes(reply) : bytes;
