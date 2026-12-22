@@ -1,5 +1,6 @@
 package io.github.yitingzhiqi.trustscf.llmgateway;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -12,7 +13,7 @@ record GatewayProperties(Duration connectTimeout, Duration readTimeout, DataSize
         DataSize maxResponseBody,
         Provider qwen, Provider deepseek, Provider openai,
         @DefaultValue("true") boolean routesEnabled, List<Route> routes,
-        @DefaultValue CircuitBreakerSettings circuitBreaker) {
+        @DefaultValue CircuitBreakerSettings circuitBreaker, Path keyDirectory) {
 
     static final String RESPONSES = "responses";
     static final String CHAT_COMPLETIONS = "chat-completions";
@@ -24,6 +25,13 @@ record GatewayProperties(Duration connectTimeout, Duration readTimeout, DataSize
             throw new IllegalArgumentException(
                     "trustscf.llm-gateway.openai.chat-api must be responses or chat-completions");
         }
+    }
+
+    GatewayProperties(Duration connectTimeout, Duration readTimeout, DataSize maxRequestBody,
+            DataSize maxResponseBody, Provider qwen, Provider deepseek, Provider openai,
+            boolean routesEnabled, List<Route> routes, CircuitBreakerSettings circuitBreaker) {
+        this(connectTimeout, readTimeout, maxRequestBody, maxResponseBody, qwen, deepseek, openai,
+                routesEnabled, routes, circuitBreaker, null);
     }
 
     GatewayProperties(Duration connectTimeout, Duration readTimeout, DataSize maxRequestBody,
