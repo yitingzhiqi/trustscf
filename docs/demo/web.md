@@ -26,7 +26,8 @@ make demo-env-verify-clean   # 可选：核对没有残留
 |---|---|---|
 | 依赖 | 3xxxx（同 demo-p3） | MySQL、Redis、Kafka、EMQX（读数上链后停掉）、SeaweedFS、ClickHouse、Elasticsearch、Milvus，随机密码 |
 | ledger、scf-core、reconcile、iot-ingest、knowledge、risk-agent | 38080–38085 | 同 demo-p3；另外 scf-core 带运维令牌（放款复核），iot-ingest 带「校验原文」需要的 S3 与 ledger 配置 |
-| gateway-edge | 127.0.0.1:38086 | `GATEWAY_DEMO_LOGIN_ENABLED=true`，随机 JWT 密钥，路由指向上面六个服务 |
+| llm-gateway | 127.0.0.1:38087 | knowledge 的模型调用经它转发，后台管理页因此有真实的用量与缓存记录（T621）；risk-agent 仍直连千问 |
+| gateway-edge | 127.0.0.1:38086 | `GATEWAY_DEMO_LOGIN_ENABLED=true`，随机 JWT 密钥，路由指向上面七个服务 |
 | 网页 | http://127.0.0.1:4173 | `npm ci && npm run build` 后 `vite preview` 托管，`/api`、`/auth` 转发到网关 |
 
 准备好的数据：
@@ -34,9 +35,10 @@ make demo-env-verify-clean   # 可选：核对没有残留
 - `BATCH-00000`：三台设备 90 秒读数，全程 2–8 °C，窗口已上链（网页故事默认用它下单）。
 - `BATCH-00001`：同样上链，从第 15 个读数起超温（可在网页上用它下单，看风控 Agent 怎么处理）。
 - `BATCH-00002`：recon-datagen 生成并存证的 12 组四方单据，注入了全部差异类型，已对账（四方对账页演示用）。
+- 两条失败消息（`DEMO-ADMIN-1`、`DEMO-ADMIN-2`）：没创建就先确认的状态变更，被 ledger 拒绝，给后台管理页处理用。
 - 知识库：一份采购合同（含修订版，单价前后不同）、一份制度，以及 P3 埋有注入指令的《冷链融资补充说明》。
 
-密钥（MySQL、S3、ClickHouse、ES、Milvus 密码，运维令牌，网关 JWT 密钥）只在 `target/demo-web/secrets.env`（600），不打印。网关、网页和六个服务只监听 127.0.0.1（依赖容器端口同 demo-p3，也只映射到 127.0.0.1）；远程主机上用 `ssh -L 4173:127.0.0.1:4173 <主机>` 后在本地浏览器打开。演示登录把所有角色发给能连到网关的任何人，所以只能在这种一次性环境里打开。
+密钥（MySQL、S3、ClickHouse、ES、Milvus 密码，运维令牌，网关 JWT 密钥）只在 `target/demo-web/secrets.env`（600），不打印。网关、网页和七个服务只监听 127.0.0.1（依赖容器端口同 demo-p3，也只映射到 127.0.0.1）；远程主机上用 `ssh -L 4173:127.0.0.1:4173 <主机>` 后在本地浏览器打开。演示登录把所有角色发给能连到网关的任何人，所以只能在这种一次性环境里打开。
 
 ## 冒烟测试走什么
 
@@ -50,6 +52,8 @@ make demo-env-verify-clean   # 可选：核对没有残留
 6. 四方对账：BATCH-00002 显示差异与高亮单元格；BATCH-00000 等 Kafka 送来订单与收货单后「重新对账」。
 7. 文档问答：示例问题得到带引用的回答。
 8. 总览：七个阶段全部完成；`localStorage` 为空。
+
+另有 `web/e2e/admin.spec.ts`（T621，不调模型）：运维登录看用量与缓存，处理自己制造的两条失败消息，重放仍失败，后来的变更上链后再重放会被拒绝（已过期），写原因后丢弃；买方看不到后台数据，直接调接口得到 403。
 
 每步截图存到 `target/demo-web/e2e/screenshots/`；失败时另存 trace 与报告（`target/demo-web/e2e/report/`）。trace 里有 15 分钟有效的演示令牌，不提交、不外传。冒烟测试每跑一次都会新下一单，可以在同一个环境里重复跑。
 
@@ -68,6 +72,7 @@ make demo-env-verify-clean   # 可选：核对没有残留
 - 托管：`.github/workflows/static-demo-pages.yml` 在 `web/` 或 `docs/api/` 变更合并到 main 后发布到 GitHub Pages（仓库设置 Settings > Pages > Source 选 GitHub Actions，只需设一次）；同一份产物也可以发布成 Claude artifact。
 - 回放规则（`web/src/static/replay.ts`）：录音是一条时间线。改变故事状态的命令（scf-core 的各步、风控评估与资金方决定、运维确认）推动一个进度指针，读请求返回进度之前最后一次录到的结果，所以各页显示的都是访客当前走到的那一步；谁发的请求也算数，买方「仍以当前身份尝试」发货得到的就是录到的 403。放款确认单与风控建议的 `expiresAt` 按录制至今的时间顺延，回放时不会显示过期。
 - 运维复核：真实系统里这一步在内网用运维令牌执行，浏览器做不到；静态版在这一步多一个「模拟运维确认（静态演示）」按钮，回放录到的确认。
+- 后台管理页例外：它用 `web/src/static/admin.ts` 里虚构的示例数据，日期跟着当天走，重放与丢弃只改浏览器内存里的副本，页面上有说明。
 - 限制：文档问答只能问三个示例问题，风控 Agent 只能评估录到的那笔融资和默认问题；没录到的请求显示「静态演示没有录制这个请求」。录制里没有篡改原文的场景（看演示视频）。
 
 重新录制（数据或页面改了之后）：

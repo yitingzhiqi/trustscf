@@ -99,13 +99,13 @@ export function stepIndex(step: StepId): number {
 
 /** The persona a session with these roles acts as, if it is one of the demo personas. */
 export function personaOf(roles: readonly string[]): Persona | null {
-  for (const persona of ['BUYER', 'SUPPLIER', 'FUNDER'] as const) {
+  for (const persona of ['BUYER', 'SUPPLIER', 'FUNDER', 'OPERATOR'] as const) {
     if (roles.includes(persona)) return persona
   }
   return null
 }
 
-export const PERSONA_LABEL: Record<Persona, string> = { BUYER: '买方', SUPPLIER: '供应商', FUNDER: '资金方' }
+export const PERSONA_LABEL: Record<Persona, string> = { BUYER: '买方', SUPPLIER: '供应商', FUNDER: '资金方', OPERATOR: '运维' }
 
 /**
  * Whether a failed command may have taken effect. Only then is the idempotency key kept for the retry;

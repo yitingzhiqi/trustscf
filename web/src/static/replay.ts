@@ -7,7 +7,11 @@
  * the funder's decision, the operator's confirmation) move a cursor along it; a read answers with the last
  * recorded answer before the next such command, so every page shows the story as far as the visitor has taken
  * it. Who asks matters: the buyer trying to ship gets the 403 that was recorded for the buyer.
+ *
+ * The operator is not in the recording: the admin page (T621) works on made-up sample data, see admin.ts.
  */
+
+import { createStaticAdmin, OPERATOR_LOGIN } from './admin'
 
 export type Persona = 'BUYER' | 'SUPPLIER' | 'FUNDER'
 
@@ -39,6 +43,9 @@ export interface Fixtures {
 export const NOT_RECORDED_CODE = 'STATIC_DEMO_NOT_RECORDED'
 
 const STATIC_TOKEN_PREFIX = 'static-demo-'
+const OPERATOR = 'OPERATOR'
+/** Services that check the caller's role on every record. */
+const STORY_ONLY = [/^\/api\/scf\//, /^\/api\/risk-agent\//]
 /** Long enough for a visit; the static token opens nothing anyway. */
 const SESSION_SECONDS = 8 * 3600
 
@@ -123,6 +130,7 @@ export function createStaticBackend(
 ): StaticBackend {
   const timeline = [...fixtures.exchanges].sort((a, b) => a.seq - b.seq)
   const saved = Number(storage?.getItem(CURSOR_KEY) ?? Number.NaN)
+  const admin = createStaticAdmin(now)
   let cursor = Number.isInteger(saved) ? saved : -1
 
   function moveTo(seq: number): void {
@@ -152,8 +160,8 @@ export function createStaticBackend(
     } catch {
       persona = undefined
     }
-    const known = fixtures.personas[persona as Persona]
-    if (!known) return problem(400, '静态演示只有买方、供应商、资金方三个角色')
+    const known = persona === OPERATOR ? OPERATOR_LOGIN : fixtures.personas[persona as Persona]
+    if (!known) return problem(400, '静态演示只有买方、供应商、资金方和运维四个角色')
     return new Response(JSON.stringify({
       accessToken: STATIC_TOKEN_PREFIX + persona,
       tokenType: 'Bearer',
@@ -163,12 +171,12 @@ export function createStaticBackend(
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }
 
-  function personaOf(headers: Headers): Persona | null {
+  function personaOf(headers: Headers): Persona | typeof OPERATOR | null {
     const value = headers.get('Authorization') ?? ''
     const token = value.replace(/^Bearer\s+/i, '')
     if (!token.startsWith(STATIC_TOKEN_PREFIX)) return null
-    const persona = token.slice(STATIC_TOKEN_PREFIX.length) as Persona
-    return persona in fixtures.personas ? persona : null
+    const persona = token.slice(STATIC_TOKEN_PREFIX.length) as Persona | typeof OPERATOR
+    return persona === OPERATOR || persona in fixtures.personas ? persona : null
   }
 
   function read(method: string, path: string, persona: Persona | null, body: string | null): Response {
@@ -261,6 +269,12 @@ export function createStaticBackend(
     if (path === '/auth/demo/token' && method === 'POST') return login(body)
     const persona = personaOf(new Headers(init?.headers))
     if (persona === null) return problem(401, '请先登录')
+    if (admin.handles(url.pathname)) return admin.respond(method, url, persona, body)
+    if (persona === OPERATOR) {
+      // The real services refuse an operator the parties' records and the agent; the rest answers any login.
+      if (STORY_ONLY.some((pattern) => pattern.test(path))) return problem(403, '运维角色不能查看或操作业务单据')
+      return read(method, path, null, body)
+    }
     return isAdvancing({ method, path })
       ? command(method, path, persona, body)
       : read(method, path, persona, body)

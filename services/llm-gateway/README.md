@@ -376,6 +376,15 @@ value. Items include `priceMissingRequests` and `usageMissingRequests`.
 With billing disabled the endpoint returns 404 `billing_disabled`, and the
 gateway does not connect to MySQL.
 
+### Operator reports
+
+`GET /api/llm-gateway/ops/usage` and `GET /api/llm-gateway/ops/cache` (`from`, `to`, same 31-day
+limit) serve the admin page (T621, [ADR-0045](../../docs/adr/0045-admin-page.md)). They are the only
+paths gateway-edge forwards here, GET only. The caller needs the `OPERATOR` role in `X-Caller-Roles`;
+`admin-callers` does not apply. Errors use the platform's problem format, not the OpenAI shape.
+The cache report groups by caller, endpoint and requested model. Its hit rate is
+`hits / (hits + misses)`, where `misses` includes answers too large to store.
+
 ## Observability
 
 Prometheus exposes upstream attempts by provider, endpoint and outcome, plus attempt
