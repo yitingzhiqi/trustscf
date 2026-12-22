@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.function.Function;
 
 record EvalOptions(List<ModelProvider> models, List<String> tasks, int repeat, int concurrency,
-        ModelProvider judge, ModelProvider altJudge, Path out) {
+        ModelProvider judge, ModelProvider altJudge, Path out, String temperature, String seed) {
 
     static final String ARGS = "trustscf.agent-eval.args";
     static final String ROOT = "trustscf.agent-eval.root";
@@ -27,7 +27,7 @@ record EvalOptions(List<ModelProvider> models, List<String> tasks, int repeat, i
         for (int i = 0; i < words.size(); i += 2) {
             String option = words.get(i);
             if (!List.of("--models", "--tasks", "--repeat", "--concurrency", "--judge", "--alt-judge",
-                    "--out").contains(option)) {
+                    "--out", "--temperature", "--seed").contains(option)) {
                 throw new IllegalArgumentException("Unknown evaluation option " + option);
             }
             if (i + 1 == words.size() || words.get(i + 1).isBlank() || words.get(i + 1).startsWith("--")) {
@@ -48,9 +48,22 @@ record EvalOptions(List<ModelProvider> models, List<String> tasks, int repeat, i
         }
         EvalOptions options = new EvalOptions(models, tasks, positive(values, "--repeat", 1),
                 positive(values, "--concurrency", 2), judge, alternate,
-                root.resolve(values.getOrDefault("--out", "target/agent-eval")).normalize());
+                root.resolve(values.getOrDefault("--out", "target/agent-eval")).normalize(),
+                values.get("--temperature"), values.get("--seed"));
         models.forEach(options::judgeFor);
         return options;
+    }
+
+    /** The options win over application.yml; {@code default} leaves the parameter to the vendor. */
+    Map<String, Object> agentOverrides() {
+        Map<String, Object> overrides = new LinkedHashMap<>();
+        if (temperature != null) {
+            overrides.put("TRUSTSCF_RISK_AGENT_TEMPERATURE", temperature.equals("default") ? "" : temperature);
+        }
+        if (seed != null) {
+            overrides.put("TRUSTSCF_RISK_AGENT_SEED", seed.equals("default") ? "" : seed);
+        }
+        return overrides;
     }
 
     ModelProvider judgeFor(ModelProvider candidate) {

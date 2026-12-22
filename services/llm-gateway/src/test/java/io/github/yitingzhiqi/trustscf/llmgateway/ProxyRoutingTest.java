@@ -40,7 +40,7 @@ class ProxyRoutingTest {
     private static final String REQUEST = """
             {"model":"QwEn/a","messages":[{"role":"user","content":"%s"}],
              "tools":[{"type":"function","function":{"name":"lookup"}}],"tool_choice":"auto",
-             "temperature":0.2,"enable_thinking":true,"thinking":{"type":"enabled"},
+             "temperature":0.2,"top_p":0.9,"seed":7,"enable_thinking":true,"thinking":{"type":"enabled"},
              "reasoning_effort":"low","max_tokens":16}
             """.formatted(PROMPT);
     private static final GatewayProperties.CircuitBreakerSettings DEFAULT_BREAKER =
@@ -291,14 +291,17 @@ class ProxyRoutingTest {
             send(mvc, CHAT, request.toString(), "risk-agent").andExpect(status().isOk());
             var expected = request.deepCopy().put("model", "b");
             if (!original.equals(destination)) {
-                expected.remove(List.of("enable_thinking", "thinking", "reasoning_effort"));
+                expected.remove(List.of("enable_thinking", "thinking", "reasoning_effort", "seed"));
                 switch (destination) {
                     case "qwen" -> {
                         expected.put("enable_thinking", false);
                         expected.set("max_tokens", expected.remove("max_completion_tokens"));
                     }
                     case "deepseek" -> expected.putObject("thinking").put("type", "disabled");
-                    case "openai" -> expected.set("max_completion_tokens", expected.remove("max_tokens"));
+                    case "openai" -> {
+                        expected.remove(List.of("temperature", "top_p"));
+                        expected.set("max_completion_tokens", expected.remove("max_tokens"));
+                    }
                     default -> throw new AssertionError(destination);
                 }
             }
@@ -317,7 +320,7 @@ class ProxyRoutingTest {
             send(mvc, CHAT, REQUEST, "risk-agent").andExpect(status().isOk())
                     .andExpect(header().string(ATTEMPTS, "3"));
             var b = body("b");
-            b.remove(List.of("enable_thinking", "reasoning_effort"));
+            b.remove(List.of("enable_thinking", "reasoning_effort", "seed"));
             b.putObject("thinking").put("type", "disabled");
             assertThat(upstream.requests()).extracting(FakeUpstream.Request::body)
                     .containsExactly(b, body("c"), b.deepCopy().put("model", "d"));

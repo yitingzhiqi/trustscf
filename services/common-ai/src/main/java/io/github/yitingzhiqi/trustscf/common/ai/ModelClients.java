@@ -115,10 +115,11 @@ public final class ModelClients {
                         .build())
                 .build();
         return new ChatBackend(ModelProvider.QWEN, model, qwen.getChatModel(),
-                (maxTokens, temperature) -> OpenAiChatOptions.builder()
+                (maxTokens, request) -> OpenAiChatOptions.builder()
                         .model(modelName)
                         .maxTokens(maxTokens)
-                        .temperature(temperature)
+                        .temperature(request.temperature())
+                        .seed(request.seed())
                         // Qwen3 hybrid models reject non-streaming calls with thinking on.
                         .extraBody(Map.of("enable_thinking", false)));
     }
@@ -158,10 +159,10 @@ public final class ModelClients {
                         .build())
                 .build();
         return new ChatBackend(ModelProvider.CLAUDE, model, claude.getChatModel(),
-                (maxTokens, temperature) -> AnthropicChatOptions.builder()
+                (maxTokens, request) -> AnthropicChatOptions.builder()
                         .model(claude.getChatModel())
-                        .maxTokens(maxTokens)
-                        .temperature(temperature));
+                        // Current Claude models answer 400 to any temperature but the default (ADR-0035).
+                        .maxTokens(maxTokens));
     }
 
     private static ChatBackend openAiChat(ModelClientProperties props, String apiKey, Gateway gateway) {
@@ -178,13 +179,14 @@ public final class ModelClients {
                         .build())
                 .build();
         String effort = hasText(openai.getReasoningEffort()) ? openai.getReasoningEffort() : null;
+        boolean reasoning = effort != null && !"none".equalsIgnoreCase(effort);
         return new ChatBackend(ModelProvider.OPENAI, model, openai.getChatModel(),
-                (maxTokens, temperature) -> OpenAiChatOptions.builder()
+                (maxTokens, request) -> OpenAiChatOptions.builder()
                         .model(modelName)
                         // GPT-5 family rejects max_tokens; the limit includes reasoning tokens.
                         .maxCompletionTokens(maxTokens)
-                        // Reasoning models only accept the default temperature, so send one only when asked.
-                        .temperature(temperature)
+                        // With reasoning on, only the default temperature is accepted (HTTP 400 otherwise).
+                        .temperature(reasoning ? null : request.temperature())
                         .reasoningEffort(effort));
     }
 
@@ -202,10 +204,10 @@ public final class ModelClients {
                         .build())
                 .build();
         return new ChatBackend(ModelProvider.DEEPSEEK, model, deepseek.getChatModel(),
-                (maxTokens, temperature) -> OpenAiChatOptions.builder()
+                (maxTokens, request) -> OpenAiChatOptions.builder()
                         .model(modelName)
                         .maxTokens(maxTokens)
-                        .temperature(temperature)
+                        .temperature(request.temperature())
                         // The tool loop does not replay the reasoning_content required by DeepSeek thinking mode.
                         .extraBody(Map.of("thinking", Map.of("type", "disabled"))));
     }

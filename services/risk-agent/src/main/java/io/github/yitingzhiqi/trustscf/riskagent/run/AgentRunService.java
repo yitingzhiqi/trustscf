@@ -118,7 +118,8 @@ public class AgentRunService {
                     run.runId(), run.attempts(), run.summarySha256(), run.anchorStatus());
             String system = taskInstructions == null ? SYSTEM_PROMPT : SYSTEM_PROMPT + "\n" + taskInstructions;
             ChatRequest chat = new ChatRequest(provider, system,
-                    List.of(ChatMessage.user(run.question())), properties.maxTokens(), null);
+                    List.of(ChatMessage.user(run.question())), properties.maxTokens(),
+                    properties.temperature(), properties.seed());
             ToolChatResult result;
             try {
                 result = model.chatWithTools(new ToolChatRequest(chat, tools.tools(), properties.maxTurns()));

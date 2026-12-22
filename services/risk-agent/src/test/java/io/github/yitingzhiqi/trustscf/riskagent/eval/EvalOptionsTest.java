@@ -24,6 +24,23 @@ class EvalOptionsTest {
     }
 
     @Test
+    void samplingComesFromTheServiceConfigurationUnlessOverridden() throws Exception {
+        var configured = EvalEnvironment.agentProperties(EvalOptions.parse("", ROOT).agentOverrides());
+        assertThat(configured.temperature()).isZero();
+        assertThat(configured.seed()).isEqualTo(20261222);
+        var overridden = EvalEnvironment.agentProperties(
+                EvalOptions.parse("--temperature default --seed 7", ROOT).agentOverrides());
+        assertThat(overridden.temperature()).isNull();
+        assertThat(overridden.seed()).isEqualTo(7);
+        assertThatThrownBy(() -> EvalEnvironment.agentProperties(
+                EvalOptions.parse("--temperature 1.5", ROOT).agentOverrides()))
+                .hasStackTraceContaining("trustscf.risk-agent.temperature must be within [0, 1]");
+        assertThatThrownBy(() -> EvalEnvironment.agentProperties(
+                Map.of("TRUSTSCF_RISK_AGENT_SEED", "-1")))
+                .hasStackTraceContaining("trustscf.risk-agent.seed must not be negative");
+    }
+
+    @Test
     void rejectsJudgeFromTheSameVendorWithoutDifferentAlternate() {
         assertThatThrownBy(() -> EvalOptions.parse("--models qwen,openai --judge openai", ROOT))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("--alt-judge");

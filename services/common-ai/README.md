@@ -26,8 +26,10 @@ run.text(); run.outcome(); run.steps(); // ANSWERED / TURN_LIMIT；每一步的�
 | `trustscf.ai.qwen.chat-model` / `embedding-model` / `embedding-dimensions` | `qwen-plus` / `text-embedding-v4` / 1024 | |
 | `trustscf.ai.qwen.rerank-model` / `rerank-base-url` / `rerank-timeout` | `qwen3-rerank` / `https://dashscope.aliyuncs.com/compatible-api/v1` / 10s | 重排（ADR-0007）：JDK HttpClient 直连，不重试，调用方失败时自己退回 |
 | `trustscf.ai.claude.chat-model` | `claude-haiku-5-5` | |
-| `trustscf.ai.openai.chat-model` / `reasoning-effort` / `base-url` | `gpt-5.5` / `medium` / `https://api.openai.com/v1` | 推理模型：发 `max_completion_tokens`（含推理 token），不发温度，除非请求显式给 |
+| `trustscf.ai.openai.chat-model` / `reasoning-effort` / `base-url` | `gpt-5.5` / `medium` / `https://api.openai.com/v1` | 推理模型：发 `max_completion_tokens`（含推理 token），开着推理时不发温度 |
 | `trustscf.ai.deepseek.chat-model` / `base-url` | `deepseek-flash` / `https://api.deepseek.com` | OpenAI 兼容对话和工具调用。每个请求显式关闭思考，现有工具循环不回传 `reasoning_content` |
+
+请求可带温度和种子（`withTemperature`、`withSeed`）。厂商不接受的会自动去掉：种子只发给千问；Claude 和开着推理的 OpenAI 不发温度（ADR-0035）。
 
 Key 只放 `.env` 或环境变量，不写进 YAML、Nacos 或提交。缺 Key 服务照常启动，调用时抛 `ModelClientException`（`kind=NOT_CONFIGURED`）。
 

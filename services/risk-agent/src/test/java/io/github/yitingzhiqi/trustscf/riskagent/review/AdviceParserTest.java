@@ -84,6 +84,21 @@ class AdviceParserTest {
     }
 
     @Test
+    void aNullValueIsKeptUnverifiedInsteadOfFailingTheAnswer() {
+        // Seen with qwen-plus in T611: "paymentDue": null cited as a fact.
+        String cited = "{\"tool\":\"getFinancing\",\"field\":\"amount\",\"value\":null}";
+        RiskAdvice review = AdviceParser.parse(run(answer("MANUAL_REVIEW", cited), FINANCING));
+        RiskAdvice approval = AdviceParser.parse(run(answer("APPROVE", cited), FINANCING));
+
+        assertThat(review.downgrade()).isNull();
+        assertThat(review.evidence()).singleElement()
+                .satisfies(e -> assertThat(e.value()).isEqualTo("null"))
+                .satisfies(e -> assertThat(e.verified()).isFalse());
+        assertThat(approval.recommendation()).isEqualTo(Recommendation.MANUAL_REVIEW);
+        assertThat(approval.downgrade()).isEqualTo(Downgrade.UNVERIFIED_EVIDENCE);
+    }
+
+    @Test
     void approvalWithoutAnyEvidenceIsNotKept() {
         RiskAdvice advice = AdviceParser.parse(run(answer("APPROVE", ""), FINANCING));
 

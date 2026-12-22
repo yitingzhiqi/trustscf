@@ -18,10 +18,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -36,9 +38,10 @@ final class EvalEnvironment {
     private EvalEnvironment() {
     }
 
-    static RiskAgentProperties agentProperties() throws IOException {
+    static RiskAgentProperties agentProperties(Map<String, Object> overrides) throws IOException {
         var yaml = new YamlPropertySourceLoader().load("risk-agent", new ClassPathResource("application.yml"));
         var sources = new MutablePropertySources();
+        sources.addLast(new MapPropertySource("overrides", overrides));
         yaml.forEach(sources::addLast);
         return new Binder(ConfigurationPropertySources.from(sources), new PropertySourcesPlaceholdersResolver(sources))
                 .bind("trustscf.risk-agent", RiskAgentProperties.class).get();

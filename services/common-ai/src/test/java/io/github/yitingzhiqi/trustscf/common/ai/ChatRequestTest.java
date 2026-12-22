@@ -28,6 +28,9 @@ class ChatRequestTest {
         assertThatThrownBy(() -> ChatRequest.of("q").withTemperature(1.5)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ChatRequest.of("q").withTemperature(-0.1)).isInstanceOf(IllegalArgumentException.class);
         assertThat(ChatRequest.of("q").withTemperature(0.0).temperature()).isZero();
+        assertThatThrownBy(() -> ChatRequest.of("q").withSeed(-1)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(ChatRequest.of("q").withSeed(7).withMaxTokens(9).withTemperature(0.0)
+                .withProvider(ModelProvider.QWEN).seed()).isEqualTo(7);
     }
 
     @Test

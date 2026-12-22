@@ -82,11 +82,11 @@ final class AdviceParser {
             String field = text(node.path("field"), MAX_EVIDENCE_TEXT);
             JsonNode valueNode = node.path("value");
             boolean scalar = valueNode.isString() || valueNode.isNumber() || valueNode.isBoolean();
-            String value = scalar ? valueNode.asString().trim() : valueNode.isContainer() ? valueNode.toString() : "";
+            String value = scalar ? valueNode.asString().trim() : valueNode.isContainer() || valueNode.isNull() ? valueNode.toString() : "";
             if (tool == null || field == null || value.isEmpty()) {
                 return unreadable(Downgrade.UNREADABLE);
             }
-            // A list or object as value (models do quote whole windows) cannot be matched reliably: it is kept,
+            // A list, an object or null as value (models do quote whole windows) cannot be matched reliably: it is kept,
             // shortened, as unverified evidence rather than failing the whole answer.
             boolean verified = scalar && verified(run.steps(), tool, field, value);
             evidence.add(new Evidence(tool, field, shorten(value), verified));

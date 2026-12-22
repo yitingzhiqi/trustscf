@@ -27,7 +27,7 @@ final class ChatBackend {
 
     /** Builds per-request options; each vendor has its own options class (all of them can carry tools). */
     interface OptionsFactory {
-        ToolCallingChatOptions.Builder<?> create(int maxTokens, Double temperature);
+        ToolCallingChatOptions.Builder<?> create(int maxTokens, ChatRequest request);
     }
 
     /**
@@ -65,7 +65,7 @@ final class ChatBackend {
     /** Returns text, model, finish reason and usage; latency is measured by the caller. */
     ChatResult call(ChatRequest request, int maxTokens) {
         ChatResponse response = model.call(new Prompt(toMessages(request),
-                options.create(maxTokens, request.temperature()).build()));
+                options.create(maxTokens, request).build()));
         Generation generation = response == null ? null : response.getResult();
         String text = generation == null ? null : generation.getOutput().getText();
         if (text == null || text.isBlank()) {
@@ -90,7 +90,7 @@ final class ChatBackend {
         ToolStepRecorder recorder = new ToolStepRecorder();
         List<ToolCallback> tools = recorder.wrap(request.tools().callbacks());
         Set<String> offered = request.tools().names();
-        ToolCallingChatOptions opts = options.create(maxTokens, request.chat().temperature())
+        ToolCallingChatOptions opts = options.create(maxTokens, request.chat())
                 .toolCallbacks(tools)
                 .build();
         List<Message> history = toMessages(request.chat());

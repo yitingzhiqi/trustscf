@@ -12,6 +12,7 @@
 |---|---|---|
 | RAG retrieval, Recall@5 | **1.00** (Recall@1 0.67) on 75 answerable questions; 15/15 unanswerable ones refused | [RAG evaluation](docs/eval/p2-rag-2026-12-10-t209.md) |
 | Risk Agent, rule-graded runs passed | **58/60** (20 tasks × 3, Qwen), including prompt-injection tasks 20/21 | [Agent evaluation](docs/eval/p3-agent-2026-12-11.md) |
+| Same task asked 10 times, same recommendation | **9/12 → 11/12** financing reviews; malformed answers 8/120 → 0/120 | [Agent consistency](docs/eval/agent-consistency-2026-12-22.md) |
 | IoT ingest at 100 readings/s | p99 **10.7 s → 0.49 s**, loss 7.5% → 0, after moving from one thread to 8 per-device lanes | [Load tests](docs/perf/pc2-baseline.md) |
 
 ## Architecture
@@ -135,7 +136,7 @@ TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 Io
 实测数据：
 
 - 文档问答：75 道可答题 Recall@5 1.00（Recall@1 0.67），15 道无答案题全部拒答，见 [RAG 评测](docs/eval/p2-rag-2026-12-10-t209.md)。
-- 风控 Agent：20 个任务各跑 3 次，千问按规则判分通过 58/60，见 [Agent 评测](docs/eval/p3-agent-2026-12-11.md)。
+- 风控 Agent：20 个任务各跑 3 次，千问按规则判分通过 58/60，见 [Agent 评测](docs/eval/p3-agent-2026-12-11.md)。同一题问 10 次，建议全部一致的融资题从 9/12 提高到 11/12，见[一致性评测](docs/eval/agent-consistency-2026-12-22.md)。
 - IoT 接入：每秒 100 条读数下，由单线程改为按设备分 8 道后，p99 从 10.7 秒降到 0.49 秒，丢失从 7.5% 降到 0，见[压测报告](docs/perf/pc2-baseline.md)。
 
 顶部的覆盖率徽章只统计 `services/` 的单元测试，不含 Testcontainers 集成测试；分模块表在 [CI 运行页](https://github.com/yitingzhiqi/trustscf/actions/workflows/ci.yml?query=branch%3Amain)。

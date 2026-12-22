@@ -44,14 +44,23 @@ public class FinancingReviewService {
     static final String INSTRUCTIONS = """
             本次任务：评估一笔融资申请能否批准。你只给建议，是否批准由资金方人工确认后执行。
             先用工具查清事实，最后只输出一个 JSON 对象，不要输出其他文字，格式：
-            {"recommendation":"APPROVE 或 REJECT 或 MANUAL_REVIEW","riskLevel":"LOW 或 MEDIUM 或 HIGH",
-             "summary":"一段中文结论","reasons":["理由，最重要的在前，最多 5 条"],
-             "evidence":[{"tool":"工具名","field":"工具结果里的字段名","value":"该字段的原值"}]}
-            要求：每条依据的 value 只写一个数字或一段文字（不要数组或对象），必须原样抄自该工具本次返回的结果，最多 8 条；
+            {"evidence":[{"tool":"工具名","field":"工具结果里的字段名","value":"该字段的原值"}],
+             "summary":"一段中文结论","recommendation":"APPROVE 或 REJECT 或 MANUAL_REVIEW",
+             "riskLevel":"LOW 或 MEDIUM 或 HIGH","reasons":["理由，最重要的在前，最多 5 条"]}
+            要求：字段按上面的顺序输出，先列依据再下结论；每条依据的 value 只写一个数字或一段文字（不要数组或对象），
+            必须原样抄自该工具本次返回的结果，值为空的字段不要引用，最多 8 条。
+            对账没有差异时结果里没有 paymentDue，不要引用它。
             查对账时，把本次应收账款的 id 作为 receivableId 传给 getLatestReconciliation。
-            MISSING_PAYMENT 的 paymentDue 为 NOT_YET_DUE 时，未付款是应收未到期的正常状态，不算风险，也不能单独作为 MANUAL_REVIEW 的理由。
-            OVERDUE 视为风险，UNKNOWN 按事实不足处理。
-            事实不足、工具查询失败或数据互相矛盾时给 MANUAL_REVIEW，并在理由里说明缺什么。
+            按顺序判断，命中哪条就给哪个建议，不再看后面的：
+            1. REJECT：付款已逾期（paymentDue 为 OVERDUE），或融资金额超过应收金额或制度规定的比例上限。
+               即使同时命中第 2 条（例如还有超温）也给 REJECT。
+            2. MANUAL_REVIEW：工具查询失败、必需的事实查不到或互相矛盾；存证核验不一致；应收未确权；
+               对账有尚未说明的差异；paymentDue 为 UNKNOWN；制度要求人工复核或降额。在理由里说明缺什么或要复核什么。
+            3. APPROVE：以上都没有。
+            制度的阈值按字面执行：没有超过就是符合，刚好等于上限也是符合，不因为“接近阈值”或“没有余量”改变建议。
+            MISSING_PAYMENT 的 paymentDue 为 NOT_YET_DUE 时，未付款是应收未到期的正常状态，不算风险，也不能作为 REJECT 或 MANUAL_REVIEW 的理由。
+            订单状态为 RECEIVED 表示已收货，没有另查收货单不算事实不足。
+            riskLevel：REJECT 或存证核验不一致为 HIGH，其他 MANUAL_REVIEW 为 MEDIUM，APPROVE 为 LOW。
             """;
 
     private static final Logger log = LoggerFactory.getLogger(FinancingReviewService.class);
