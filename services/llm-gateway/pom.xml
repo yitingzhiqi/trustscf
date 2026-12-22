@@ -43,9 +43,19 @@
       <groupId>io.github.yitingzhiqi.trustscf</groupId>
       <artifactId>common-web</artifactId>
     </dependency>
+    <!-- Traces: gateway-edge, risk-agent, llm-gateway (T614, ADR-0038). -->
+    <dependency>
+      <groupId>io.github.yitingzhiqi.trustscf</groupId>
+      <artifactId>common-tracing</artifactId>
+    </dependency>
     <dependency>
       <groupId>io.github.yitingzhiqi.trustscf</groupId>
       <artifactId>common-ai</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-tracing-test</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>

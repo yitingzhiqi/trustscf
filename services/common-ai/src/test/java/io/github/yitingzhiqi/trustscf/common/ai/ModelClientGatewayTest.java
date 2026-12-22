@@ -4,8 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.yitingzhiqi.trustscf.common.ai.FakeProvider.Reply;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.transport.SenderContext;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -71,6 +76,58 @@ class ModelClientGatewayTest {
             assertThat(requests.get(3).body().path("tools")).isNotEmpty();
             assertThat(requests.get(4).body().path("messages").findValuesAsString("role")).contains("tool");
             assertThat(requests.get(5).body().path("encoding_format").asString()).isEqualTo("float");
+        }
+    }
+
+    /** Stands in for the tracing handler: writes the trace context wherever a client observation offers to carry it. */
+    private static ObservationRegistry tracingInto(List<Observation.Context> seen) {
+        var registry = ObservationRegistry.create();
+        registry.observationConfig().observationHandler(new ObservationHandler<Observation.Context>() {
+            @Override
+            public void onStart(Observation.Context context) {
+                seen.add(context);
+                if (context instanceof SenderContext<?> sender) {
+                    inject(sender);
+                }
+            }
+
+            private <C> void inject(SenderContext<C> sender) {
+                sender.getSetter().set(sender.getCarrier(), "traceparent", "test-trace");
+            }
+
+            @Override
+            public boolean supportsContext(Observation.Context context) {
+                return true;
+            }
+        });
+        return registry;
+    }
+
+    @Test
+    void theGatewayJoinsTheTraceButAVendorNeverGetsIt() {
+        for (boolean viaGateway : new boolean[] {true, false}) {
+            List<Observation.Context> seen = new CopyOnWriteArrayList<>();
+            try (FakeProvider server = new FakeProvider()) {
+                server.then(Reply.ok(FakeProvider.openAiToolCalls(2, 1,
+                        new String[] {"getReceivable", "{\"id\":42}"}))).then(ANSWER);
+                runner.withBean(ObservationRegistry.class, () -> tracingInto(seen))
+                        .withPropertyValues("spring.application.name=risk-agent",
+                                "trustscf.ai.gateway.enabled=" + viaGateway,
+                                "trustscf.ai.gateway.base-url=" + server.url(""),
+                                "trustscf.ai.qwen.base-url=" + server.url("/v1"), "trustscf.ai.qwen.api-key=test-key")
+                        .run(ctx -> ctx.getBean(ModelClient.class).chatWithTools(new ToolChatRequest(
+                                ChatRequest.of("private question"),
+                                AgentTools.fromAnnotated(new ToolCallingTest.ReceivableTools()), 2)));
+                assertThat(server.requests()).hasSize(2).allSatisfy(request -> assertThat(request.header("traceparent"))
+                        .isEqualTo(viaGateway ? "test-trace" : null));
+            }
+            // Both modes show the model turns and the tool between them; only the HTTP hop differs.
+            assertThat(seen.stream().map(Observation.Context::getName).filter(name -> !name.equals("okhttp.requests")))
+                    .containsExactly("gen_ai.client.operation", "spring.ai.tool", "gen_ai.client.operation");
+            assertThat(seen.stream().filter(context -> context.getName().equals("okhttp.requests")))
+                    .hasSize(viaGateway ? 2 : 0);
+            assertThat(seen).allSatisfy(context -> assertThat(context.getAllKeyValues().toString())
+                    .doesNotContain("private question", "test-key"));
         }
     }
 

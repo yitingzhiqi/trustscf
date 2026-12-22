@@ -1,6 +1,7 @@
 package io.github.yitingzhiqi.trustscf.riskagent.scf;
 
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentProperties;
+import io.micrometer.observation.ObservationRegistry;
 import java.net.http.HttpClient;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,7 +23,7 @@ class ScfCoreConfiguration {
     static final String RISK_AGENT_ROLE = "RISK_AGENT";
 
     @Bean
-    ScfCoreApi scfCoreApi(RiskAgentProperties properties) {
+    ScfCoreApi scfCoreApi(RiskAgentProperties properties, ObservationRegistry observations) {
         RiskAgentProperties.ScfCore scf = properties.scfCore();
         if (scf.baseUrl() == null || scf.baseUrl().isBlank()) {
             throw new IllegalStateException("trustscf.risk-agent.scf-core.base-url (TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL)"
@@ -34,6 +35,8 @@ class ScfCoreConfiguration {
         RestClient client = RestClient.builder()
                 .baseUrl(scf.baseUrl())
                 .requestFactory(requestFactory)
+                // A span per call, and the trace context for the callee (ADR-0038).
+                .observationRegistry(observations)
                 .defaultHeader(CALLER_ID_HEADER, scf.callerId())
                 .defaultHeader(CALLER_ROLES_HEADER, RISK_AGENT_ROLE)
                 .build();

@@ -1,5 +1,6 @@
 package io.github.yitingzhiqi.trustscf.common.ai;
 
+import io.micrometer.observation.ObservationRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -34,24 +35,28 @@ final class ChatBackend {
      * Executes the tool calls of one model answer. Spring AI 2.0 chat models only describe tools to the
      * vendor and parse the tool calls back; running them is up to the caller ("user-controlled tool
      * execution"). Limits are off because {@link ToolChatRequest#maxTurns()} bounds the run, and no
-     * fallback resolution: only tools offered in this request can ever run.
+     * fallback resolution: only tools offered in this request can ever run. Each execution is one
+     * observation with the tool's name; arguments and results are not part of it.
      */
-    private static final ToolCallingManager TOOL_CALLING = ToolCallingManager.builder()
-            .unlimitedCallsPerTool()
-            .unlimitedTotalToolCalls()
-            .resolutionFallbackEnabled(false)
-            .build();
+    private final ToolCallingManager toolCalling;
 
     private final ModelProvider provider;
     private final ChatModel model;
     private final String modelName;
     private final OptionsFactory options;
 
-    ChatBackend(ModelProvider provider, ChatModel model, String modelName, OptionsFactory options) {
+    ChatBackend(ModelProvider provider, ChatModel model, String modelName, ObservationRegistry observations,
+            OptionsFactory options) {
         this.provider = provider;
         this.model = model;
         this.modelName = modelName;
         this.options = options;
+        this.toolCalling = ToolCallingManager.builder()
+                .observationRegistry(observations)
+                .unlimitedCallsPerTool()
+                .unlimitedTotalToolCalls()
+                .resolutionFallbackEnabled(false)
+                .build();
     }
 
     ModelProvider provider() {
@@ -132,7 +137,7 @@ final class ChatBackend {
                     throw invalid("model called a tool that was not offered: " + call.name());
                 }
             }
-            ToolExecutionResult executed = TOOL_CALLING.executeToolCalls(prompt, response);
+            ToolExecutionResult executed = toolCalling.executeToolCalls(prompt, response);
             recorder.finishTurn(turn, output);
             history = executed.conversationHistory();
         }

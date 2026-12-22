@@ -25,6 +25,7 @@
     <module>common-web</module>
     <module>common-idempotency</module>
     <module>common-ai</module>
+    <module>common-tracing</module>
     <module>ledger-api</module>
     <module>ledger</module>
     <module>reconcile-api</module>
@@ -60,6 +61,11 @@
       <dependency>
         <groupId>io.github.yitingzhiqi.trustscf</groupId>
         <artifactId>common-ai</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.yitingzhiqi.trustscf</groupId>
+        <artifactId>common-tracing</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

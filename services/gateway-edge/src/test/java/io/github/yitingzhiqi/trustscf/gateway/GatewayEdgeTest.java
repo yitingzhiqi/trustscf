@@ -182,6 +182,21 @@ class GatewayEdgeTest {
     }
 
     @Test
+    void everyTraceStartsHereAndTheAccessLogNamesIt(CapturedOutput output) throws Exception {
+        var clientTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
+        var body = client.getAs(TestTokens.valid("partner-a"), "/api/scf/x", "X-Request-Id", "req-trace",
+                // Sampled flag 00: a client must not be able to switch tracing off either.
+                "traceparent", "00-" + clientTrace + "-00f067aa0ba902b7-00", "baggage", "forged=1").body();
+        assertThat(body).contains("\"baggage\":\"\"").doesNotContain(clientTrace);
+        var parent = java.util.regex.Pattern.compile("\"traceparent\":\"00-([0-9a-f]{32})-[0-9a-f]{16}-01\"")
+                .matcher(body);
+        assertThat(parent.find()).as(body).isTrue();
+        org.awaitility.Awaitility.await().untilAsserted(() -> assertThat(output.getOut().lines()
+                .filter(line -> line.contains("req-trace") && line.contains("\"access\"")))
+                .singleElement().asString().contains(parent.group(1)));
+    }
+
+    @Test
     void upstreamGetsTheVerifiedRolesAndNeverForgedOnes() throws Exception {
         var withRoles = TestTokens.sign(TestTokens.KEY,
                 b -> b.subject("funder-1").claim("roles", List.of("FUNDER", "BUYER", "FUNDER")));

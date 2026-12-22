@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp;
 import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp.Reply;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentProperties;
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -23,9 +24,9 @@ class DownstreamConfigurationTest {
     @Test
     void aMissingBaseUrlStopsTheService() {
         var config = new DownstreamConfiguration();
-        assertThatThrownBy(() -> config.ledgerApi(properties(" "))).isInstanceOf(IllegalStateException.class)
+        assertThatThrownBy(() -> config.ledgerApi(properties(" "), ObservationRegistry.NOOP)).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("TRUSTSCF_RISK_AGENT_LEDGER_BASE_URL");
-        assertThatThrownBy(() -> config.iotQueryApi(properties(null)))
+        assertThatThrownBy(() -> config.iotQueryApi(properties(null), ObservationRegistry.NOOP))
                 .hasMessageContaining("TRUSTSCF_RISK_AGENT_IOT_INGEST_BASE_URL");
     }
 
@@ -33,7 +34,7 @@ class DownstreamConfigurationTest {
     void sendsTheRunSummaryToTheLedgerAnchorEndpoint() {
         try (FakeHttp server = new FakeHttp()) {
             server.then(new Reply(202, "{\"duplicate\":true}"));
-            var ledger = new DownstreamConfiguration().ledgerApi(properties(server.url("")));
+            var ledger = new DownstreamConfiguration().ledgerApi(properties(server.url("")), ObservationRegistry.NOOP);
             String businessKey = "agent-run:01234567-89ab-cdef-0123-456789abcdef";
             String hash = "a".repeat(64);
             assertThat(ledger.anchor(new LedgerApi.AnchorBody(businessKey, hash)).getStatusCode().value())
@@ -58,10 +59,10 @@ class DownstreamConfigurationTest {
             var config = new DownstreamConfiguration();
             var props = properties(server.url(""));
 
-            config.ledgerApi(props).verify("IOT:dev:B:20261209T0800Z", "ab");
-            config.iotQueryApi(props).windows("B", 3);
-            config.reconcileApi(props).arbitrate("7");
-            config.knowledgeApi(props).answer(new KnowledgeApi.AnswerBody("q", null));
+            config.ledgerApi(props, ObservationRegistry.NOOP).verify("IOT:dev:B:20261209T0800Z", "ab");
+            config.iotQueryApi(props, ObservationRegistry.NOOP).windows("B", 3);
+            config.reconcileApi(props, ObservationRegistry.NOOP).arbitrate("7");
+            config.knowledgeApi(props, ObservationRegistry.NOOP).answer(new KnowledgeApi.AnswerBody("q", null));
 
             assertThat(server.requests()).allSatisfy(r -> assertThat(r.header("X-Caller-Id")).isEqualTo("risk-agent"));
             assertThat(server.requests().get(1).path()).isEqualTo("/api/iot/batches/B/windows");
