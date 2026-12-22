@@ -12,6 +12,7 @@
 | 5xx 和 4xx | 在吞吐查询中分子加 `outcome="SERVER_ERROR"` 或 `outcome="CLIENT_ERROR"`，除以同应用全部请求速率。面板在有总速率的应用上把缺失的错误分子补 0 | 比例 |
 | 请求 p99 | `histogram_quantile(0.99, sum by (application, le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*"}[1m])))` | 秒 |
 | Outbox 积压 | `trustscf_outbox_pending` 与 `trustscf_outbox_oldest_age_seconds`，按 `application`、`outbox` 查看 | 条、秒 |
+| 失败消息 | `trustscf_outbox_failed`，按 `application`、`outbox`、`status` 查看（T615） | 条 |
 | Kafka 消费积压 | `kafka_consumer_fetch_manager_records_lag_max{application="reconcile"}`。Boot 的消费者工厂自定义器挂接 Micrometer 监听器，活跃消费者按客户端导出最大分区滞后 | 条 |
 | 数据库连接池 | `sum by (application,pool) (hikaricp_connections_active) / sum by (application,pool) (hikaricp_connections_max)`，另显示 `hikaricp_connections_pending` | 比例、等待线程 |
 | 网关上游 | `sum by (provider,endpoint,outcome) (rate(llm_gateway_upstream_requests_total[1m]))`。上游错误率用所有非 `success` 的尝试速率除以同 `provider,endpoint` 的总速率。延迟 p99 按 `provider,endpoint,le` 聚合 `llm_gateway_upstream_latency_seconds_bucket` 的一分钟速率再求分位数。回退按 `from_provider,to_provider,reason` 对 `llm_gateway_fallbacks_total` 求一分钟 `increase`；熔断图读取 `llm_gateway_circuit_state` | 次/秒、比例、秒、次、状态值 |
@@ -28,6 +29,8 @@ HTTP 5xx 错误率阈值 1%，p99 阈值 2 秒，沿用 [T501](https://github.co
 | `ledger-chain` | ledger | `ledger_message`，待提交给链实现的消息 |
 
 每个任务默认每 15 秒读取一次 `PENDING` 条数及最早创建时间，包括正在租约中或退避中的消息。无待投递消息时年龄为 0。配置项为 `trustscf.scf.outbox.gauge-refresh-interval` 和 `trustscf.ledger.outbox.gauge-refresh-interval`。Prometheus 抓取只读内存值。刷新失败时保留上一轮结果并记录 `event=outbox_gauge_refresh_failed`，定位时应结合日志判断数值新鲜度。
+
+`trustscf_outbox_failed` 用同一个刷新周期统计已停止重试、等人处理的消息：`scf-ledger` 的 `FAILED`，`ledger-chain` 的 `FAILED` 与 `DEAD`。重放成功或丢弃后不再计数。`scf-event` 没有失败状态，会一直重试。处理步骤见 [失败消息处理](failed-messages.md)。
 
 ## 网关上游
 
@@ -75,6 +78,7 @@ MySQL 写不进去或内存队列满时，计费行先存到网关本地磁盘�
 | `LlmUpstreamErrorRate` | 同一 provider × endpoint 的非 success 比例 > 20% | 30s |
 | `LlmCircuitOpen` | 熔断状态 = 1 | 0s |
 | `OutboxBacklogAged` | 最老待投递消息 > 300s | 1m |
+| `OutboxMessagesFailed` | 有等人处理的失败消息（> 0） | 1m |
 | `KafkaConsumerLag` | reconcile 消费滞后 > 1000 条 | 2m |
 | `DbPoolSaturated` | 应用连接池利用率 > 80% | 1m |
 | `LlmUsageDropped` | 五分钟内有计费行丢失 | 0s |

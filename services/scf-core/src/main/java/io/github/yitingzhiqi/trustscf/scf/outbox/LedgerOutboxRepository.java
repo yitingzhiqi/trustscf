@@ -11,6 +11,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
@@ -25,7 +26,7 @@ public class LedgerOutboxRepository {
 
     private static final String COLUMNS = """
             id, business_key, delivery_type, from_state, to_state, anchor_hash, status, attempts, lease_generation, next_attempt_at,
-            last_error_code, ledger_message_id, created_at""";
+            last_error_code, last_error, ledger_message_id, created_at""";
 
     /**
      * A state change waits while an earlier state change of the same key is PENDING: the ledger applies
@@ -160,6 +161,56 @@ public class LedgerOutboxRepository {
                 .update() == 1;
     }
 
+    /** Operator list: one page of rows in any of {@code statuses}, oldest first, ids above {@code afterId}. */
+    public List<OutboxMessage> findByStatuses(Set<Status> statuses, long afterId, int limit) {
+        return jdbc.sql("SELECT " + COLUMNS + """
+                 FROM ledger_outbox
+                WHERE status IN (:statuses) AND id > :afterId
+                ORDER BY id LIMIT :limit""")
+                .param("statuses", statuses.stream().map(Status::name).toList())
+                .param("afterId", afterId)
+                .param("limit", limit)
+                .query(LedgerOutboxRepository::map)
+                .list();
+    }
+
+    /**
+     * Every row of one business key, oldest first, read and locked in the current transaction: until it
+     * ends no worker can claim one of them and no new one can be inserted under the key.
+     */
+    public List<OutboxMessage> lockByBusinessKey(String businessKey) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM ledger_outbox WHERE business_key = :key ORDER BY id FOR UPDATE")
+                .param("key", businessKey)
+                .query(LedgerOutboxRepository::map)
+                .list();
+    }
+
+    /**
+     * Puts a FAILED row back in the queue, due at once, with a fresh backoff. The row keeps its id and
+     * therefore its ledger request id; the lease generation moves on, so no older token stays valid.
+     */
+    public boolean replay(long id, Instant now) {
+        return jdbc.sql("""
+                UPDATE ledger_outbox
+                   SET status = 'PENDING', attempts = 0, lease_generation = lease_generation + 1,
+                       next_attempt_at = :now, updated_at = :now
+                 WHERE id = :id AND status = 'FAILED'""")
+                .param("id", id)
+                .param("now", ts(now))
+                .update() == 1;
+    }
+
+    /** Gives up a FAILED row for good; its last error stays on the row. */
+    public boolean discard(long id, Instant now) {
+        return jdbc.sql("""
+                UPDATE ledger_outbox
+                   SET status = 'DISCARDED', updated_at = :now
+                 WHERE id = :id AND status = 'FAILED'""")
+                .param("id", id)
+                .param("now", ts(now))
+                .update() == 1;
+    }
+
     public long countByStatus(Status status) {
         return jdbc.sql("SELECT COUNT(*) FROM ledger_outbox WHERE status = :status")
                 .param("status", status.name())
@@ -181,6 +232,7 @@ public class LedgerOutboxRepository {
                 rs.getLong("lease_generation"),
                 rs.getTimestamp("next_attempt_at").toInstant(),
                 rs.getString("last_error_code"),
+                rs.getString("last_error"),
                 rs.getObject("ledger_message_id", Long.class),
                 rs.getTimestamp("created_at").toInstant());
     }

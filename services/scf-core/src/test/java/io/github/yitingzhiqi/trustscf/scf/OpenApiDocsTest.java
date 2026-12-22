@@ -17,8 +17,10 @@ class OpenApiDocsTest {
                         apply for financing, approve, prepare disbursement, settle.
                         
                         Funds are released only by an operator, on an internal endpoint that gateway-edge does not expose.
-                        Every write needs an `Idempotency-Key`; a replayed answer carries `Idempotent-Replayed: true`.
-                        Ids are 64-bit numbers sent as strings.""")
+                        Every business write needs an `Idempotency-Key`; a replayed answer carries `Idempotent-Replayed: true`.
+                        Ids are 64-bit numbers sent as strings.
+                        
+                        Outbox messages the ledger refused are handled by an OPERATOR under `/api/scf/ops`.""")
                 .resolvedArgument(Caller.class)
                 // Disbursement confirmation: operator token, refused by gateway-edge.
                 .hide("/api/scf/internal/**")

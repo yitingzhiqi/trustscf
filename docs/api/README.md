@@ -21,4 +21,4 @@ git diff docs/api # 看一眼对外接口变了什么，再一起提交
 
 忘记执行时，`make verify` 里该服务的 `OpenApiDocsTest` 会失败并提示这条命令。新接口必须写 `@Operation(summary = ...)`，否则测试同样失败。
 
-网关拒绝转发的内部接口（放款运维确认、存证消息重放、设备公钥登记）不在文档里，由各服务 `OpenApiDocsTest` 的 `hide(...)` 列出。
+网关拒绝转发的内部接口（放款运维确认、存证消息查询、设备公钥登记）不在文档里，由各服务 `OpenApiDocsTest` 的 `hide(...)` 列出。

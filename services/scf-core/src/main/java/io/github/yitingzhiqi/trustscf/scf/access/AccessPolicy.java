@@ -80,6 +80,11 @@ public class AccessPolicy {
         require(caller.has(Role.FUNDER));
     }
 
+    /** List, replay and discard failed outbox messages (T615). */
+    public void operateOutbox(Caller caller) {
+        require(caller.has(Role.OPERATOR));
+    }
+
     private static boolean isParty(Caller caller, PurchaseOrder order) {
         return caller.is(Role.BUYER, order.getBuyerId()) || caller.is(Role.SUPPLIER, order.getSupplierId());
     }

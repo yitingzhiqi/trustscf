@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -363,11 +364,152 @@ class LedgerServiceIT {
         assertThat(dispatcher.dispatchDue(10)).as("dead messages are never retried on their own").isZero();
 
         chain.setAvailable(true);
-        var replay = post("/api/ledger/internal/messages/" + id + "/replay", "");
+        var replay = asOperator("POST", "/" + id + "/replay", "");
         assertThat(replay.statusCode()).isEqualTo(200);
-        assertThat(replay.body()).contains("\"status\":\"SUCCEEDED\"", "\"attempts\":1");
-        assertThat(post("/api/ledger/internal/messages/" + id + "/replay", "").statusCode())
-                .as("only DEAD can be replayed").isEqualTo(409);
+        assertThat(replay.body()).contains("\"status\":\"SUCCEEDED\"", "\"attempts\":1", "\"operatorId\":\"ops-1\"",
+                "\"fromStatus\":\"DEAD\"");
+        assertThat(asOperator("POST", "/" + id + "/replay", "").statusCode())
+                .as("already on chain").isEqualTo(409);
+    }
+
+    @Test
+    void operatorEndpointsRefuseEveryoneElseAndChangeNothing() throws Exception {
+        long id = deadAnchor(key("doc"), "v1");
+        String path = "/api/ledger/ops/messages/" + id + "/replay";
+
+        assertThat(post(path, "").statusCode()).isEqualTo(401);
+        var funder = http.send(HttpRequest.newBuilder(uri(path)).header("X-Caller-Id", "FUNDER-0001")
+                .header("X-Caller-Roles", "FUNDER").POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(funder.statusCode()).isEqualTo(403);
+
+        assertThat(repository.findById(id).orElseThrow().status()).isEqualTo(LedgerMessage.Status.DEAD);
+        assertThat(asOperator("GET", "/" + id, null).body()).contains("\"actions\":[]");
+    }
+
+    @Test
+    void discardedAnchorIsNeverSentAndFreesItsKeyForTheCorrectHash() throws Exception {
+        String key = key("doc");
+        long wrong = deadAnchor(key, "wrong file");
+        assertThat(anchor(key, sha("right file")).body()).contains("LEDGER.HASH_CONFLICT");
+
+        assertThat(asOperator("POST", "/" + wrong + "/discard", "{}").statusCode()).as("no reason").isEqualTo(400);
+        String body = "{\"reason\":\"wrong file uploaded\"}";
+        var discarded = asOperator("POST", "/" + wrong + "/discard", body);
+        assertThat(discarded.statusCode()).as(discarded.body()).isEqualTo(200);
+        assertThat(discarded.body()).contains("\"status\":\"DISCARDED\"", "\"action\":\"DISCARD\"",
+                "\"reason\":\"wrong file uploaded\"");
+        assertThat(asOperator("POST", "/" + wrong + "/discard", body).statusCode()).as("idempotent").isEqualTo(200);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM ledger_message_operation WHERE message_id = :id").param("id", wrong)
+                .query(Integer.class).single()).isEqualTo(1);
+
+        assertThat(asOperator("POST", "/" + wrong + "/replay", "").statusCode()).isEqualTo(409);
+        var resent = anchor(key, sha("wrong file"));
+        assertThat(resent.statusCode()).isEqualTo(409);
+        assertThat(resent.body()).contains("LEDGER.MESSAGE_DISCARDED");
+        assertThat(anchor(key, sha("right file")).statusCode()).isEqualTo(200);
+        assertThat(chain.writes()).as("only the right hash reached the chain").isEqualTo(1);
+    }
+
+    @Test
+    void stateMismatchCanBeReplayedOnceTheMissingChangeIsOnChainButNotWhenOvertaken() throws Exception {
+        String key = key("rcv");
+        long early = messageIdOfFailed(key, "req-2", "CREATED", "CONFIRMED");      // nothing on chain yet
+        assertThat(asOperator("POST", "/" + early + "/replay", "").body()).as("cause not fixed: rejected again")
+                .contains("\"status\":\"FAILED\"");
+
+        long first = messageId(stateChange(key, "req-1", "NONE", "CREATED"));
+        assertThat(first).isGreaterThan(early);
+        var overtaken = asOperator("POST", "/" + early + "/replay", "");
+        assertThat(overtaken.statusCode()).isEqualTo(409);
+        assertThat(overtaken.body()).contains("LEDGER.MESSAGE_NOT_REPLAYABLE");
+
+        // The same gap, with the missing change recorded under an earlier message.
+        String other = key("rcv2");
+        chain.setAvailable(false);
+        long blocked = messageId(stateChange(other, "req-1", "NONE", "CREATED"));
+        jdbc.sql("UPDATE ledger_message SET status = 'FAILED', last_error_code = 'LEDGER.STATE_MISMATCH' WHERE id = :id")
+                .param("id", blocked).update();
+        chain.setAvailable(true);
+        long second = messageIdOfFailed(other, "req-2", "CREATED", "CONFIRMED");
+        assertThat(asOperator("POST", "/" + blocked + "/replay", "").body()).contains("\"status\":\"SUCCEEDED\"");
+        assertThat(asOperator("POST", "/" + second + "/replay", "").body()).contains("\"status\":\"SUCCEEDED\"");
+        assertThat(stateChange(other, "req-2", "CREATED", "CONFIRMED").statusCode())
+                .as("the caller's own retry now succeeds").isEqualTo(200);
+    }
+
+    @Test
+    void discardingADeadStateChangeReleasesItsSuccessors() throws Exception {
+        String key = key("rcv");
+        assertThat(stateChange(key, "req-0", "NONE", "CREATED").statusCode()).isEqualTo(200);
+        chain.setAvailable(false);
+        long dead = messageId(stateChange(key, "req-1", "CREATED", "CONFIRMED"));
+        long waiting = messageId(stateChange(key, "req-2", "CREATED", "CANCELLED"));
+        bury();
+        chain.setAvailable(true);
+        clock.advance(Duration.ofHours(1));
+        dispatcher.dispatchDue(10);
+        assertThat(repository.findById(waiting).orElseThrow().status()).isEqualTo(LedgerMessage.Status.PENDING);
+
+        asOperator("POST", "/" + dead + "/discard", "{\"reason\":\"cancelled instead\"}");
+        dispatcher.dispatchDue(10);
+
+        assertThat(repository.findById(waiting).orElseThrow().status()).isEqualTo(LedgerMessage.Status.SUCCEEDED);
+    }
+
+    @Test
+    void operatorListPagesByIdAndConcurrentReplaysRecordOneAction() throws Exception {
+        long a = deadAnchor(key("a"), "a");
+        long b = deadAnchor(key("b"), "b");
+        var page = asOperator("GET", "?limit=1&afterId=" + (a - 1), null);
+        assertThat(page.body()).contains("\"messageId\":" + a + ",").doesNotContain("\"messageId\":" + b + ",");
+        assertThat(asOperator("GET", "?limit=1&afterId=" + a, null).body()).contains("\"messageId\":" + b + ",");
+        assertThat(asOperator("GET", "?status=PENDING&limit=0", null).statusCode()).isEqualTo(400);
+
+        chain.setAvailable(false); // so the message stays queued and every loser sees PENDING
+        try (var pool = Executors.newFixedThreadPool(6)) {
+            var calls = Collections.nCopies(6,
+                    (Callable<Integer>) () -> asOperator("POST", "/" + a + "/replay", "")
+                            .statusCode());
+            for (var result : pool.invokeAll(calls)) {
+                assertThat(result.get()).isEqualTo(200);
+            }
+        }
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM ledger_message_operation WHERE message_id = :id").param("id", a)
+                .query(Integer.class).single()).isEqualTo(1);
+    }
+
+    private HttpResponse<String> asOperator(String method, String path, String json)
+            throws IOException, InterruptedException {
+        return http.send(HttpRequest.newBuilder(uri("/api/ledger/ops/messages" + path))
+                .header("Content-Type", "application/json")
+                .header("X-Caller-Id", "ops-1").header("X-Caller-Roles", "OPERATOR")
+                .method(method, json == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(json))
+                .build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** Runs every queued message out of attempts (max 3) while the chain is down. */
+    private void bury() {
+        for (int i = 0; i < 2; i++) {
+            clock.advance(Duration.ofSeconds(4));
+            dispatcher.dispatchDue(10);
+        }
+    }
+
+    private long deadAnchor(String key, String content) throws Exception {
+        chain.setAvailable(false);
+        long id = messageId(anchor(key, sha(content)));
+        bury();
+        chain.setAvailable(true);
+        assertThat(repository.findById(id).orElseThrow().status()).isEqualTo(LedgerMessage.Status.DEAD);
+        return id;
+    }
+
+    private long messageIdOfFailed(String key, String requestId, String from, String to) throws Exception {
+        assertThat(stateChange(key, requestId, from, to).body()).contains("LEDGER.STATE_MISMATCH");
+        return jdbc.sql("SELECT id FROM ledger_message WHERE business_key = :key AND request_id = :requestId")
+                .param("key", key).param("requestId", requestId).query(Long.class).single();
     }
 
     @Test

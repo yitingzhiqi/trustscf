@@ -74,7 +74,7 @@
 
 - 业务写入只依赖本库，ledger、链宕机时下单、收货、确权照常；恢复后自动补链。代价是最终一致：查询链上历史可能比本地状态晚几秒到几分钟。
 - 并发冲突对调用方可见（409），由调用方重读重试；冲突率高（同一行被频繁写）时乐观锁会大量失败，届时再评估排队或悲观锁。
-- `FAILED` 行需要人处理（scf-core 与链的状态不一致，通常是 bug 或有人绕过 scf-core 写链）。P1 只记日志与错误码；运维查询接口与告警留给后续任务。
+- `FAILED` 行需要人处理（scf-core 与链的状态不一致，通常是 bug 或有人绕过 scf-core 写链）。P1 只记日志与错误码；运维接口与告警由 T615 补上（ADR-0039）。
 - 投递成功只代表 ledger 已入库，不代表已上链；链上是否成功看 ledger 的消息状态（`/api/ledger/internal/messages/{id}`）。ledger 侧按 CAS 拒绝的变更（`STATE_MISMATCH`）目前不回传 scf-core，T107 对账时发现。
 - ADR-005 设想的 Kafka 事件 `trustscf.scf.receivable-state-changed` 本任务不发（验收标准只要求经 ledger 留痕）；T107 对账需要时，在同一张 outbox 上加一种投递目标即可，事务写入方式不变。
 - 服务发现：P1 用 `TRUSTSCF_SCF_LEDGER_BASE_URL` 直连 ledger；接入 Nacos 发现时只改 `RestClient` 的构造，客户端接口不变。

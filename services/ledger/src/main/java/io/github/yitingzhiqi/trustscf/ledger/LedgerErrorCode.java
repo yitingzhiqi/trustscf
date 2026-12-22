@@ -13,7 +13,10 @@ public enum LedgerErrorCode implements ErrorCode {
     REQUEST_ID_CONFLICT(409, "This request id was already used for a different transition"),
     CHAIN_UNAVAILABLE(503, "The chain is temporarily unavailable; retry later"),
     MESSAGE_NOT_FOUND(404, "Ledger message not found"),
-    MESSAGE_NOT_REPLAYABLE(409, "Only dead-lettered messages can be replayed");
+    MESSAGE_NOT_REPLAYABLE(409, "This message cannot be replayed"),
+    MESSAGE_NOT_DISCARDABLE(409, "Only failed or dead-lettered messages can be discarded"),
+    /** An operator gave the message up for good; repeating the request does not bring it back. */
+    MESSAGE_DISCARDED(409, "An operator discarded this message; it will not be sent to the chain");
 
     private final int httpStatus;
     private final String defaultMessage;

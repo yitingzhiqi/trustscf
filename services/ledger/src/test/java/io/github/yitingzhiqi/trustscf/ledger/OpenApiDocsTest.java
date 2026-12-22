@@ -1,6 +1,7 @@
 package io.github.yitingzhiqi.trustscf.ledger;
 
 import io.github.yitingzhiqi.trustscf.common.apidoc.ApiDocs;
+import io.github.yitingzhiqi.trustscf.ledger.web.Operator;
 import org.junit.jupiter.api.Test;
 
 /** docs/api/ledger.json matches the controllers (T613, ADR-0037); `make api-docs` rewrites it. */
@@ -15,8 +16,11 @@ class OpenApiDocsTest {
                         Only hashes, states and key events go on chain, never the originals.
                         
                         Writes are stored first and sent afterwards, so they are accepted while the chain is down.
-                        Reads ask the chain directly.""")
-                // Message status, dead letters and replay: operators only, refused by gateway-edge.
+                        Reads ask the chain directly.
+                        
+                        Messages the ledger gave up on are handled by an OPERATOR under `/api/ledger/ops`.""")
+                .resolvedArgument(Operator.class)
+                // Message status for other services, refused by gateway-edge.
                 .hide("/api/ledger/internal/**")
                 .verify();
     }

@@ -111,9 +111,11 @@ class LedgerControllerTest {
     }
 
     @Test
-    void operatorEndpointsLiveOnlyUnderTheInternalPrefixTheGatewayDenies() throws Exception {
-        // gateway-edge answers 403 for /api/*/internal/** (ADR-0010); nothing operator-only may sit outside it.
+    void messageEndpointsLiveOnlyUnderTheInternalPrefixTheGatewayDenies() throws Exception {
+        // gateway-edge answers 403 for /api/*/internal/** (ADR-0010). Outside it only the role-checked
+        // /api/ledger/ops endpoints exist (LedgerOperationsControllerTest).
         mvc.perform(post("/api/ledger/messages/1/replay")).andExpect(status().isNotFound());
+        mvc.perform(post("/api/ledger/internal/messages/1/replay")).andExpect(status().isNotFound());
         mvc.perform(get("/api/ledger/messages").param("status", "DEAD")).andExpect(status().isNotFound());
         mvc.perform(get("/api/ledger/messages/1")).andExpect(status().isNotFound());
         verifyNoInteractions(commands);

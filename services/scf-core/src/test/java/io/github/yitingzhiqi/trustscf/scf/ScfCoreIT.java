@@ -95,6 +95,7 @@ class ScfCoreIT {
     private static final String[] SUPPLIER = {"SUPPLIER-001", "SUPPLIER"};
     private static final String[] FUNDER = {"FUNDER-001", "FUNDER"};
     private static final String[] AGENT = {"risk-agent", "RISK_AGENT"};
+    private static final String[] OPERATOR = {"ops-1", "OPERATOR"};
 
     @Autowired
     MutableClock clock;
@@ -560,6 +561,68 @@ class ScfCoreIT {
         assertThat(delivered.status()).isEqualTo(Status.DELIVERED);
         assertThat(delivered.ledgerMessageId()).isEqualTo(firstMessageId);
         assertThat(delivered.attempts()).isEqualTo(2);
+    }
+
+    // ---------------------------------------------------------------- failed messages (T615)
+
+    @Test
+    void anOperatorReplaysARefusedChangeAfterTheCauseIsFixed() throws Exception {
+        String rcv = receivedReceivable(10);
+        LEDGER.setRejection("LEDGER.STATE_MISMATCH");
+        drain();
+        OutboxMessage row = outboxRows(rcv).getFirst();
+        assertThat(row.status()).isEqualTo(Status.FAILED);
+
+        String path = "/api/scf/ops/outbox/" + row.id();
+        assertProblem(sendAs(FUNDER, "POST", path + "/replay", null, null, null), 403, "COMMON.FORBIDDEN");
+        assertThat(sendAs(OPERATOR, "GET", "/api/scf/ops/outbox", null, null, null).body())
+                .contains("\"id\":\"" + row.id() + "\"", "\"lastErrorCode\":\"LEDGER.STATE_MISMATCH\"");
+
+        // Cause not fixed yet: the same rejection comes back.
+        assertThat(sendAs(OPERATOR, "POST", path + "/replay", null, null, null).body())
+                .contains("\"status\":\"PENDING\"");
+        drain();
+        assertThat(outboxRows(rcv).getFirst().status()).isEqualTo(Status.FAILED);
+
+        LEDGER.setRejection(null);
+        var replays = race(6, i -> sendAs(OPERATOR, "POST", path + "/replay", null, null, null));
+        assertThat(replays).allSatisfy(r -> assertThat(r.statusCode()).as(r.body()).isEqualTo(200));
+        drain();
+
+        assertThat(LEDGER.accepted()).singleElement().extracting(FakeLedger.Received::requestId)
+                .as("the original request id").isEqualTo("scf-core-outbox-" + row.id());
+        var after = sendAs(OPERATOR, "GET", path, null, null, null);
+        assertThat(after.body()).contains("\"status\":\"DELIVERED\"", "\"operatorId\":\"ops-1\"");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM ledger_outbox_operation WHERE message_id = :id")
+                .param("id", row.id()).query(Long.class).single()).as("six concurrent replays, one action").isEqualTo(2);
+        assertProblem(sendAs(OPERATOR, "POST", path + "/replay", null, null, null), 409,
+                "SCF.OUTBOX_MESSAGE_NOT_REPLAYABLE");
+    }
+
+    @Test
+    void anOvertakenChangeCanOnlyBeDiscarded() throws Exception {
+        String rcv = receivedReceivable(10);
+        LEDGER.setRejection("LEDGER.STATE_MISMATCH");
+        drain();
+        LEDGER.setRejection(null);
+        assertThat(send("POST", "/api/scf/receivables/" + rcv + "/confirmation", newId(), null).statusCode())
+                .isEqualTo(200);
+        long id = outboxRows(rcv).getFirst().id();
+        String path = "/api/scf/ops/outbox/" + id;
+
+        assertProblem(sendAs(OPERATOR, "POST", path + "/replay", null, null, null), 409,
+                "SCF.OUTBOX_MESSAGE_NOT_REPLAYABLE");
+        assertThat(sendAs(OPERATOR, "POST", path + "/discard", null, null, null).statusCode()).isEqualTo(400);
+        for (int i = 0; i < 2; i++) {
+            var discarded = sendAs(OPERATOR, "POST", path + "/discard", null, "{\"reason\":\"fixed by hand\"}", null);
+            assertThat(discarded.statusCode()).as(discarded.body()).isEqualTo(200);
+            assertThat(discarded.body()).contains("\"status\":\"DISCARDED\"", "\"reason\":\"fixed by hand\"");
+        }
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM ledger_outbox_operation WHERE message_id = :id")
+                .param("id", id).query(Long.class).single()).isEqualTo(1);
+        drain();
+        assertThat(LEDGER.accepted()).extracting(FakeLedger.Received::to).containsExactly("CONFIRMED");
+        assertThat(outbox.countByStatus(Status.FAILED)).isZero();
     }
 
     // ---------------------------------------------------------------- helpers
