@@ -67,7 +67,7 @@ make k8s-smoke
 
 换一个 `TAG` 再执行 `make k8s-deploy` 就是滚动更新；`helm history <服务> -n trustscf-dev` 看版本，`helm rollback <服务> <版本> -n trustscf-dev` 手动回滚。`make k8s-down` 删除整个命名空间，包括数据和密钥。
 
-密钥由 `deps.sh` 随机生成，每个服务一个 `<服务>-env`，已存在的不覆盖。模型 Key 在执行 `make k8s-deps` 时从环境变量 `TRUSTSCF_DASHSCOPE_API_KEY` 写入；knowledge 的 S3、Milvus、Elasticsearch 凭据要自己补进 `knowledge-env`。改了 Secret 不会自动重启 Pod，需要 `kubectl -n trustscf-dev rollout restart deploy/<服务>`。
+密钥由 `deps.sh` 随机生成，每个服务一个 `<服务>-env`，已存在的不覆盖。模型 Key 在执行 `make k8s-deps` 时从环境变量 `TRUSTSCF_DASHSCOPE_API_KEY` 写入；knowledge 的 S3、Milvus、Elasticsearch 凭据要自己补进 `knowledge-env`。改了 Secret 不会自动重启 Pod，需要 `kubectl -n trustscf-dev rollout restart deploy/<服务>`。例外是 llm-gateway 的模型 Key：它同时以文件挂载，改 Secret 后一两分钟内自动生效，步骤见 [key-rotation.md](key-rotation.md)。
 
 ## 5. 流水线部署（Jenkins）
 

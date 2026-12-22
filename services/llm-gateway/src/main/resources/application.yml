@@ -39,6 +39,8 @@ trustscf:
     read-timeout: ${TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT:120s}
     max-request-body: ${TRUSTSCF_LLM_GATEWAY_MAX_REQUEST_BODY:2MB}
     max-response-body: ${TRUSTSCF_LLM_GATEWAY_MAX_RESPONSE_BODY:16MB}
+    # Optional: files named like the *_API_KEY variables below, re-read on every upstream attempt (ADR-0043).
+    key-directory: ${TRUSTSCF_LLM_GATEWAY_KEY_DIRECTORY:}
     routes-enabled: ${TRUSTSCF_LLM_GATEWAY_ROUTES_ENABLED:true}
     routes:
       - model: qwen/*

@@ -98,6 +98,11 @@ demo-p4: ## Run the P4 gateway demo with throwaway dependencies (KEEP=1 leaves i
 demo-p4-down: ## Stop what KEEP=1 make demo-p4 left running and delete its containers and volumes
 	tools/demo/run-p4-demo.sh down
 
+# T619: a stand-in vendor and made-up keys, one gateway process, no containers and no real model call.
+.PHONY: demo-key-rotation
+demo-key-rotation: ## Rotate a vendor key under load without restarting the gateway (fake vendor; see docs/key-rotation.md)
+	MVN=$(MVN) tools/demo/run-key-rotation-demo.sh
+
 # T502 observability drill with synthetic upstreams. Use a temporary cloud session or remote host.
 .PHONY: obs-drill trace-demo obs-down
 

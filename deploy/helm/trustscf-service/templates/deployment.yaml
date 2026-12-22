@@ -87,10 +87,29 @@ spec:
             # Read-only root filesystem: Tomcat and the JVM still need a writable /tmp.
             - name: tmp
               mountPath: /tmp
+            {{- range $i, $mount := .Values.secretFiles }}
+            # The whole directory, not a subPath: only then does Kubernetes update the files when the Secret changes.
+            - name: secret-files-{{ $i }}
+              mountPath: {{ $mount.mountPath }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        {{- range $i, $mount := .Values.secretFiles }}
+        - name: secret-files-{{ $i }}
+          secret:
+            secretName: {{ $mount.secret }}
+            # Keys missing from the Secret are skipped instead of blocking the pod.
+            optional: true
+            defaultMode: 0440
+            items:
+              {{- range $mount.keys }}
+              - key: {{ . }}
+                path: {{ . }}
+              {{- end }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

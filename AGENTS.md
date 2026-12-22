@@ -71,6 +71,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make demo-p4` / `make demo-p4-down` | P4 网关端到端演示：云端会话临时启动 Redis、MySQL 和网关，使用真实千问验证转发、降级、熔断、限流、缓存、脱敏、计费和 ModelClient 切换；JDK 25、Docker Compose、curl、jq、`TRUSTSCF_DASHSCOPE_API_KEY`，OpenAI Key 可选；见 `docs/demo/p4.md` | T408 落地 |
 | `make obs-drill` / `make obs-down` | T502 上游故障演练，使用假上游，跑完清理容器、卷和网络（`KEEP=1` 保留）。在云端临时会话或远程主机运行，约需 7 GB 内存，见 `docs/observability/drill-T502.md` | T502 落地 |
 | `make trace-demo` | 调用链演示：假上游，两次 Agent 请求穿过 gateway-edge、risk-agent、llm-gateway（第二次千问失败、降级到 DeepSeek），在 Jaeger 里核对；`KEEP=1` 保留并在 `127.0.0.1:55018` 查看，用 `make obs-down` 清理。云端临时会话或远程主机，约 3 GB 内存，见 `docs/observability/tracing.md` | T614 落地 |
+| `make demo-key-rotation` | 不停机更换模型 Key 演示：假上游、现场生成的假 Key、一个真实网关进程，持续请求下换 Key 并吊销旧 Key，要求全部 200、进程不重启；不需要 Docker 和真实 Key，见 `docs/key-rotation.md` | T619 落地 |
 | `make demo-env` / `make demo-env-check` / `make demo-env-verify-clean` | 串行运行、检查并清理 P1–P4 演示，生成报告。健康检查与清理核对可单独运行，见 `docs/demo/env.md` | T503 落地 |
 | `make web-build` | 演示前端（`web/`，Node 26）：`npm ci`、ESLint、vue-tsc 类型检查、Vitest 单测、`vite build` 产出 `web/dist`；不需要 JDK，也不在 `make verify` 里 | T601 落地 |
 | `make web-static` | 静态演示版网页（T607）：同 `web-build` 的检查后 `vite build --mode static` 产出 `web/dist-static`，回放录制的真实接口返回，不连后端、不调模型，任何静态托管都能打开；并把 `docs/api` 做成可浏览的接口文档页 `api-docs/`（T613）；重新录制见 `docs/demo/web.md` | T607 落地 |
@@ -124,7 +125,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 - 链上数据：只存哈希、状态与关键事件，原文放对象存储（SeaweedFS，S3 API）。
 - 配置：来自环境变量与 Nacos，不写死；密钥只放 `.env`，仓库只提交 `.env.example`。
 - 日志：结构化日志；不得打印密钥、个人信息、含敏感内容的完整提示词。
-- 模型调用：业务代码通过 `ModelClient` 抽象调用（`services/common-ai`，ADR-0014），不直接依赖某家模型 SDK 或 Spring AI 类型（P4 切换到 llm-gateway）；唯一例外是声明 Agent 工具用的 `@Tool`、`@ToolParam` 注解，工具调用走 `ModelClient.chatWithTools`（ADR-0008）。模型 Key 只用 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY`、`TRUSTSCF_OPENAI_API_KEY`（T207 裁判与 T306 Agent 对比用）、`TRUSTSCF_DEEPSEEK_API_KEY`（T306 Agent 对比用）环境变量。
+- 模型调用：业务代码通过 `ModelClient` 抽象调用（`services/common-ai`，ADR-0014），不直接依赖某家模型 SDK 或 Spring AI 类型（P4 切换到 llm-gateway）；唯一例外是声明 Agent 工具用的 `@Tool`、`@ToolParam` 注解，工具调用走 `ModelClient.chatWithTools`（ADR-0008）。模型 Key 只用 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY`、`TRUSTSCF_OPENAI_API_KEY`（T207 裁判与 T306 Agent 对比用）、`TRUSTSCF_DEEPSEEK_API_KEY`（T306 Agent 对比用）环境变量；llm-gateway 另可从 `TRUSTSCF_LLM_GATEWAY_KEY_DIRECTORY` 下的同名文件读取，用于不停机换 Key（ADR-0043）。
 
 ## 8. 禁止事项
 

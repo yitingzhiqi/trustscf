@@ -36,6 +36,7 @@ final class ProxyService {
     private static final Logger upstreamLog = LoggerFactory.getLogger(UpstreamMetrics.class);
 
     private final GatewayProperties properties;
+    private final ProviderKeys keys;
     private final HttpClient transport;
     private final RestClient client;
     private final int responseLimit;
@@ -58,6 +59,7 @@ final class ProxyService {
     @Autowired(required = false)
     ProxyService(GatewayProperties properties, MeterRegistry meters, Tracer tracer) {
         this.properties = properties;
+        this.keys = new ProviderKeys(properties);
         this.tracer = tracer;
         this.routes = new ChatRoutes(properties);
         this.metrics = new UpstreamMetrics(meters, routes);
@@ -218,7 +220,9 @@ final class ProxyService {
             case ModelTarget.OPENAI -> properties.openai();
             default -> throw new IllegalArgumentException("Unsupported provider");
         };
-        if (!StringUtils.hasText(upstream.apiKey())) {
+        // Read once, so one attempt never mixes two keys.
+        String key = keys.current(target.provider());
+        if (!StringUtils.hasText(key)) {
             var error = new GatewayError(503, "server_error", "provider_unavailable", "Provider key is not configured");
             return new Attempt(target, null, error, error.code(), false);
         }
@@ -238,7 +242,7 @@ final class ProxyService {
             ObjectNode rewritten = ChatRoutes.rewrite(body, requested, target);
             byte[] request = json.writeValueAsBytes(adapt ? OpenAiResponsesAdapter.toResponsesRequest(rewritten) : rewritten);
             sent = true;
-            Reply reply = forward(upstream, adapt ? "/responses" : endpoint, request);
+            Reply reply = forward(upstream, key, adapt ? "/responses" : endpoint, request);
             String reason = null;
             if (reply.status() == 429) {
                 reason = "upstream_429";
@@ -277,14 +281,14 @@ final class ProxyService {
         return result;
     }
 
-    private Reply forward(GatewayProperties.Provider upstream, String endpoint, byte[] body) {
+    private Reply forward(GatewayProperties.Provider upstream, String key, String endpoint, byte[] body) {
         String baseUrl = endpoint.equals("/reranks") ? upstream.rerankBaseUrl() : upstream.baseUrl();
         URI uri = UriComponentsBuilder.fromUriString(baseUrl).pathSegment(endpoint.substring(1).split("/"))
                 .build(true).toUri();
         try {
             return client.post().uri(uri)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .headers(headers -> headers.setBearerAuth(upstream.apiKey()))
+                    .headers(headers -> headers.setBearerAuth(key))
                     .body(body)
                     .exchange((request, response) -> {
                         int status = response.getStatusCode().value();

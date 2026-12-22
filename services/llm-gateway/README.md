@@ -31,6 +31,7 @@ database or Redis. Set the vendor keys in its environment before calling an upst
 | `deepseek.api-key` | `TRUSTSCF_DEEPSEEK_API_KEY` | Empty |
 | `openai.base-url` | `TRUSTSCF_LLM_GATEWAY_OPENAI_BASE_URL` | `https://api.openai.com/v1` |
 | `openai.api-key` | `TRUSTSCF_OPENAI_API_KEY` | Empty |
+| `key-directory` | `TRUSTSCF_LLM_GATEWAY_KEY_DIRECTORY` | Empty, keys come from the variables above only |
 | `openai.chat-api` | `TRUSTSCF_LLM_GATEWAY_OPENAI_CHAT_API` | `responses` |
 | `connect-timeout` | `TRUSTSCF_LLM_GATEWAY_CONNECT_TIMEOUT` | 5 s |
 | `read-timeout` | `TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT` | 120 s<br>`read-timeout` 是每次尝试从发出请求到读完响应体的总时限（JDK HttpClient + Spring TimeoutHandler）；若上游已返回响应头、在响应体阶段超时，网关返回 502 `upstream_io` 而不是 504。 |
@@ -42,6 +43,19 @@ database or Redis. Set the vendor keys in its environment before calling an upst
 | `circuit-breaker.failure-rate-threshold` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD` | 50% |
 | `circuit-breaker.wait-duration-in-open-state` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_WAIT_DURATION_IN_OPEN_STATE` | 30 s |
 | `circuit-breaker.permitted-number-of-calls-in-half-open-state` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_PERMITTED_NUMBER_OF_CALLS_IN_HALF_OPEN_STATE` | 3 calls |
+
+### Vendor key files
+
+With `key-directory` set, the gateway looks there for files named `TRUSTSCF_DASHSCOPE_API_KEY`,
+`TRUSTSCF_DEEPSEEK_API_KEY` and `TRUSTSCF_OPENAI_API_KEY`. A file takes precedence over the variable of the
+same name and is read again on every upstream attempt, so replacing it rotates the key without a restart. A
+vendor without a file, or with an empty one, uses its variable. Once a file has been used, a missing, empty or
+malformed file is ignored and the last good key stays in use. A directory that does not exist, or a malformed
+file at startup, fails startup.
+
+The log records `provider_key_loaded` with the first 8 hex digits of the key's SHA-256, and
+`provider_key_ignored` with a `reason`. The steps are in [key-rotation.md](../../docs/key-rotation.md) and the
+reasoning is in [ADR-0043](../../docs/adr/0043-model-key-rotation.md). `make demo-key-rotation` shows it.
 
 On a service already using `ModelClient`, set `TRUSTSCF_AI_GATEWAY_ENABLED=true` and
 `TRUSTSCF_AI_GATEWAY_URL=http://llm-gateway:8080` (the root URL). Set

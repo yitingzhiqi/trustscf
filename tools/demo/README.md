@@ -100,3 +100,9 @@ curl, jq and `TRUSTSCF_DASHSCOPE_API_KEY`. Set `TRUSTSCF_OPENAI_API_KEY` to incl
 the OpenAI segment. The script runs Redis, MySQL, the gateway jar and the Java driver
 against live providers. `KEEP=1` retains a successful run, `make demo-p4-down` removes
 it, and `SKIP_BUILD=1` reuses the jars. See [P4 demo](../../docs/demo/p4.md).
+
+## Key rotation demo (T619)
+
+`make demo-key-rotation` needs only JDK 25. It starts one gateway process and a stand-in vendor that checks
+the bearer key, then replaces the key file and revokes the old key under load. Every call must return 200.
+Both keys are made up at start and no real model is called. See [key rotation](../../docs/key-rotation.md).
