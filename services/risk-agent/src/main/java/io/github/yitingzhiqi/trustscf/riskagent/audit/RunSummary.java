@@ -25,9 +25,11 @@ record RunSummary(String runId, AuditRun.Kind kind, String requestedBy, String q
     }
 
     static RunSummary recompute(AuditRun run) {
-        // Question and answer are still available as text. Tool result bodies and truncated argument tails are not.
+        // Question, answer and arguments are still available as text. Tool result bodies and truncated argument
+        // tails are not.
         return from(run.runId(), run.kind(), run.requestedBy(), Digests.sha256(run.question()), run.result(),
-                AuditRun.Result.answerDigest(run.result().answer()), run.startedAt(), run.finishedAt(), run.steps());
+                AuditRun.Result.answerDigest(run.result().answer()), run.startedAt(), run.finishedAt(),
+                run.steps().stream().map(AuditRun.Step::withRecomputedArguments).toList());
     }
 
     String sha256() {

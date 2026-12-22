@@ -2,7 +2,7 @@
   "openapi" : "3.1.0",
   "info" : {
     "title" : "Risk Agent: financing reviews with human confirmation",
-    "description" : "An agent reads orders, temperature windows, reconciliation results and policies through read-only tools\nand proposes a decision. Nothing changes until a funder confirms the proposal.\n\nAll endpoints need the FUNDER role. Every run is stored, and its summary hash is anchored on chain.",
+    "description" : "An agent reads orders, temperature windows, reconciliation results and policies through read-only tools\nand proposes a decision. Nothing changes until a funder confirms the proposal.\n\nAll endpoints need the FUNDER role, except the audit reports, which need OPERATOR. Every run is stored, and its summary hash is anchored on chain.",
     "version" : "0.1.0"
   },
   "servers" : [ {
@@ -13,6 +13,9 @@
     "bearerAuth" : [ ]
   } ],
   "tags" : [ {
+    "name" : "Audit reports",
+    "description" : "OPERATOR only: scheduled checks of the stored runs against the chain"
+  }, {
     "name" : "Reviews",
     "description" : "The agent proposes, a funder decides"
   }, {
@@ -110,6 +113,139 @@
           },
           "503" : {
             "description" : "The model or scf-core cannot be reached; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/risk-agent/ops/audit-reports" : {
+      "get" : {
+        "tags" : [ "Audit reports" ],
+        "summary" : "List audit reports",
+        "description" : "OPERATOR only. Newest first; pass the last id of a page as `beforeId` to get the next one.",
+        "operationId" : "listAuditReports",
+        "parameters" : [ {
+          "name" : "beforeId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
+          }
+        }, {
+          "name" : "limit",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20,
+            "maximum" : 200,
+            "minimum" : 1
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "One page",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/ReportView"
+                  }
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Limit out of range",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/risk-agent/ops/audit-reports/{id}" : {
+      "get" : {
+        "tags" : [ "Audit reports" ],
+        "summary" : "Get an audit report with its findings",
+        "description" : "OPERATOR only. At most 100 findings per problem are kept; the counts are complete.",
+        "operationId" : "getAuditReportWithItsFindings",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The report",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReportDetailView"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "The caller is not an operator",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such report",
             "content" : {
               "application/problem+json" : {
                 "schema" : {
@@ -590,6 +726,27 @@
           }
         }
       },
+      "Finding" : {
+        "type" : "object",
+        "properties" : {
+          "runId" : {
+            "type" : "string"
+          },
+          "problem" : {
+            "type" : "string",
+            "enum" : [ "TAMPERED", "UNREADABLE", "MISSING", "UNANCHORED" ]
+          },
+          "storedSha256" : {
+            "type" : "string"
+          },
+          "recomputedSha256" : {
+            "type" : "string"
+          },
+          "ledgerStatus" : {
+            "type" : "string"
+          }
+        }
+      },
       "OfferedTool" : {
         "type" : "object",
         "properties" : {
@@ -709,6 +866,50 @@
           "decidedAt" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "ReportDetailView" : {
+        "type" : "object",
+        "properties" : {
+          "report" : {
+            "$ref" : "#/components/schemas/ReportView"
+          },
+          "findings" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Finding"
+            }
+          }
+        }
+      },
+      "ReportView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "COMPLETE", "INCOMPLETE" ]
+          },
+          "startedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "finishedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "runs" : {
+            "$ref" : "#/components/schemas/Tally"
+          },
+          "problems" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
           }
         }
       },
@@ -897,6 +1098,31 @@
             "items" : {
               "type" : "string"
             }
+          }
+        }
+      },
+      "Tally" : {
+        "type" : "object",
+        "properties" : {
+          "total" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "intact" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "notFinished" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pending" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "unchecked" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       }

@@ -773,6 +773,39 @@
           "legendFormat": "{{reason}}"
         }
       ]
+    },
+    {
+      "type": "timeseries",
+      "id": 25,
+      "title": "Agent 审计核验发现的问题记录",
+      "gridPos": {
+        "x": 12,
+        "y": 87,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trustscf-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trustscf-prometheus"
+          },
+          "expr": "max by (application, problem) (trustscf_agent_audit_problem_runs)",
+          "legendFormat": "{{problem}}"
+        }
+      ]
     }
   ]
 }

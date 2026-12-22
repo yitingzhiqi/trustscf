@@ -18,6 +18,7 @@ public record Caller(String id, Set<String> roles) {
     public static final String ID_HEADER = "X-Caller-Id";
     public static final String ROLES_HEADER = "X-Caller-Roles";
     static final String FUNDER = "FUNDER";
+    private static final String OPERATOR = "OPERATOR";
 
     /** Same alphabet as the gateway's {@code sub} and scf-core's {@code Caller}. */
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9:._-]{1,64}");
@@ -49,6 +50,14 @@ public record Caller(String id, Set<String> roles) {
      */
     public Caller requireFunder() {
         if (!roles.contains(FUNDER)) {
+            throw new BusinessException(CommonErrorCode.FORBIDDEN);
+        }
+        return this;
+    }
+
+    /** Audit reports are for whoever runs the platform (T618), the same role that handles failed messages (T615). */
+    public Caller requireOperator() {
+        if (!roles.contains(OPERATOR)) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
         return this;
