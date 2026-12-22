@@ -11,6 +11,8 @@ interface UsageStore {
 
     List<Summary> summarize(LocalDate from, LocalDate to, String callerId);
 
+    List<OperationsController.CacheItem> summarizeCache(LocalDate from, LocalDate to);
+
     record Summary(LocalDate date, String callerId, String provider, String model, String currency,
             long requests, long cacheHits, long failures, BigInteger promptTokens, BigInteger completionTokens,
             BigInteger totalTokens, BigDecimal cost, BigDecimal savedCost, long priceMissingRequests,

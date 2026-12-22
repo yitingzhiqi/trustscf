@@ -257,6 +257,11 @@ class UsageWriterTest {
         }
 
         @Override
+        public List<OperationsController.CacheItem> summarizeCache(LocalDate from, LocalDate to) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public List<Summary> summarize(LocalDate from, LocalDate to, String callerId) {
             throw new UnsupportedOperationException();
         }

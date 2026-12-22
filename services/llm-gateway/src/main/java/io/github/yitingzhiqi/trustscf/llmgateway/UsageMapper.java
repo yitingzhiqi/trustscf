@@ -41,4 +41,17 @@ interface UsageMapper extends UsageStore {
             """)
     List<Summary> summarize(@Param("from") LocalDate from, @Param("to") LocalDate to,
             @Param("callerId") String callerId);
+
+    @Override
+    @Select("""
+            SELECT caller_id, endpoint, requested_provider, requested_model, COUNT(*),
+                   SUM(cache = 'hit'), SUM(cache IN ('miss', 'too_large')), SUM(cache = 'skip'),
+                   SUM(cache = 'bypass'), SUM(cache = 'unavailable'), SUM(cache = 'disabled'),
+                   COALESCE(SUM(CASE WHEN cache = 'hit' THEN total_tokens END), 0)
+            FROM llm_usage_record
+            WHERE usage_date BETWEEN #{from} AND #{to}
+            GROUP BY caller_id, endpoint, requested_provider, requested_model
+            ORDER BY caller_id, endpoint, requested_provider, requested_model
+            """)
+    List<OperationsController.CacheItem> summarizeCache(@Param("from") LocalDate from, @Param("to") LocalDate to);
 }

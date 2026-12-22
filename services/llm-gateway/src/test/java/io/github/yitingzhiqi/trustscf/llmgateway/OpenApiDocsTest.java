@@ -15,7 +15,8 @@ class OpenApiDocsTest {
                         OpenAI-compatible endpoints in front of Qwen, DeepSeek and OpenAI, with fallback, circuit breaking,
                         per-caller limits, exact-match cache, redaction of personal data and billing.
                         
-                        Internal: other services call it, browsers and gateway-edge do not. Streaming is not supported.
+                        `/v1` is internal: other services call it, browsers and gateway-edge do not. Only the operator
+                        reports under `/api/llm-gateway/ops` go through gateway-edge. Streaming is not supported.
                         A vendor error that ends the request keeps the vendor's status and body.""")
                 .style(ApiStyle.LLM_GATEWAY)
                 .verify();
