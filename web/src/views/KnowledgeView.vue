@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useApi } from '../api/client'
 import {
   citationsBySource, knowledge, locate, MAX_QUESTION, REFUSAL_TEXT, splitAnswer, WARNING_TEXT, type Answer,
@@ -23,6 +23,8 @@ const asking = ref(false)
 /** The question and scope the shown answer came from; the debug panel explains that search, not the form's current state. */
 const asked = ref<{ question: string; docType: KnowledgeDocType | undefined } | null>(null)
 const answer = ref<Answer | null>(null)
+/** The answer so far, while the model is writing it; replaced by the checked answer at the end. */
+const draft = ref('')
 const problem = ref<ApiProblem | null>(null)
 
 const debug = ref<SearchResult | null>(null)
@@ -54,10 +56,20 @@ function scope(): KnowledgeDocType | undefined {
  * dropped, so the page never shows one question's results under another.
  */
 let generation = 0
+/** Closes the running question's connection, so nobody keeps writing an answer that will not be read. */
+let running: AbortController | null = null
+
+onBeforeUnmount(() => {
+  generation++
+  running?.abort()
+})
 
 async function ask() {
   const g = ++generation
+  running?.abort()
+  const controller = running = new AbortController()
   asking.value = true
+  draft.value = ''
   problem.value = null
   answer.value = null
   asked.value = null
@@ -68,14 +80,19 @@ async function ask() {
   const q = question.value.trim()
   const docTypeAsked = scope()
   try {
-    const result = await knowledge.answer(api, q, docTypeAsked)
+    const result = await knowledge.answer(api, q, docTypeAsked, (piece) => {
+      if (g === generation) draft.value += piece
+    }, controller.signal)
     if (g !== generation) return
     answer.value = result
     asked.value = { question: q, docType: docTypeAsked }
   } catch (e) {
     if (g === generation) problem.value = asProblem(e)
   } finally {
-    if (g === generation) asking.value = false
+    if (g === generation) {
+      asking.value = false
+      draft.value = ''
+    }
   }
 }
 
@@ -232,6 +249,28 @@ function short(hash: string | null | undefined): string {
       :closable="false"
       :title="describeProblem(problem)"
     />
+
+    <el-card
+      v-if="asking"
+      shadow="never"
+      class="card"
+    >
+      <template #header>
+        <span>回答</span>
+        <span
+          class="muted tag"
+          role="status"
+          data-test="progress"
+        >{{ draft ? '生成中，引用和提示在写完后显示' : '检索、核验原文，等模型给出第一处引用…' }}</span>
+      </template>
+      <p
+        v-if="draft"
+        class="answer"
+        data-test="draft"
+      >
+        {{ draft }}
+      </p>
+    </el-card>
 
     <template v-if="answer">
       <el-alert
