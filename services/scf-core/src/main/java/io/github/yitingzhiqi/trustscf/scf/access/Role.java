@@ -13,5 +13,7 @@ public enum Role {
     /** Approves, rejects, prepares disbursement of and settles financings. */
     FUNDER,
     /** The risk agent (P3): reads everything, changes nothing. */
-    RISK_AGENT
+    RISK_AGENT,
+    /** Operations staff: list, replay and discard failed outbox messages (T615). No access to business records. */
+    OPERATOR
 }

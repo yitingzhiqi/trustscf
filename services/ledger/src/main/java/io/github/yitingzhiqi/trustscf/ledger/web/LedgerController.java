@@ -40,10 +40,11 @@ import org.springframework.web.bind.annotation.RestController;
  * 200 with the receipt when the chain answered at once, 202 when it will be sent later.
  * Reads go to the chain directly; they answer 503 while it is down.
  *
- * <p>Message status, dead-letter listing and replay are operator and service-to-service endpoints
+ * <p>Message status and listing are service-to-service endpoints
  * under {@code /api/ledger/internal/}: gateway-edge denies {@code /api/*\/internal/**} to every
  * external caller (ADR-0010), so they are reachable only inside the network (or through an SSH
- * tunnel to dev-aws), never by an authenticated API client.
+ * tunnel to dev-aws), never by an authenticated API client. Replaying or discarding a message needs a named
+ * operator and lives in {@link LedgerOperationsController}.
  */
 @Tag(name = "Ledger", description = "Anchor, verify, history")
 @RestController
@@ -111,25 +112,17 @@ class LedgerController {
         return onChain(() -> ledger.queryHistory(key).stream().map(EventView::of).toList());
     }
 
-    @Operation(summary = "Get a stored message (operator)")
+    @Operation(summary = "Get a stored message (internal)")
     @GetMapping(INTERNAL + "/messages/{id}")
     MessageView message(@PathVariable long id) {
         return MessageView.of(commands.find(id), null);
     }
 
-    /** Operator view, typically {@code ?status=DEAD}. */
-    @Operation(summary = "List stored messages by status (operator)")
+    @Operation(summary = "List stored messages by status (internal)")
     @GetMapping(INTERNAL + "/messages")
     List<MessageView> messages(@RequestParam LedgerMessage.Status status,
             @RequestParam(defaultValue = "50") @Min(1) @Max(500) int limit) {
         return commands.findByStatus(status, limit).stream().map(m -> MessageView.of(m, null)).toList();
-    }
-
-    /** Operator action: retry a dead-lettered message with a fresh attempt budget. */
-    @Operation(summary = "Retry a dead message (operator)")
-    @PostMapping(INTERNAL + "/messages/{id}/replay")
-    ResponseEntity<MessageView> replay(@PathVariable long id) {
-        return respond(commands.replay(id), null);
     }
 
     private static ResponseEntity<MessageView> respond(LedgerMessage message, Boolean duplicate) {

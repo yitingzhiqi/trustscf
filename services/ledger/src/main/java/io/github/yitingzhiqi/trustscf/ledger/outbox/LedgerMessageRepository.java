@@ -11,6 +11,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
@@ -89,7 +90,7 @@ public class LedgerMessageRepository {
         return jdbc.sql("SELECT " + COLUMNS + """
                  FROM ledger_message
                 WHERE business_key = :businessKey AND kind = 'ANCHOR' AND digest_hex <> :digestHex
-                  AND status <> 'FAILED'
+                  AND status NOT IN ('FAILED', 'DISCARDED')
                 ORDER BY id LIMIT 1""")
                 .param("businessKey", request.businessKey().value())
                 .param("digestHex", request.hash().toHex())
@@ -100,7 +101,7 @@ public class LedgerMessageRepository {
     /**
      * A state change waits while an earlier state change of the same business key is still PENDING or
      * DEAD: the chain applies them as compare-and-set, so sending a successor first would fail it for
-     * good. FAILED and SUCCEEDED predecessors no longer block. Anchors are independent of each other.
+     * good. FAILED, SUCCEEDED and DISCARDED predecessors do not block. Anchors are independent of each other.
      */
     private static final String NOT_BLOCKED = """
             (m.kind <> 'STATE_CHANGE' OR NOT EXISTS (
@@ -127,10 +128,46 @@ public class LedgerMessageRepository {
                 .list();
     }
 
+    /** Operator list: one page of messages in any of {@code statuses}, oldest first, ids above {@code afterId}. */
+    public List<LedgerMessage> findByStatuses(Set<Status> statuses, long afterId, int limit) {
+        return jdbc.sql("SELECT " + COLUMNS + """
+                 FROM ledger_message
+                WHERE status IN (:statuses) AND id > :afterId
+                ORDER BY id LIMIT :limit""")
+                .param("statuses", statuses.stream().map(Status::name).toList())
+                .param("afterId", afterId)
+                .param("limit", limit)
+                .query(LedgerMessageRepository::map)
+                .list();
+    }
+
+    /**
+     * Every message of {@code kind} under one business key, oldest first, read and locked in the current
+     * transaction: until it ends no worker can claim one of them and no new one can be accepted under the key.
+     */
+    public List<LedgerMessage> lockByBusinessKey(String businessKey, Kind kind) {
+        return jdbc.sql("SELECT " + COLUMNS + """
+                 FROM ledger_message
+                WHERE business_key = :businessKey AND kind = :kind
+                ORDER BY id FOR UPDATE""")
+                .param("businessKey", businessKey)
+                .param("kind", kind.name())
+                .query(LedgerMessageRepository::map)
+                .list();
+    }
+
+    public long countByStatus(Status status) {
+        return jdbc.sql("SELECT COUNT(*) FROM ledger_message WHERE status = :status")
+                .param("status", status.name())
+                .query(Long.class)
+                .single();
+    }
+
     /**
      * True when an earlier state change of the same key must reach the chain first (see
-     * {@link #NOT_BLOCKED}). Safe to check before {@link #claim}: rows with a lower id already exist,
-     * so the set of blockers can only shrink, never grow, between the check and the claim.
+     * {@link #NOT_BLOCKED}). Safe to check before {@link #claim}: rows with a lower id already exist, and an
+     * operator replay never turns one into a blocker while a later one is still to be sent
+     * ({@link LedgerMessageOperations}), so the set of blockers can only shrink between the check and the claim.
      */
     public boolean isBlocked(long id) {
         return jdbc.sql("SELECT COUNT(*) FROM ledger_message m WHERE m.id = :id AND NOT " + NOT_BLOCKED)
@@ -219,15 +256,27 @@ public class LedgerMessageRepository {
     }
 
     /**
-     * Puts a DEAD message back in the queue with a fresh attempt budget. Bumps the lease generation
-     * so that no token handed out before the replay is valid afterwards. False unless it was DEAD.
+     * Puts a DEAD or FAILED message back in the queue with a fresh attempt budget. Bumps the lease
+     * generation so that no token handed out before the replay is valid afterwards. False in any other
+     * status. Whether a FAILED message may be replayed is decided by {@link LedgerMessageOperations}.
      */
     public boolean replay(long id, Instant now) {
         return jdbc.sql("""
                 UPDATE ledger_message
                    SET status = 'PENDING', attempts = 0, lease_generation = lease_generation + 1,
                        next_attempt_at = :now, updated_at = :now
-                 WHERE id = :id AND status = 'DEAD'""")
+                 WHERE id = :id AND status IN ('DEAD', 'FAILED')""")
+                .param("id", id)
+                .param("now", ts(now))
+                .update() == 1;
+    }
+
+    /** Gives up a DEAD or FAILED message for good; its last error stays on the row. False in any other status. */
+    public boolean discard(long id, Instant now) {
+        return jdbc.sql("""
+                UPDATE ledger_message
+                   SET status = 'DISCARDED', updated_at = :now
+                 WHERE id = :id AND status IN ('DEAD', 'FAILED')""")
                 .param("id", id)
                 .param("now", ts(now))
                 .update() == 1;

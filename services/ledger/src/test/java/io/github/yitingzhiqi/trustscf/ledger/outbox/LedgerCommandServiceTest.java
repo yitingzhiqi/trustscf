@@ -161,32 +161,16 @@ class LedgerCommandServiceTest {
     }
 
     @Test
-    void replayOnlyFromDead() {
-        when(messages.findById(1)).thenReturn(Optional.of(message(1, Kind.ANCHOR, Status.SUCCEEDED, null)));
-        when(messages.replay(1, clock.instant())).thenReturn(false);
-        assertThatThrownBy(() -> service.replay(1))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.errorCode()).isEqualTo(LedgerErrorCode.MESSAGE_NOT_REPLAYABLE));
+    void discardedMessageIsRefusedForGoodWhateverItsLastErrorWas() {
+        // An outage error is a 503, which callers retry forever; a discarded message must answer 409 instead.
+        when(messages.findByDedupKey(any())).thenReturn(Optional.of(
+                message(5, Kind.ANCHOR, Status.DISCARDED, "LEDGER.CHAIN_UNAVAILABLE")));
 
-        var pending = message(2, Kind.ANCHOR, Status.PENDING, null);
-        when(messages.findById(2)).thenReturn(Optional.of(pending));
-        assertThat(service.replay(2)).as("already queued: idempotent").isEqualTo(pending);
-        verify(messages, never()).replay(2, clock.instant());
-
-        when(messages.findById(3)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.replay(3))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.errorCode()).isEqualTo(LedgerErrorCode.MESSAGE_NOT_FOUND));
-    }
-
-    @Test
-    void replayOfDeadMessageSendsItAgain() {
-        var dead = message(4, Kind.ANCHOR, Status.DEAD, "LEDGER.CHAIN_UNAVAILABLE");
-        var sent = message(4, Kind.ANCHOR, Status.SUCCEEDED, null);
-        when(messages.findById(4)).thenReturn(Optional.of(dead));
-        when(messages.replay(4, clock.instant())).thenReturn(true);
-        when(dispatcher.dispatch(4)).thenReturn(Optional.of(sent));
-
-        assertThat(service.replay(4)).isEqualTo(sent);
+        assertThatThrownBy(() -> service.anchor(ANCHOR))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.errorCode()).isEqualTo(LedgerErrorCode.MESSAGE_DISCARDED);
+                    assertThat(e.errorCode().httpStatus()).isEqualTo(409);
+                });
+        verify(dispatcher, never()).dispatch(anyLong());
     }
 }

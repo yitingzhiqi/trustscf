@@ -25,7 +25,7 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li>receipt: SUCCEEDED</li>
  *   <li>a rule of the contract said no (hash conflict, state mismatch, illegal transition,
- *       request id reused): FAILED, never retried</li>
+ *       request id reused): FAILED, never retried on its own</li>
  *   <li>anything else ({@link LedgerUnavailableException}, an unexpected error): retried with
  *       exponential backoff, DEAD after the last attempt</li>
  * </ul>

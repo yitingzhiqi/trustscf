@@ -47,6 +47,25 @@ class OutboxMetricsTest {
         meters.close();
     }
 
+    @Test
+    void countsRowsWaitingForAnOperatorAndRetainsTheCountAfterAFailedRefresh() {
+        var meters = new SimpleMeterRegistry();
+        var ledger = mock(LedgerOutboxRepository.class);
+        when(ledger.countByStatus(OutboxMessage.Status.FAILED)).thenReturn(3L)
+                .thenThrow(new DataAccessResourceFailureException("test failure")).thenReturn(0L);
+        when(ledger.pendingBacklog()).thenReturn(new LedgerOutboxRepository.PendingBacklog(0, null));
+        var event = mock(EventOutboxRepository.class);
+        when(event.pendingBacklog()).thenReturn(new EventOutboxRepository.PendingBacklog(0, null));
+        var metrics = new OutboxMetrics(meters, Clock.fixed(NOW, ZoneOffset.UTC), ledger, event, Duration.ofSeconds(15));
+
+        for (int failed : new int[] {3, 3, 0}) {
+            metrics.refresh();
+            assertThat(meters.get("trustscf.outbox.failed").tag("outbox", "scf-ledger").tag("status", "FAILED")
+                    .gauge().value()).isEqualTo(failed);
+        }
+        meters.close();
+    }
+
     private static void assertBacklog(SimpleMeterRegistry meters, String name, int count, int age) {
         assertThat(meters.get("trustscf.outbox.pending").tag("outbox", name).gauge().value()).isEqualTo(count);
         assertThat(meters.get("trustscf.outbox.oldest.age.seconds").tag("outbox", name).gauge().value()).isEqualTo(age);

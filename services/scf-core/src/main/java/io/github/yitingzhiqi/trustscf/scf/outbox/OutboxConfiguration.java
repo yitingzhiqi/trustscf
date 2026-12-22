@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.support.RestClientAdapter;
 import org.springframework.web.service.invoker.HttpServiceProxyFactory;
@@ -42,6 +43,12 @@ class OutboxConfiguration {
         ScfProperties.Outbox o = properties.outbox();
         return new OutboxDispatcher(outbox, ledger, new OutboxBackoff(o.initialBackoff(), o.maxBackoff()), o.lease(),
                 clock);
+    }
+
+    @Bean
+    OutboxOperations outboxOperations(LedgerOutboxRepository outbox, OutboxOperationLog log,
+            TransactionTemplate transactions, Clock clock) {
+        return new OutboxOperations(outbox, log, transactions, clock);
     }
 
     @Configuration(proxyBeanMethods = false)
