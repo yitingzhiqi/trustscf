@@ -8,11 +8,12 @@
 GitHub（公开仓库） ←每 5 分钟扫描─ Jenkins 控制器（远程交付主机，仅 127.0.0.1:8080）
                                      │ 经宿主机 Docker socket 启动兄弟容器
                                      ▼
-                         CI agent 容器（JDK 25 + JDK 21 + make + Docker CLI）
+                         CI agent 容器（JDK 25 + JDK 21 + make + Docker CLI + Helm + kubectl）
                          ├─ make verify / make verify-flink（并行）
                          ├─ make test-integration(-flink)（Testcontainers 起依赖）
                          ├─ make dependency-scan（OWASP Dependency-Check）
-                         └─ docker build 示例服务镜像与 Flink 镜像
+                         ├─ docker build 三个服务镜像与 Flink 镜像
+                         └─ helm upgrade 到远程 k3s（main，T010）
 ```
 
 | 阶段 | 命令 | 何时运行 | 失败即阻止合并 |
@@ -22,7 +23,8 @@ GitHub（公开仓库） ←每 5 分钟扫描─ Jenkins 控制器（远程交�
 | Verify：Flink job (JDK 21) | `make verify-flink` | 每次，与上面并行 | 是 |
 | Integration tests | `make test-integration`、`make test-integration-flink` | main 与 PR | 是 |
 | Dependency scan | `make dependency-scan`（CVSS ≥ 7 失败） | 每次 | 是 |
-| Images | `docker build` 示例服务 `vm-web` 与 Flink 作业镜像 | 每次 | 是 |
+| Images | `make service-image` 打 ledger、scf-core、gateway-edge 镜像，`docker build` Flink 作业镜像 | 每次 | 是 |
+| Deploy (dev) | 推送镜像到 `IMAGE_REGISTRY`（建议 GitHub 的 GHCR），逐个 `make k8s-deploy`（冒烟失败自动回滚），最后 `make k8s-smoke` 经网关走一笔订单 | main 且 `DEPLOY_ENABLED=true`（T010） | 是 |
 
 流水线只调用 `make` 目标，CI 不自带构建逻辑：开发者本地跑过的命令，CI 跑的是同一套。
 
@@ -35,6 +37,7 @@ GitHub 上另有公开的 `ci` 工作流（`.github/workflows/ci.yml`，T608）�
    - `NVD_API_KEY`：在 NVD 官网免费申请的 API Key（没有它首次下载漏洞库要数小时）
    - `GITHUB_TOKEN`：GitHub fine-grained 令牌，Repository access 选 Public repositories（只读），不勾其他权限。匿名访问每小时只有 60 次，一次分支扫描就用完
    - `DOCKER_GID`：`getent group docker | cut -d: -f3`
+   - `DEPLOY_ENABLED`、`IMAGE_REGISTRY`、`IMAGE_PULL_SECRET`（可选）：打开部署阶段时才需要，见 [Kubernetes 部署](k8s-deploy.md)第 5 节
    - `REGISTRY_MIRROR`（可选）：镜像仓库前缀，以 `/` 结尾；留空表示直接用 Docker Hub
 2. 一次性初始化 Maven 缓存卷（agent 以 uid 1000 运行）：
    ```bash
@@ -51,7 +54,7 @@ GitHub 上另有公开的 `ci` 工作流（`.github/workflows/ci.yml`，T608）�
 6. 锁定插件版本：首次构建成功后执行
    `docker run --rm trustscf/jenkins-controller:dev jenkins-plugin-cli --list --output txt`，把结果写回 `deploy/jenkins/plugins.txt` 并提交。
 
-基础镜像默认从 Docker Hub 拉取（dev-aws 可以直连）。换到拉不到 Docker Hub 的主机时，用 `--build-arg` 或 `REGISTRY_MIRROR` 指向镜像源即可，用到的镜像有：`jenkins/jenkins:2.580.3-lts-jdk21`、`eclipse-temurin:25.0.5.1_2-jdk-noble`、`eclipse-temurin:25.0.5.1_2-jre-noble`、`eclipse-temurin:21.0.13.1_2-jdk-noble`、`docker:29.10-cli`、`maven:3.9.11-eclipse-temurin-21`、`flink:2.2.1-java21`。
+基础镜像默认从 Docker Hub 拉取（dev-aws 可以直连）。换到拉不到 Docker Hub 的主机时，用 `--build-arg` 或 `REGISTRY_MIRROR` 指向镜像源即可，用到的镜像有：`jenkins/jenkins:2.580.3-lts-jdk21`、`eclipse-temurin:25.0.5.1_2-jdk-noble`、`eclipse-temurin:25.0.5.1_2-jre-noble`、`eclipse-temurin:21.0.13.1_2-jdk-noble`、`docker:29.10-cli`、`alpine/helm:4.3.2`、`rancher/kubectl:v1.33.6`、`maven:3.9.11-eclipse-temurin-21`、`flink:2.2.1-java21`。
 
 ## 3. 为什么这样设计
 

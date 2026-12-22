@@ -31,6 +31,12 @@ jenkins:
             value: "${DOCKER_GID}"
           - key: "REGISTRY_MIRROR"
             value: "${REGISTRY_MIRROR:-}"
+          - key: "IMAGE_REGISTRY"
+            value: "${IMAGE_REGISTRY:-}"
+          - key: "IMAGE_PULL_SECRET"
+            value: "${IMAGE_PULL_SECRET:-}"
+          - key: "DEPLOY_ENABLED"
+            value: "${DEPLOY_ENABLED:-false}"
   # CSRF protection stays on with the default crumb issuer (excludeClientIPFromCrumb was removed
   # from recent Jenkins cores, so it is not configured here).
 

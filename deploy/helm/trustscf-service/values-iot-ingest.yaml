@@ -1,0 +1,10 @@
+# iot-ingest. The window query (ClickHouse) and the original check (S3) stay off until their variables are set
+# (services/iot-ingest/README.md). Needs an MQTT broker named emqx in the namespace.
+image:
+  repository: trustscf/iot-ingest
+replicaCount: 1
+env:
+  TRUSTSCF_ENV: dev
+  SPRING_DATA_REDIS_HOST: redis
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  TRUSTSCF_IOT_MQTT_HOST: emqx

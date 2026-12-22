@@ -39,6 +39,9 @@ pipeline {
         RUNTIME_IMAGE = "${env.REGISTRY_MIRROR ?: ''}eclipse-temurin:25.0.5.1_2-jre-noble"
         FLINK_IMAGE = "${env.REGISTRY_MIRROR ?: ''}flink:2.2.1-java21"
         FLINK_BUILDER_IMAGE = "${env.REGISTRY_MIRROR ?: ''}maven:3.9.11-eclipse-temurin-21"
+        // Services built into images and deployed (T010), in start order. The other five have values files too,
+        // but the delivery host has no memory for them. Adding one: also extend the 'service-jars' stash below.
+        DEPLOY_SERVICES = 'ledger scf-core gateway-edge'
         IMAGE_TAG = "${env.BRANCH_NAME.replaceAll('[^A-Za-z0-9_.-]', '-')}-${env.BUILD_NUMBER}"
     }
 
@@ -57,7 +60,8 @@ pipeline {
                     agent { docker { label NODE_LABEL; image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
                     steps {
                         sh 'make verify'
-                        stash name: 'service-jars', includes: 'spikes/version-matrix/vm-web/target/*.jar'
+                        // Only the jars of DEPLOY_SERVICES: all eight would be some 700 MB per build.
+                        stash name: 'service-jars', includes: 'services/ledger/target/ledger-*.jar,services/scf-core/target/scf-core-*.jar,services/gateway-edge/target/gateway-edge-*.jar'
                     }
                     post {
                         always { junit allowEmptyResults: true, testResults: '**/target/surefire-reports/*.xml' }
@@ -116,16 +120,49 @@ pipeline {
             steps {
                 unstash 'service-jars'
                 sh '''
-                    docker build -f deploy/docker/spring-boot-service.Dockerfile \
-                      --build-arg RUNTIME_IMAGE="$RUNTIME_IMAGE" \
-                      --build-arg JAR=vm-web-0.1.0-SNAPSHOT.jar \
-                      -t "trustscf/vm-web:$IMAGE_TAG" spikes/version-matrix/vm-web/target
+                    for service in $DEPLOY_SERVICES; do
+                        make service-image S="$service" TAG="$IMAGE_TAG" SERVICE_RUNTIME_IMAGE="$RUNTIME_IMAGE"
+                    done
                     docker build -f deploy/flink/Dockerfile \
                       --build-arg FLINK_IMAGE="$FLINK_IMAGE" \
                       --build-arg BUILDER_IMAGE="$FLINK_BUILDER_IMAGE" \
                       -t "trustscf/flink-jobs:$IMAGE_TAG" .
                 '''
-                // Pushing to a registry and deploying to k3s are added by T010, once the cluster exists.
+            }
+        }
+
+        stage('Deploy (dev)') {
+            // T010: push the images and roll them out to the remote k3s cluster with Helm, then place one order
+            // through the gateway. deploy/k8s/deploy-service.sh rolls a service back when its smoke test fails.
+            // Off until the cluster exists: set DEPLOY_ENABLED=true and IMAGE_REGISTRY (push target, a prefix
+            // ending in '/', for example ghcr.io/yitingzhiqi/) in the .env of deploy/jenkins, and add the credentials
+            // 'registry-push' (username/password) and 'k3s-kubeconfig' (secret file, deploy/k8s/ci-kubeconfig.sh).
+            // Private images: create a pull secret in trustscf-dev (docs/k8s-deploy.md) and set its name as
+            // IMAGE_PULL_SECRET in the same .env; empty means the image is public and needs no credentials.
+            when { allOf { branch 'main'; environment name: 'DEPLOY_ENABLED', value: 'true' } }
+            agent { docker { label NODE_LABEL; image env.CI_AGENT_IMAGE; args AGENT_ARGS; reuseNode false } }
+            steps {
+                withCredentials([
+                    usernamePassword(credentialsId: 'registry-push', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_PASSWORD'),
+                    file(credentialsId: 'k3s-kubeconfig', variable: 'KUBECONFIG'),
+                ]) {
+                    sh '''
+                        set +x
+                        echo "$REGISTRY_PASSWORD" | docker login "${IMAGE_REGISTRY%%/*}" -u "$REGISTRY_USER" --password-stdin
+                        set -x
+                        for service in $DEPLOY_SERVICES; do
+                            docker tag "trustscf/$service:$IMAGE_TAG" "${IMAGE_REGISTRY}$service:$IMAGE_TAG"
+                            docker push "${IMAGE_REGISTRY}$service:$IMAGE_TAG"
+                        done
+                        for service in $DEPLOY_SERVICES; do
+                            make k8s-deploy S="$service" TAG="$IMAGE_TAG"
+                        done
+                        make k8s-smoke
+                    '''
+                }
+            }
+            post {
+                always { sh 'docker logout "${IMAGE_REGISTRY%%/*}" || true' }
             }
         }
     }
