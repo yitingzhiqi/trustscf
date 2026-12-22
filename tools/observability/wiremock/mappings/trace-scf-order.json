@@ -1,0 +1,23 @@
+{
+  "request": {"method": "GET", "urlPath": "/scf/api/scf/orders/41"},
+  "response": {
+    "status": 200,
+    "fixedDelayMilliseconds": 250,
+    "headers": {"Content-Type": "application/json"},
+    "jsonBody": {
+      "id": "41",
+      "orderNo": "PO-SYNTHETIC-0041",
+      "batchNo": "BATCH-00000",
+      "buyerId": "BUYER-0001",
+      "supplierId": "SUPPLIER-0001",
+      "sku": "CHERRY",
+      "quantity": 100,
+      "unitPrice": 1000.00,
+      "currency": "CNY",
+      "paymentTermDays": 90,
+      "status": "RECEIVED",
+      "shippedAt": "2026-12-01T00:00:00Z",
+      "createdAt": "2026-11-30T00:00:00Z"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "request": {"method": "GET", "urlPath": "/scf/api/scf/receivables/42"},
+  "response": {
+    "status": 200,
+    "fixedDelayMilliseconds": 40,
+    "headers": {"Content-Type": "application/json"},
+    "jsonBody": {
+      "id": "42",
+      "receivableNo": "AR-SYNTHETIC-0042",
+      "orderId": "41",
+      "creditorId": "SUPPLIER-0001",
+      "debtorId": "BUYER-0001",
+      "amount": 100000.00,
+      "currency": "CNY",
+      "dueDate": "2027-03-01",
+      "status": "CONFIRMED"
+    }
+  }
+}
