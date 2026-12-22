@@ -69,6 +69,17 @@ MySQL 写不进去或内存队列满时，计费行先存到网关本地磁盘�
 
 每次丢弃都有 `event=usage_dropped` 日志。除 `unreadable` 外都带 `usageRecordId`，可在同一 ID 的请求完成日志里找到 token 和费用。
 
+## Agent 审计核验
+
+risk-agent 每小时把库里全部运行记录与链上哈希比对一次（[ADR-0042](../adr/0042-agent-audit-sweep.md)），处理步骤见 [Agent 审计核验](agent-audit.md)。
+
+| 指标 | 含义 |
+|---|---|
+| `trustscf_agent_audit_problem_runs` | 最近一次核验发现的问题记录数，按 `problem` 区分：`TAMPERED`、`UNREADABLE`、`MISSING`、`UNANCHORED`。没查完的一次只会让数字变大，不会归零 |
+| `trustscf_agent_audit_age_seconds` | 距上次完整核验的秒数；启动后还没完整核验过时，从启动算起 |
+
+T502 演练栈不抓取 risk-agent，所以仪表盘没有这两项的面板，只有告警。
+
 ## 告警
 
 | 告警 | 触发条件 | `for` |
@@ -83,5 +94,7 @@ MySQL 写不进去或内存队列满时，计费行先存到网关本地磁盘�
 | `DbPoolSaturated` | 应用连接池利用率 > 80% | 1m |
 | `LlmUsageDropped` | 五分钟内有计费行丢失 | 0s |
 | `LlmUsageSpoolBacklog` | 有计费行等待补写 | 2m |
+| `AgentAuditProblem` | Agent 审计记录核验出问题（> 0） | 0s |
+| `AgentAuditSweepStale` | 超过 3 小时没有完整核验 | 1m |
 
 `for` 要求表达式持续成立，短于窗口的尖峰只进入 pending。通过 `/api/v1/alerts` 查看当前状态，演练通过 `ALERTS` 的样本确定进入 firing 的时间。
