@@ -6,6 +6,7 @@ import com.anthropic.errors.AnthropicServiceException;
 import com.openai.errors.OpenAIInvalidDataException;
 import com.openai.errors.OpenAIIoException;
 import com.openai.errors.OpenAIServiceException;
+import com.openai.errors.SseException;
 import java.io.IOException;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException.Kind;
 
@@ -26,6 +27,10 @@ final class ErrorTranslator {
             return mce;
         }
         for (Throwable t = failure; t != null; t = t.getCause()) {
+            if (t instanceof SseException || t instanceof com.anthropic.errors.SseException) {
+                // An error event inside a stream that began with HTTP 200.
+                return new ModelClientException(Kind.UNAVAILABLE, provider, 0, "stream failed", scrub(failure));
+            }
             if (t instanceof OpenAIServiceException e) {
                 return byStatus(provider, e.statusCode(), t, scrub(failure));
             }
