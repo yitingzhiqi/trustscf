@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import io.github.yitingzhiqi.trustscf.riskagent.audit.AuditReportStore;
 import io.github.yitingzhiqi.trustscf.riskagent.audit.AuditRun;
 import io.github.yitingzhiqi.trustscf.riskagent.audit.RunAuditStore;
 import java.util.Map;
@@ -24,6 +25,13 @@ public abstract class NoDatabase {
 
     @TestBean
     RunAuditStore audit;
+
+    @TestBean
+    AuditReportStore auditReports;
+
+    protected static AuditReportStore auditReports() {
+        return mock(AuditReportStore.class);
+    }
 
     protected static RunAuditStore audit() {
         RunAuditStore fake = mock(RunAuditStore.class);

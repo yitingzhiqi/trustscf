@@ -21,18 +21,24 @@ public class RunVerification {
             throw new BusinessException(RiskAgentErrorCode.RUN_NOT_COMPLETED);
         }
         String recomputed = RunSummary.recompute(run).sha256();
-        LedgerApi.VerifyView response;
+        String status;
         try {
-            response = ledger.verify(businessKey(run.runId()), recomputed);
+            status = ledgerStatus(ledger, run.runId(), recomputed);
         } catch (RestClientException e) {
-            throw new BusinessException(RiskAgentErrorCode.LEDGER_UNAVAILABLE);
-        }
-        String status = response == null ? null : response.status();
-        if (!"MATCH".equals(status) && !"MISMATCH".equals(status) && !"NOT_ANCHORED".equals(status)) {
             throw new BusinessException(RiskAgentErrorCode.LEDGER_UNAVAILABLE);
         }
         boolean intact = recomputed.equals(run.summarySha256()) && "MATCH".equals(status);
         return new View(run.runId(), run.summarySha256(), recomputed, status, intact);
+    }
+
+    /** @throws RestClientException when the ledger cannot be reached or answers with something else */
+    static String ledgerStatus(LedgerApi ledger, String runId, String digest) {
+        LedgerApi.VerifyView response = ledger.verify(businessKey(runId), digest);
+        String status = response == null ? null : response.status();
+        if (!"MATCH".equals(status) && !"MISMATCH".equals(status) && !"NOT_ANCHORED".equals(status)) {
+            throw new RestClientException("Unexpected ledger verification status");
+        }
+        return status;
     }
 
     static String businessKey(String runId) {

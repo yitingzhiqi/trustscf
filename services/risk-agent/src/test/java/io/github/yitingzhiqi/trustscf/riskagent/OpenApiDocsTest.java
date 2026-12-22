@@ -14,7 +14,7 @@ class OpenApiDocsTest {
                         An agent reads orders, temperature windows, reconciliation results and policies through read-only tools
                         and proposes a decision. Nothing changes until a funder confirms the proposal.
                         
-                        All endpoints need the FUNDER role. Every run is stored, and its summary hash is anchored on chain.""")
+                        All endpoints need the FUNDER role, except the audit reports, which need OPERATOR. Every run is stored, and its summary hash is anchored on chain.""")
                 .verify();
     }
 }

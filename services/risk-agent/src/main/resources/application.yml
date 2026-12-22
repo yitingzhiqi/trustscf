@@ -57,3 +57,9 @@ trustscf:
     audit:
       run-lease: 5m
       anchor-interval: 5s
+    # Compares every stored run with the chain and reports what does not match (T618, ADR-0042).
+    audit-sweep:
+      initial-delay: ${TRUSTSCF_RISK_AGENT_AUDIT_SWEEP_INITIAL_DELAY:1m}
+      # The alert AgentAuditSweepStale expects a complete sweep at least every 3 hours.
+      interval: ${TRUSTSCF_RISK_AGENT_AUDIT_SWEEP_INTERVAL:1h}
+      anchor-grace: 15m

@@ -1,8 +1,11 @@
 package io.github.yitingzhiqi.trustscf.riskagent.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -57,7 +60,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-@SpringBootTest(properties = "trustscf.risk-agent.audit.anchor-interval=1h")
+@SpringBootTest(properties = {"trustscf.risk-agent.audit.anchor-interval=1h",
+        "trustscf.risk-agent.audit-sweep.initial-delay=1h"})
 @AutoConfigureMockMvc
 @Import(AgentAuditIT.Containers.class)
 class AgentAuditIT {
@@ -111,6 +115,9 @@ class AgentAuditIT {
     @Autowired
     AnchorDispatcher dispatcher;
 
+    @Autowired
+    AuditSweep sweep;
+
     @TestBean
     LedgerApi ledgerApi;
 
@@ -130,6 +137,9 @@ class AgentAuditIT {
 
     @BeforeEach
     void reset() {
+        jdbc.sql("DELETE FROM ra_audit_finding").update();
+        jdbc.sql("DELETE FROM ra_audit_report").update();
+        jdbc.sql("DELETE FROM ra_proposal").update();
         jdbc.sql("DELETE FROM ra_tool_call").update();
         jdbc.sql("DELETE FROM ra_agent_run").update();
         SCF.reset();
@@ -407,6 +417,90 @@ class AgentAuditIT {
         ledger.verificationOffline = true;
         mvc.perform(funder(get(path(completed) + "/verification"), OWNER)).andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("RISK_AGENT.LEDGER_UNAVAILABLE"));
+    }
+
+    @Test
+    void theSweepReportsEveryKindOfDatabaseEditAndLeavesHealthyRunsAlone() throws Exception {
+        String healthy = anchoredRun("healthy");
+        String answer = anchoredRun("answer");
+        String covered = anchoredRun("covered");
+        String arguments = anchoredRun("arguments");
+        String hidden = anchoredRun("hidden");
+        String unreadable = anchoredRun("unreadable");
+        String running = seedRunning("running", NOW.plusSeconds(300));
+        AuditReport clean = sweep.sweep().orElseThrow();
+        assertThat(clean.status()).isEqualTo(AuditReport.Status.COMPLETE);
+        assertThat(clean.runs()).isEqualTo(new AuditReport.Tally(7, 6, 1, 0, 0));
+        assertThat(clean.problemCount()).isZero();
+
+        updateRun(answer, "answer = CONCAT(answer, ' approve')");
+        updateRun(covered, "answer = 'approve'");
+        updateRun(covered, "summary_sha256 = '" + RunSummary.recompute(store.find(covered).orElseThrow()).sha256() + "'");
+        jdbc.sql("UPDATE ra_tool_call SET arguments = '{\"receivableId\":\"43\"}' WHERE run_id = :id")
+                .param("id", arguments).update();
+        updateRun(hidden, "status = 'FAILED', summary_sha256 = NULL, anchor_status = NULL");
+        updateRun(unreadable, "kind = 'OTHER'");
+        String deleted = UUID.randomUUID().toString();
+        seedProposal(deleted);
+
+        AuditReport report = sweep.sweep().orElseThrow();
+        assertThat(report.findings()).extracting(AuditReport.Finding::runId, AuditReport.Finding::problem)
+                .containsExactlyInAnyOrder(tuple(answer, AuditReport.Problem.TAMPERED),
+                        tuple(covered, AuditReport.Problem.TAMPERED), tuple(arguments, AuditReport.Problem.TAMPERED),
+                        tuple(hidden, AuditReport.Problem.TAMPERED),
+                        tuple(unreadable, AuditReport.Problem.UNREADABLE),
+                        tuple(deleted, AuditReport.Problem.MISSING))
+                .doesNotContain(tuple(healthy, AuditReport.Problem.TAMPERED), tuple(running, AuditReport.Problem.TAMPERED));
+
+        String base = "/api/risk-agent/ops/audit-reports";
+        JsonNode list = response(mvc.perform(operator(get(base))).andExpect(status().isOk()));
+        assertThat(list).hasSize(2);
+        assertThat(list.at("/0/id").asString()).isEqualTo(report.id().toString());
+        assertThat(list.at("/0/problems/TAMPERED").asInt()).isEqualTo(4);
+        JsonNode detail = response(mvc.perform(operator(get(base + "/" + report.id()))).andExpect(status().isOk()));
+        assertThat(detail.path("findings")).hasSize(6);
+        assertThat(detail.at("/report/runs/intact").asInt()).isEqualTo(1);
+        mvc.perform(funder(get(base), OWNER)).andExpect(status().isForbidden());
+        mvc.perform(get("/actuator/prometheus")).andExpect(status().isOk())
+                .andExpect(content().string(containsString("trustscf_agent_audit_problem_runs")))
+                .andExpect(content().string(containsString("trustscf_agent_audit_age_seconds")));
+    }
+
+    @Test
+    void theSweepReportsARunThatNeverReachedTheChain() throws Exception {
+        QWEN.then(Reply.ok(FakeHttp.chatAnswer(ANSWER)));
+        String id = id(success(OWNER, "unanchored", ASK));
+        assertThat(sweep.sweep().orElseThrow().runs().pending()).isEqualTo(1);
+        time.now = NOW.plus(Duration.ofMinutes(16));
+        AuditReport late = sweep.sweep().orElseThrow();
+        assertThat(store.find(id).orElseThrow().anchorStatus()).isEqualTo(AuditRun.AnchorStatus.PENDING);
+        assertThat(late.findings()).singleElement().satisfies(finding -> {
+            assertThat(finding.runId()).isEqualTo(id);
+            assertThat(finding.problem()).isEqualTo(AuditReport.Problem.UNANCHORED);
+        });
+
+        ledger.verificationOffline = true;
+        assertThat(sweep.sweep().orElseThrow().status()).isEqualTo(AuditReport.Status.INCOMPLETE);
+    }
+
+    private String anchoredRun(String key) throws Exception {
+        scriptToolRun(ARGUMENTS);
+        String id = id(success(OWNER, key, ASK));
+        dispatcher.dispatchDue();
+        return id;
+    }
+
+    private void seedProposal(String runId) {
+        jdbc.sql("""
+                INSERT INTO ra_proposal (requested_by, request_id, run_id, receivable_id, financing_id,
+                    financing_status, financing_amount, financing_updated_at, recommendation, advice_json, status,
+                    expires_at, created_at)
+                VALUES (:by, 'deleted-run', :run, 1, 1, 'REQUESTED', 1, NOW(6), 'APPROVE', '{}', 'PENDING', NOW(6), NOW(6))
+                """).param("by", OWNER).param("run", runId).update();
+    }
+
+    private static MockHttpServletRequestBuilder operator(MockHttpServletRequestBuilder request) {
+        return request.header("X-Caller-Id", "ops-1").header("X-Caller-Roles", "OPERATOR");
     }
 
     private void assertChanged(String id, String original) throws Exception {
