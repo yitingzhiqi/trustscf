@@ -23,7 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Chunk text in Elasticsearch for BM25 (ADR-0016), through the plain REST API. Text fields use the built-in
  * {@code cjk} analyzer (overlapping two-character tokens for Chinese, no plugin needed); switching analyzers
- * later means a new index and a re-index from the originals in S3. Every write uses
+ * later means a new index generation, rebuilt from the originals in S3 (ADR-0041). Every write uses
  * {@code refresh=wait_for}, so once a version is INDEXED its chunks are searchable.
  */
 public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
@@ -74,7 +74,7 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         ready = true;
     }
 
-    private void create() {
+    static Map<String, Object> createRequest() {
         Map<String, Object> cjkText = Map.of("type", "text", "analyzer", "cjk");
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("chunk_id", Map.of("type", "keyword"));
@@ -90,10 +90,13 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
         properties.put("start_offset", Map.of("type", "integer", "index", false));
         properties.put("end_offset", Map.of("type", "integer", "index", false));
         // One shard, no replica: a single-node cluster (deploy/compose) holding a few thousand chunks.
-        var body = Map.of("settings", Map.of("number_of_shards", 1, "number_of_replicas", 0),
+        return Map.of("settings", Map.of("number_of_shards", 1, "number_of_replicas", 0),
                 "mappings", Map.of("dynamic", "strict", "properties", properties));
+    }
+
+    private void create() {
         try {
-            http.put().uri("/{index}", index).body(body).retrieve().toBodilessEntity();
+            http.put().uri("/{index}", index).body(createRequest()).retrieve().toBodilessEntity();
             log.info("Created Elasticsearch index {} (cjk analyzer)", index);
         } catch (HttpClientErrorException e) {
             // Another instance created it first.
@@ -174,6 +177,15 @@ public class ElasticsearchChunkStore implements ChunkStore, KeywordSearch {
     @Override
     public void deleteVersion(String docId, int version) {
         deleteByQuery(List.of(term("doc_id", docId), term("version", version)));
+    }
+
+    @Override
+    public void drop() {
+        ready = false;
+        send(() -> {
+            http.delete().uri("/{index}?ignore_unavailable=true", index).retrieve().toBodilessEntity();
+            return null;
+        });
     }
 
     /**

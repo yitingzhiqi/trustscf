@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Chunk vectors in Milvus through its RESTful API v2 (ADR-0016: plain HTTP, no SDK). One collection per
- * environment and vector size, primary key {@code chunk_id}, HNSW index with cosine similarity. Milvus answers
+ * index generation (ADR-0041), primary key {@code chunk_id}, HNSW index with cosine similarity. Milvus answers
  * HTTP 200 for most failures and puts the outcome in {@code code}; anything but 0 is a failure here.
  */
 public class MilvusChunkStore implements ChunkStore, VectorSearch {
@@ -67,7 +67,7 @@ public class MilvusChunkStore implements ChunkStore, VectorSearch {
         ready = true;
     }
 
-    private Map<String, Object> createRequest() {
+    Map<String, Object> createRequest() {
         List<Map<String, Object>> fields = List.of(
                 field("chunk_id", "VarChar", Map.of("max_length", 128), true),
                 field("doc_id", "VarChar", Map.of("max_length", 48), false),
@@ -135,6 +135,15 @@ public class MilvusChunkStore implements ChunkStore, VectorSearch {
     @Override
     public void deleteVersion(String docId, int version) {
         delete("doc_id == \"" + docId + "\" and version == " + version);
+    }
+
+    @Override
+    public void drop() {
+        ready = false;
+        if (call("/v2/vectordb/collections/has", Map.of("collectionName", collection)).path("data")
+                .path("has").asBoolean(false)) {
+            call("/v2/vectordb/collections/drop", Map.of("collectionName", collection));
+        }
     }
 
     /**

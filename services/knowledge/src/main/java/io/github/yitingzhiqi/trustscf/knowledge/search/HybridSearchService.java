@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,12 +42,9 @@ public class HybridSearchService implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(HybridSearchService.class);
 
-    private final VectorSearch vectors;
-    private final KeywordSearch keywords;
-    private final IndexedVersions indexed;
+    private final Supplier<SearchIndex> activeIndex;
     private final ModelClient model;
     private final SearchProperties properties;
-    private final int dimensions;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     /** Which version of each document is currently searchable (the INDEXED one in the database). */
@@ -55,14 +53,20 @@ public class HybridSearchService implements AutoCloseable {
         Map<String, Integer> of(Set<String> docIds);
     }
 
-    public HybridSearchService(VectorSearch vectors, KeywordSearch keywords, IndexedVersions indexed,
-            ModelClient model, SearchProperties properties, int dimensions) {
-        this.vectors = vectors;
-        this.keywords = keywords;
-        this.indexed = indexed;
+    /**
+     * The index generation that answers searches (ADR-0041).
+     *
+     * @param dimensions vector size it was built with; the query is embedded with the same size
+     */
+    public record SearchIndex(int generation, VectorSearch vectors, KeywordSearch keywords, IndexedVersions indexed,
+            int dimensions) {
+    }
+
+    /** @param activeIndex asked once per search, so one search never mixes two generations */
+    public HybridSearchService(Supplier<SearchIndex> activeIndex, ModelClient model, SearchProperties properties) {
+        this.activeIndex = activeIndex;
         this.model = model;
         this.properties = properties;
-        this.dimensions = dimensions;
     }
 
     public SearchProperties properties() {
@@ -96,13 +100,14 @@ public class HybridSearchService implements AutoCloseable {
         }
         long start = System.nanoTime();
         List<Degradation> degraded = new ArrayList<>();
+        SearchIndex index = activeIndex.get();
 
         // A plain executor Future, not CompletableFuture: cancelling it interrupts the running task, so a search
         // that gave up on the vector side does not leave model calls and retries running behind it.
-        Future<List<VectorHit>> vectorSide = executor.submit(() -> vectorSearch(q, filter));
+        Future<List<VectorHit>> vectorSide = executor.submit(() -> vectorSearch(index, q, filter));
         List<KeywordHit> keywordHits;
         try {
-            keywordHits = keywords.searchKeywords(q, properties.candidates(), filter);
+            keywordHits = index.keywords().searchKeywords(q, properties.candidates(), filter);
         } catch (IndexUnavailableException e) {
             vectorSide.cancel(true);
             throw new SearchUnavailableException("keyword search failed: " + e.errorCode(), e);
@@ -120,7 +125,7 @@ public class HybridSearchService implements AutoCloseable {
         keywordHits.forEach(h -> versions.put(h.chunk().chunkId(), new Version(h.chunk().docId(), h.chunk().version())));
         Set<String> docIds = new LinkedHashSet<>();
         versions.values().forEach(v -> docIds.add(v.docId()));
-        Map<String, Integer> current = docIds.isEmpty() ? Map.of() : indexed.of(docIds);
+        Map<String, Integer> current = docIds.isEmpty() ? Map.of() : index.indexed().of(docIds);
         List<Fused> live = fused.stream().filter(f -> {
             Version v = versions.get(f.chunkId());
             return current.containsKey(v.docId()) && current.get(v.docId()) == v.version();
@@ -130,7 +135,7 @@ public class HybridSearchService implements AutoCloseable {
         boolean rerank = properties.rerank().enabled();
         Map<String, StoredChunk> chunks = new HashMap<>();
         keywordHits.forEach(h -> chunks.put(h.chunk().chunkId(), h.chunk()));
-        List<Fused> window = window(live, rerank ? properties.rerank().candidates() : topK, chunks);
+        List<Fused> window = window(index.keywords(), live, rerank ? properties.rerank().candidates() : topK, chunks);
 
         List<SearchHit> hits = new ArrayList<>();
         List<SearchResult.Reranked> rerankDebug = new ArrayList<>();
@@ -157,8 +162,8 @@ public class HybridSearchService implements AutoCloseable {
                 hits.add(hit(hits.size() + 1, f, chunks.get(f.chunkId()), null, null));
             }
         }
-        log.info("knowledge search queryChars={} vectorHits={} keywordHits={} fused={} stale={} reranked={} "
-                        + "returned={} degraded={} tookMs={}", q.length(), vectorHits.size(), keywordHits.size(),
+        log.info("knowledge search generation={} queryChars={} vectorHits={} keywordHits={} fused={} stale={} reranked={} "
+                        + "returned={} degraded={} tookMs={}", index.generation(), q.length(), vectorHits.size(), keywordHits.size(),
                 fused.size(), stale, reranked, hits.size(), degraded, (System.nanoTime() - start) / 1_000_000);
         SearchResult.Debug debugView = null;
         if (debug) {
@@ -188,9 +193,9 @@ public class HybridSearchService implements AutoCloseable {
         executor.shutdownNow();
     }
 
-    private List<VectorHit> vectorSearch(String query, SearchFilter filter) {
-        float[] vector = model.embed(new EmbeddingRequest(List.of(query), dimensions)).vectors().getFirst();
-        return vectors.searchVectors(vector, properties.candidates(), filter);
+    private List<VectorHit> vectorSearch(SearchIndex index, String query, SearchFilter filter) {
+        float[] vector = model.embed(new EmbeddingRequest(List.of(query), index.dimensions())).vectors().getFirst();
+        return index.vectors().searchVectors(vector, properties.candidates(), filter);
     }
 
     private static List<VectorHit> awaitVectors(Future<List<VectorHit>> future, Duration timeout,
@@ -227,7 +232,8 @@ public class HybridSearchService implements AutoCloseable {
      * are fetched from Elasticsearch. A vector-only hit whose chunk is gone (deleted between the two searches)
      * is skipped and the next fused hit takes its place, so the window is only short when candidates run out.
      */
-    private List<Fused> window(List<Fused> live, int size, Map<String, StoredChunk> chunks) {
+    private static List<Fused> window(KeywordSearch keywords, List<Fused> live, int size,
+            Map<String, StoredChunk> chunks) {
         List<Fused> window = new ArrayList<>(size);
         int next = 0;
         while (window.size() < size && next < live.size()) {

@@ -5,7 +5,8 @@ its SHA-256 is anchored through the ledger under `DOC:<docId>:v<version>`, and a
 against the chain at any time. T204: each version is chunked, embedded and indexed in Milvus (vectors) and
 Elasticsearch (BM25) in the background. T205: hybrid search over the latest indexed version of every
 document (vector + BM25, RRF fusion, model rerank). T206: grounded answers that cite verified passages.
-Design: ADR-0015, ADR-0016, ADR-0007, ADR-0018.
+T617: the index can be rebuilt with new rules next to the running one and switched, or rolled back.
+Design: ADR-0015, ADR-0016, ADR-0007, ADR-0018, ADR-0041.
 
 ## API
 
@@ -125,8 +126,8 @@ answer text are never logged.
 
 ## Chunking and indexing (T204, ADR-0016)
 
-Every stored version is picked up by a background indexer (the version row is its outbox entry, claimed with
-a lease, retried with exponential backoff):
+Every stored version is picked up by a background indexer (its row in `kn_index_state` is the outbox entry,
+claimed with a lease, retried with exponential backoff):
 
 1. Skipped as `SUPERSEDED` (removing anything it wrote before) if a newer version is already `INDEXED`.
 2. The original is read from S3 and its SHA-256 checked against the recorded hash; missing or altered
@@ -151,6 +152,24 @@ Model, Milvus, Elasticsearch or S3 outages (and a missing model key) keep the ve
 `error` set (`MODEL_UNAVAILABLE`, `MODEL_NOT_CONFIGURED`, `MILVUS_UNAVAILABLE`, ...) until they recover;
 imports are never refused because of them.
 
+### Rebuilding the index (T617, ADR-0041)
+
+An index generation is one Milvus collection plus one Elasticsearch index, with the rules version
+(`IndexRules.VERSION`) and settings it was built with. The names above belong to generation 1; later ones
+append `_g<n>` / `-g<n>`. Searches use the one `ACTIVE` generation; the indexer also keeps one `STANDBY`
+complete, so switching and rolling back lose nothing. A generation keeps its own chunk settings and vector size:
+changing the configuration has no effect on searches until the index is rebuilt.
+
+| Method and path (OPERATOR role) | Purpose |
+|---|---|
+| `GET /api/knowledge/ops/index` | Generations, their settings and progress; `upToDate` |
+| `POST /api/knowledge/ops/index/rebuild` | Build a standby with the current rules and settings, or resume it |
+| `POST /api/knowledge/ops/index/generations/{n}/activate` | Switch searches to it (also the rollback); 409 while it lacks a document |
+| `DELETE /api/knowledge/ops/index/generations/{n}` | Drop the standby |
+
+`make index-rebuild` drives them, see `docs/knowledge/index-rebuild.md`. When you change what is written to the
+stores, raise `IndexRules.VERSION`; `IndexRulesTest` fails until you do.
+
 ## Configuration
 
 | Setting | Source |
@@ -166,7 +185,7 @@ imports are never refused because of them.
 | `TRUSTSCF_DASHSCOPE_API_KEY` | embedding model key (ADR-0014); without it versions wait as `PENDING` / `MODEL_NOT_CONFIGURED` |
 | `TRUSTSCF_ENV` | prefix of the index and collection names, default `dev` |
 | `trustscf.knowledge.search.*` | `candidates` (30), `rrf-k` (60), `default-top-k` (5), `max-top-k` (20), `max-query-chars` (500), `vector-timeout` (10s), `rerank.enabled` (true), `rerank.candidates` (20) |
-| `trustscf.knowledge.index.*` | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `chunking.lead-chars` (200, document opening attached to every chunk for retrieval, ADR-0019; 0 turns it off), `embedding.dimensions` (1024), `embedding.slice-size` (20), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (5m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m) |
+| `trustscf.knowledge.index.*` (chunk settings and dimensions apply from the next rebuild on) | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `chunking.lead-chars` (200, document opening attached to every chunk for retrieval, ADR-0019; 0 turns it off), `embedding.dimensions` (1024), `embedding.slice-size` (20), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (5m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m) |
 
 Readiness checks the database only: a ledger outage leaves versions `PENDING`, an S3 outage fails single calls,
 and model, Milvus or Elasticsearch outages leave versions index `PENDING`.
@@ -177,7 +196,7 @@ and model, Milvus or Elasticsearch outages leave versions index `PENDING`.
 SERVER_PORT=8083 make dev-run S=knowledge                    # throwaway MySQL, SeaweedFS, Milvus, ES; fake ledger
                                                               # and, without TRUSTSCF_DASHSCOPE_API_KEY, fake embeddings
 make doc-datagen ARGS="--knowledge-url http://localhost:8083"  # import synthetic documents
-make test-integration                                         # KnowledgeIT, IndexIT, SearchIT: + Milvus 2.6.27, ES 9.5.7
+make test-integration                                         # KnowledgeIT, IndexIT, SearchIT, AnswerIT, IndexRebuildIT, IndexStateMigrationIT: + Milvus 2.6.27, ES 9.5.7
 ```
 
 Cloud sessions or remote hosts only, never a laptop (AGENTS.md 5.1); see `docs/cloud-debugging.md`.

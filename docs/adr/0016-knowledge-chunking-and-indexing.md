@@ -77,7 +77,7 @@ T203 之后，文档原文在 S3，哈希已上链。T205 的混合检索要从 
    - 索引名 `<env>-trustscf-kn-chunks`，1 个分片、0 个副本（单节点）。
    - `dynamic: strict`。`title`、`section`、`text` 三个字段用 `cjk` 分析器，其余是 keyword 或 integer。
    - 写入都带 `refresh=wait_for`。
-   - 换分析器要建新索引，再把各版本改回 PENDING 重建；原文都在 S3，随时能重建。
+   - 换分析器要重建索引；原文都在 S3，随时能重建。重建与切换的做法见 ADR-0041（T617），索引状态也随之从版本行移到 `kn_index_state`。
 6. **状态**：`PENDING → INDEXED`。另外两种结局：
    - `SUPERSEDED`：被新版本取代，片已删除或从没写入。
    - `FAILED`：原文从 S3 消失，或与登记的哈希不符。原文被篡改时不建索引，所以能检索到的只有链上存证过的内容。

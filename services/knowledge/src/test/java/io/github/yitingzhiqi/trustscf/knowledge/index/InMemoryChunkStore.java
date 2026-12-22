@@ -62,6 +62,12 @@ final class InMemoryChunkStore implements ChunkStore {
     }
 
     @Override
+    public void drop() {
+        check();
+        entries.clear();
+    }
+
+    @Override
     public void deleteFromSeq(String docId, int version, int fromSeq) {
         check();
         entries.values().removeIf(e -> e.chunk().docId().equals(docId) && e.chunk().version() == version

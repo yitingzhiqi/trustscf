@@ -24,4 +24,7 @@ public interface ChunkStore {
 
     /** Removes every chunk of exactly this version: used when a newer version overtook it while indexing. */
     void deleteVersion(String docId, int version);
+
+    /** Deletes the whole collection or index; does nothing when it is already gone (T617). */
+    void drop();
 }

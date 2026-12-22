@@ -48,12 +48,13 @@ class HybridSearchServiceTest {
     private HybridSearchService service(boolean rerank, Duration vectorTimeout, double documentWeight) {
         SearchProperties props = new SearchProperties(30, 60, 5, 20, 500, vectorTimeout,
                 new SearchProperties.Rerank(rerank, 20, documentWeight));
-        return new HybridSearchService(vectors, keywords, ids -> {
+        var index = new HybridSearchService.SearchIndex(1, vectors, keywords, ids -> {
             indexedQueries.add(Set.copyOf(ids));
             Map<String, Integer> out = new HashMap<>(indexed);
             out.keySet().retainAll(ids);
             return out;
-        }, model, props, 64);
+        }, 64);
+        return new HybridSearchService(() -> index, model, props);
     }
 
     private static StoredChunk chunk(String docId, int version, int seq, String text) {
