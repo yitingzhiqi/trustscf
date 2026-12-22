@@ -8,6 +8,7 @@ import io.github.yitingzhiqi.trustscf.riskagent.downstream.ReconcileApi;
 import io.github.yitingzhiqi.trustscf.riskagent.scf.ScfCoreApi;
 import io.github.yitingzhiqi.trustscf.riskagent.tool.IotTools;
 import io.github.yitingzhiqi.trustscf.riskagent.tool.KnowledgeTools;
+import io.github.yitingzhiqi.trustscf.riskagent.tool.LimitTools;
 import io.github.yitingzhiqi.trustscf.riskagent.tool.ReconcileTools;
 import io.github.yitingzhiqi.trustscf.riskagent.tool.ScfCoreTools;
 import io.github.yitingzhiqi.trustscf.riskagent.tool.ToolRegistry;
@@ -58,6 +59,7 @@ final class EvalEnvironment {
         HttpServiceProxyFactory proxies = HttpServiceProxyFactory.builderFor(RestClientAdapter.create(rest)).build();
         ScfCoreApi scf = proxies.createClient(ScfCoreApi.class);
         return new ToolRegistry(List.of(
+                new LimitTools(),
                 new ScfCoreTools(scf),
                 new IotTools(proxies.createClient(IotQueryApi.class), proxies.createClient(LedgerApi.class),
                         properties),

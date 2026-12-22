@@ -30,6 +30,7 @@ trustscf:
       - getLatestReconciliation
       - arbitrateDiscrepancy
       - askPolicy
+      - compareWithLimit
     scf-core:
       # e.g. http://scf-core:8080 (TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL). Required.
       base-url: ${TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL:}

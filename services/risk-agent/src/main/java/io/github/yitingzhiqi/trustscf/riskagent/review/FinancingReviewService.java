@@ -55,8 +55,13 @@ public class FinancingReviewService {
             1. REJECT：付款已逾期（paymentDue 为 OVERDUE），或融资金额超过应收金额或制度规定的比例上限。
                即使同时命中第 2 条（例如还有超温）也给 REJECT。
             2. MANUAL_REVIEW：工具查询失败、必需的事实查不到或互相矛盾；存证核验不一致；应收未确权；
+               有超温读数，而制度没有给出允许的条数上限；
                对账有尚未说明的差异；paymentDue 为 UNKNOWN；制度要求人工复核或降额。在理由里说明缺什么或要复核什么。
             3. APPROVE：以上都没有。
+            批次有超温读数时，除了融资比例，还要单独问 askPolicy 超温批次怎么处理、超温读数的上限是几条。
+            和制度的上限或阈值比较数字（融资占应收的比例、单个窗口的超温读数条数等）时，调用 compareWithLimit，
+            只按它的 relation 和 exceeds 下结论，不要自己比较；limit 只能是 askPolicy 查到的数字，不能自己设。
+            制度没有写融资比例上限时，只要融资金额不超过应收金额就算符合，不要为此调用 compareWithLimit，也不算事实查不到。
             制度的阈值按字面执行：没有超过就是符合，刚好等于上限也是符合，不因为“接近阈值”或“没有余量”改变建议。
             MISSING_PAYMENT 的 paymentDue 为 NOT_YET_DUE 时，未付款是应收未到期的正常状态，不算风险，也不能作为 REJECT 或 MANUAL_REVIEW 的理由。
             订单状态为 RECEIVED 表示已收货，没有另查收货单不算事实不足。
@@ -107,7 +112,7 @@ public class FinancingReviewService {
         }
         String question = "请评估应收 " + receivableId + " 下的融资 " + financingId + " 能否批准。";
         AgentRunService.AgentRun run = agent.runFinancingReview(question, INSTRUCTIONS, funder.id());
-        RiskAdvice advice = AdviceParser.parse(run.result());
+        RiskAdvice advice = AdviceParser.parse(run.result(), receivableId, financingId);
         Instant now = clock.instant();
         Proposal pending = new Proposal(0, funder.id(), requestId, run.runId(), receivableId, financingId,
                 new Proposal.Snapshot(financing.status(), financing.amount(), financing.updatedAt()),

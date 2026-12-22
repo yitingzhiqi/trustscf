@@ -139,6 +139,43 @@ class RiskAgentApiTest extends NoDatabase {
                 .doesNotContain("应收 42 能融资吗？", "结论：应收 42 已确权，可以进入融资审批。", "AR-2026-0042");
     }
 
+    private static final String INVENTED = "应收 42 已确权，金额 123456 元，来自 getReceivable 的 amount 字段。";
+
+    @Test
+    void anInventedLookupIsSentBackOnceAndTheRealLookupIsReturned(CapturedOutput output) throws Exception {
+        QWEN.then(Reply.ok(FakeHttp.chatAnswer(INVENTED)))
+                .then(Reply.ok(FakeHttp.toolCall("call_1", "getReceivable", "{\"receivableId\":\"42\"}")))
+                .then(Reply.ok(FakeHttp.chatAnswer("应收 42 金额 100000 元，来自 getReceivable 的 amount 字段。")));
+        SCF.then(Reply.ok(FakeHttp.RECEIVABLE_42));
+
+        mvc.perform(funder(post("/api/risk-agent/runs")).header("Idempotency-Key", "grounding-corrected")
+                        .contentType(MediaType.APPLICATION_JSON).content(question("应收 42 的金额？")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value("应收 42 金额 100000 元，来自 getReceivable 的 amount 字段。"))
+                .andExpect(jsonPath("$.modelTurns").value(3))
+                .andExpect(jsonPath("$.steps.length()").value(1))
+                .andExpect(jsonPath("$.steps[0].turn").value(2));
+
+        assertThat(QWEN.requests().get(1).body()).contains(INVENTED).contains("没有成功查询到的数据");
+        assertThat(output.getOut()).contains("risk agent answer not grounded").doesNotContain("123456");
+    }
+
+    @Test
+    void anAnswerInventedTwiceIsWithheld(CapturedOutput output) throws Exception {
+        QWEN.always(r -> Reply.ok(FakeHttp.chatAnswer(INVENTED)));
+
+        mvc.perform(funder(post("/api/risk-agent/runs")).header("Idempotency-Key", "grounding-withheld")
+                        .contentType(MediaType.APPLICATION_JSON).content(question("应收 42 的金额？")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("ANSWERED"))
+                .andExpect(jsonPath("$.answer").value(containsString("已被系统拦截")))
+                .andExpect(jsonPath("$.answer").value(org.hamcrest.Matchers.not(containsString("123456"))))
+                .andExpect(jsonPath("$.steps").isEmpty());
+
+        assertThat(QWEN.requests()).hasSize(2);
+        assertThat(output.getOut()).contains("risk agent answer withheld").doesNotContain("123456");
+    }
+
     @Test
     void scfCoreFailureReachesTheModelAsAShortErrorOnly() throws Exception {
         QWEN.then(Reply.ok(FakeHttp.toolCall("call_1", "getReceivable", "{\"receivableId\":\"99\"}")))
@@ -217,10 +254,10 @@ class RiskAgentApiTest extends NoDatabase {
     void toolsEndpointListsWhatTheModelIsOffered() throws Exception {
         mvc.perform(funder(get("/api/risk-agent/tools")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(9))
+                .andExpect(jsonPath("$.length()").value(10))
                 .andExpect(jsonPath("$[*].name").value(org.hamcrest.Matchers.containsInAnyOrder("getReceivable",
                         "getOrder", "getGoodsReceipt", "getFinancing", "getBatchTemperature", "verifyBatchAnchors",
-                        "getLatestReconciliation", "arbitrateDiscrepancy", "askPolicy")))
+                        "getLatestReconciliation", "arbitrateDiscrepancy", "askPolicy", "compareWithLimit")))
                 .andExpect(jsonPath("$[?(@.access != 'READ_ONLY')]").isEmpty())
                 .andExpect(jsonPath("$[?(@.name == 'getReceivable')].description")
                         .value(org.hamcrest.Matchers.hasItem(containsString("应收"))));

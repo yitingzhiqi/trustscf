@@ -35,12 +35,16 @@ curl -s "localhost:8080/api/risk-agent/runs/$run_id/verification" \
 | `trustscf.risk-agent.iot.max-windows` / `max-verified-windows` | 2016 / 50 | 一个批次最多读多少个 10 分钟窗口；一次核验最多比对多少个窗口 |
 | `TRUSTSCF_RISK_AGENT_PROVIDER` | 空 = `trustscf.ai.default-chat-provider`（千问） | `QWEN` / `CLAUDE` / `OPENAI` / `DEEPSEEK` |
 | `TRUSTSCF_RISK_AGENT_TEMPERATURE` / `_SEED` | 0 / 20261222 | 每次模型调用的温度与种子，空 = 厂商默认；厂商不接受的不会发出（ADR-0035） |
-| `trustscf.risk-agent.max-turns` / `max-tokens` | 8 / 1024 | 每次运行最多调模型几次（含最后回答）；每次的输出上限 |
-| `trustscf.risk-agent.allowed-tools` | 下表九个 | 白名单。写错名字或列入写工具，服务启动失败 |
+| `trustscf.risk-agent.max-turns` / `max-tokens` | 8 / 1024 | 每次运行最多调模型几次（含最后回答；问答被纠正重答时另计）；每次的输出上限 |
+| `trustscf.risk-agent.allowed-tools` | 下表十个 | 白名单。写错名字或列入写工具，服务启动失败 |
 | `TRUSTSCF_DASHSCOPE_API_KEY` 等 | | 见 `services/common-ai/README.md` |
 | `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | 空（必填） | 库 `trustscf_risk_agent`、账号 `trustscf_risk_agent`（T303），Flyway 建表 |
 | `trustscf.risk-agent.review.proposal-ttl` | 30m | 建议多久内可确认；过期须重新评估 |
 | `trustscf.risk-agent.audit.run-lease` / `anchor-interval` | 5m / 5s | 问答运行租约和独立上链线程的轮询间隔 |
+
+### 拦截编造的回答（T612）
+
+问答的回答把没有成功调用过的工具当来源，或一次都没查到数据却写出新的数字时，不会直接返回。系统把固定的纠正文字发回模型重答一次，仍不合格就返回「已被系统拦截」的说明。日志里有 `risk agent answer not grounded` 或 `risk agent answer withheld`，只含工具名和回答哈希。两次尝试记在同一条运行里。
 
 ## 融资评估与人工确认（T303）
 
@@ -58,7 +62,8 @@ curl -s localhost:8080/api/risk-agent/proposals/1/decision -H 'Content-Type: app
   -H 'X-Caller-Id: FUNDER:bank-1' -H 'X-Caller-Roles: FUNDER' -d '{"decision":"APPROVE"}'
 ```
 
-- 建议是 JSON：`recommendation`（APPROVE / REJECT / MANUAL_REVIEW）、`riskLevel`、`summary`、`reasons`、`evidence`（工具、字段、值、`verified`）。依据要能在本次运行里该工具的成功结果中找到字段名和值才算 `verified`；建议批准或拒绝却没有依据、或有任何一条未核实的，改成 `MANUAL_REVIEW` 并写明 `downgrade`。
+- 建议是 JSON：`recommendation`（APPROVE / REJECT / MANUAL_REVIEW）、`riskLevel`、`summary`、`reasons`、`evidence`（工具、字段、值、`verified`）。依据要能在本次运行里该工具的成功结果中找到字段名和值才算 `verified`，文字引用忽略换行、空白等排版差异（ADR-0036）；建议批准或拒绝却没有依据、或有任何一条未核实的，改成 `MANUAL_REVIEW` 并写明 `downgrade`。
+- 模型给出建议后，代码再按硬性规则核对（ADR-0036）：融资超过应收、应收逾期改为 `REJECT`；有超温读数却没有比较出在制度条数上限以内的，批准改为 `MANUAL_REVIEW`。理由第一条以「系统规则」开头。
 - 确认时 risk-agent 先用自己的只读身份重读融资：状态、金额、更新时间和评估时不一样就 409 `PROPOSAL_STALE`。都对上才以确认人的身份调 scf-core 的 `/approval` 或 `/rejection`，`Idempotency-Key` 固定为 `risk-proposal-<id>`。
 - 状态：`PENDING` → `DECIDING`（已抢到，正在调 scf-core）→ `CONFIRMED`；另有 `STALE`、`EXPIRED`。scf-core 超时或 5xx 时停在 `DECIDING`，同一个人用同一决定重试即可；scf-core 403 时退回 `PENDING`。
 - 只支持审批与拒绝。放款仍走 scf-core 现有的“准备放款 + 运营内网确认”两步。
@@ -72,6 +77,7 @@ curl -s localhost:8080/api/risk-agent/proposals/1/decision -H 'Content-Type: app
 | `verifyBatchAnchors` | iot-ingest + ledger | 每个窗口的 Merkle Root 与链上比对，超温窗口优先，最多 50 个；不重算原始文件（那是 `make iot-batch-verify`） |
 | `getLatestReconciliation`、`arbitrateDiscrepancy` | reconcile | 最近一次四方对账的差异。可选传入 `receivableId`，按中国业务日期标注缺付款是否到期，统计全量差异中的未到期条数。scf-core 查询失败时，缺付款标为 `UNKNOWN`。仲裁工具返回某条差异的链上核验结论 |
 | `askPolicy` | knowledge | 制度、合同问答，只用链上校验通过的文档，带引用；没依据就拒答 |
+| `compareWithLimit` | 不查外部，纯计算 | 实际值与制度上限精确比较，返回高于、等于、低于；参与比较的数必须来自本次其他工具的结果，才能当依据（ADR-0036） |
 
 列表类结果最多 20 条，引用原文截到 200 字，免得撑大提示词。
 
@@ -111,7 +117,7 @@ curl -s localhost:8080/api/risk-agent/proposals/1/decision -H 'Content-Type: app
 
 ## 风控 Agent 评测（T306，ADR-0021）
 
-`make agent-eval` 使用真实模型、内存审计和本地 HTTP 合成夹具。需要 JDK 25 和所选候选与裁判的 Key。默认千问，跑全部 24 条任务各一次，关闭裁判。命令只选中 `AgentEvalIT`，常规验证和集成测试会跳过该评测。
+`make agent-eval` 使用真实模型、内存审计和本地 HTTP 合成夹具。需要 JDK 25 和所选候选与裁判的 Key。默认千问，跑全部 31 条任务各一次，关闭裁判。命令只选中 `AgentEvalIT`，常规验证和集成测试会跳过该评测。
 
 ```sh
 make agent-eval

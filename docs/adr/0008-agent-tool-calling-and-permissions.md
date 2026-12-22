@@ -96,3 +96,4 @@ P3 的风控 Agent（risk-agent）要让模型调用工具：查应收、融资�
 - 首次 POST、重放 POST 和 GET 均返回落库的工具参数（前 4000 字符），`argumentsTruncated` 标记截断。全文参数哈希进入摘要并保留在库里。工具结果只保留哈希和长度。重放返回库中当前的 `anchorStatus`，其余内容与首次一致。
 - 运行摘要使用版本 1 的固定字段顺序、紧凑 UTF-8 JSON、精确到毫秒的 UTC 时间和小写 SHA-256。后台线程按租约认领到期行，通过 ledger 以 `agent-run:<runId>` 为业务键提交摘要哈希。2xx（含同键同哈希的重复提交）记 `SUBMITTED`，4xx 记 `REJECTED`，暂时故障按 5 秒至 5 分钟指数退避。运行接口在数据库提交后返回，ledger 交由后台处理。
 - 资金方只能读取及核验自己的运行。核验从问题和回答重新算哈希，与存下来的工具哈希一起重建摘要，再将摘要交由 ledger 核验。`intact` 要求重算摘要等于库里的摘要且链上为 `MATCH`。详见 [T304](../tasks/T304.md)。
+- T612 增加第十个只读工具 `compareWithLimit`（纯计算，不访问外部服务），并由代码核对问答来源与硬性规则，见 [ADR-0036](0036-code-decided-agent-checks.md)。

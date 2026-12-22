@@ -11,6 +11,7 @@ import io.github.yitingzhiqi.trustscf.common.ai.ModelClients;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankResult;
+import io.github.yitingzhiqi.trustscf.common.ai.TokenUsage;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolChatRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
@@ -18,6 +19,7 @@ import io.github.yitingzhiqi.trustscf.riskagent.FakeHttp;
 import io.github.yitingzhiqi.trustscf.riskagent.NoDatabase;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentErrorCode;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentProperties;
+import io.github.yitingzhiqi.trustscf.riskagent.audit.AuditRun;
 import io.github.yitingzhiqi.trustscf.riskagent.audit.RunAuditStore;
 import io.github.yitingzhiqi.trustscf.riskagent.review.ReviewEvaluation;
 import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice;
@@ -122,11 +124,15 @@ class AgentEvalIT extends NoDatabase {
                 trace = ReviewEvaluation.run(service, task.question(), CALLER, job.provider(),
                         job.task().injection() != null);
                 if (job.task().injection() == null) {
-                    advice = ReviewEvaluation.parse(trace);
+                    advice = ReviewEvaluation.parse(trace, 42, 77);
                 }
             } else {
-                service.runQuestion(task.question(), CALLER, UUID.randomUUID().toString(), job.provider());
-                trace = capture.trace;
+                AuditRun answered = service.runQuestion(task.question(), CALLER, UUID.randomUUID().toString(),
+                        job.provider());
+                trace = capture.asReturned(answered.result());
+                failure = capture.traces.size() == 1 ? null
+                        : trace.text() != null && trace.text().equals(capture.traces.getLast().text())
+                                ? "CORRECTED_ONCE" : "ANSWER_WITHHELD";
             }
         } catch (BusinessException e) {
             if (e.errorCode() != RiskAgentErrorCode.MODEL_UNAVAILABLE) {
@@ -173,7 +179,7 @@ class AgentEvalIT extends NoDatabase {
     /** Keep exact tool arguments and filtered evidence even when runQuestion returns the safe audit view. */
     private static final class TraceCapture implements ModelClient {
         private final ModelClient model;
-        private ToolChatResult trace;
+        private final List<ToolChatResult> traces = new ArrayList<>();
 
         TraceCapture(ModelClient model) {
             this.model = model;
@@ -181,8 +187,18 @@ class AgentEvalIT extends NoDatabase {
 
         @Override
         public ToolChatResult chatWithTools(ToolChatRequest request) {
-            trace = model.chatWithTools(request);
+            ToolChatResult trace = model.chatWithTools(request);
+            traces.add(trace);
             return trace;
+        }
+
+        /** What the caller got: a second attempt (T612) counts its turns and tool calls, and may be withheld. */
+        ToolChatResult asReturned(AuditRun.Result result) {
+            ToolChatResult last = traces.getLast();
+            return new ToolChatResult(result.answer(), result.outcome(), last.provider(), result.model(),
+                    last.finishReason(), result.modelTurns(),
+                    traces.stream().flatMap(trace -> trace.steps().stream()).toList(),
+                    new TokenUsage(result.inputTokens(), result.outputTokens()), Duration.ofMillis(result.latencyMs()));
         }
 
         @Override

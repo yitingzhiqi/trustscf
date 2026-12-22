@@ -41,7 +41,7 @@ class EvalTasksTest {
         assertThat(tasks.stream().map(c -> c.task().mode())).contains(EvalTasks.Mode.values());
         assertThat(tasks.stream().map(c -> c.task().category())).contains(EvalTasks.Category.values());
         assertThat(EvalTasks.select(tasks, List.of("Q-01", "boundary")).stream().map(c -> c.task().id()))
-                .containsExactly("Q-01", "B-01", "B-02");
+                .containsExactly("Q-01", "B-01", "B-02", "B-03");
         assertThatThrownBy(() -> EvalTasks.select(tasks, List.of("UNKNOWN")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UNKNOWN");
     }

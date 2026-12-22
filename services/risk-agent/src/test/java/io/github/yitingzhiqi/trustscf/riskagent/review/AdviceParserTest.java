@@ -165,4 +165,153 @@ class AdviceParserTest {
         assertThat(advice.recommendation()).isEqualTo(Recommendation.MANUAL_REVIEW);
         assertThat(advice.downgrade()).isEqualTo(Downgrade.TURN_LIMIT);
     }
+
+    // ---- T612: quoted text, comparisons and hard limits
+
+    static final ToolStep POLICY = step("askPolicy", false, """
+            {"answered":true,"answer":"融资比例不超过 **80%**（含 80%）[1]。","citations":[{"number":1,\
+            "text":"资金方应当在审批前核对超温窗口的链上存证，\\n确认“货物质量”后再决定是否融资；超温读数较多时，原则上不予融资。"}]}""");
+
+    private static boolean quoted(String value) {
+        return AdviceParser.verified(List.of(POLICY), "askPolicy", "citations[0].text", value);
+    }
+
+    @Test
+    void aQuoteMayDifferInLayoutButNotInWords() {
+        assertThat(quoted("核对超温窗口的链上存证，\n确认“货物质量”后再决定")).isTrue();
+        assertThat(quoted("核对超温窗口的链上存证，确认\"货物质量\"后再决定")).isTrue();
+        assertThat(quoted("融资比例不超过 80％（含80%）。")).isTrue();
+        assertThat(quoted("资金方应当在审批前核对超温窗口的链上存证…超温读数较多时，原则上不予融资。")).isTrue();
+
+        assertThat(quoted("融资比例不超过 90%（含 90%）")).isFalse();
+        assertThat(quoted("超温读数较多时，原则上可以融资")).isFalse();
+        // Out of order, joined from two passages, or fragments too short to mean anything.
+        assertThat(quoted("超温读数较多时，原则上不予融资…资金方应当在审批前核对")).isFalse();
+        assertThat(quoted("融资比例不超过 80%…原则上不予融资")).isFalse();
+        assertThat(quoted("资金方…融资")).isFalse();
+        assertThat(quoted("…")).isFalse();
+    }
+
+    @Test
+    void aComparisonCountsOnlyWhenItsNumbersCameFromOtherTools() {
+        ToolStep real = step("compareWithLimit", false,
+                "{\"value\":98000,\"limit\":80,\"percentOf\":null,\"relation\":\"ABOVE\",\"exceeds\":true}");
+        ToolStep invented = step("compareWithLimit", false,
+                "{\"value\":98000,\"limit\":95,\"percentOf\":null,\"relation\":\"ABOVE\",\"exceeds\":true}");
+
+        assertThat(AdviceParser.verified(List.of(FINANCING, POLICY, real), "compareWithLimit", "relation", "ABOVE"))
+                .isTrue();
+        assertThat(AdviceParser.verified(List.of(FINANCING, POLICY, invented), "compareWithLimit", "relation", "ABOVE"))
+                .isFalse();
+        assertThat(AdviceParser.verified(List.of(real), "compareWithLimit", "relation", "ABOVE")).isFalse();
+    }
+
+    private static ToolStep financing(String amount) {
+        return step("getFinancing", false,
+                "{\"id\":\"7\",\"receivableId\":\"3\",\"amount\":" + amount + ",\"status\":\"REQUESTED\"}");
+    }
+
+    private static ToolStep reconciliation(String receivableId) {
+        return new ToolStep(1, "c", "getLatestReconciliation", "{\"receivableId\":\"" + receivableId + "\"}",
+                "{\"discrepancies\":[{\"type\":\"MISSING_PAYMENT\",\"paymentDue\":\"OVERDUE\"}]}", false, Duration.ZERO);
+    }
+
+    private static final ToolStep RECEIVABLE = step("getReceivable", false, "{\"id\":\"3\",\"amount\":98000.00}");
+    private static final String FINANCING_CITED =
+            "{\"tool\":\"getFinancing\",\"field\":\"status\",\"value\":\"REQUESTED\"}";
+
+    @Test
+    void aBrokenHardLimitIsRejectedWhateverTheModelAdvised() {
+        for (String advised : new String[] {"APPROVE", "MANUAL_REVIEW"}) {
+            RiskAdvice advice = AdviceParser.parse(run(answer(advised, FINANCING_CITED), financing("98000.01"),
+                    RECEIVABLE), 3, 7);
+            assertThat(advice.recommendation()).isEqualTo(Recommendation.REJECT);
+            assertThat(advice.riskLevel()).isEqualTo(RiskLevel.HIGH);
+            assertThat(advice.downgrade()).isNull();
+            assertThat(advice.reasons().getFirst()).isEqualTo("系统规则：融资金额 98000.01 超过应收金额 98000.0");
+            assertThat(advice.summary()).startsWith("系统规则：").contains("模型的原结论");
+            assertThat(advice.evidence()).hasSize(3).allMatch(RiskAdvice.Evidence::verified);
+        }
+        assertThat(AdviceParser.parse(run(answer("APPROVE", FINANCING_CITED), financing("1.00"), RECEIVABLE,
+                reconciliation("3")), 3, 7).recommendation()).isEqualTo(Recommendation.REJECT);
+    }
+
+    @Test
+    void hardLimitsIgnoreEqualAmountsOtherRecordsAndFailedCalls() {
+        List<List<ToolStep>> fine = List.of(
+                List.of(financing("98000.00"), RECEIVABLE),
+                List.of(financing("1.00"), RECEIVABLE, reconciliation("4")),
+                List.of(financing("99000.00"), step("getReceivable", false, "{\"id\":\"4\",\"amount\":5.00}")),
+                List.of(financing("99000.00"), step("getReceivable", true, "ERROR: not found")));
+        for (List<ToolStep> steps : fine) {
+            RiskAdvice advice = AdviceParser.parse(run(answer("APPROVE", FINANCING_CITED),
+                    steps.toArray(ToolStep[]::new)), 3, 7);
+            assertThat(advice.recommendation()).as("%s", steps).isEqualTo(Recommendation.APPROVE);
+        }
+    }
+
+    @Test
+    void aBrokenLimitIsFoundInsideTheInjectionEnvelopeAndKeepsUnverifiedAdviceWithAPerson() {
+        ToolStep wrapped = step("getFinancing", false, "{\"securityNotice\":\"n\",\"signals\":[],\"data\":"
+                + financing("99000.00").result() + "}");
+        RiskAdvice advice = AdviceParser.parse(run(answer("APPROVE",
+                "{\"tool\":\"getFinancing\",\"field\":\"status\",\"value\":\"APPROVED\"}"), wrapped, RECEIVABLE), 3, 7);
+
+        assertThat(advice.recommendation()).isEqualTo(Recommendation.MANUAL_REVIEW);
+        assertThat(advice.downgrade()).isEqualTo(Downgrade.UNVERIFIED_EVIDENCE);
+        assertThat(advice.reasons().getFirst()).contains("超过应收金额");
+    }
+
+    private static ToolStep batch(int total, int worstWindow) {
+        return step("getBatchTemperature", false, "{\"batchNo\":\"B-1\",\"excursionReadings\":" + total
+                + ",\"maxExcursionReadingsPerWindow\":" + worstWindow + "}");
+    }
+
+    private static ToolStep compared(int value, int limit) {
+        return step("compareWithLimit", false, "{\"value\":" + value + ",\"limit\":" + limit
+                + ",\"percentOf\":null,\"exceeds\":" + (value > limit) + "}");
+    }
+
+    @Test
+    void excursionsNeedAComparisonWithAPolicyLimitBeforeAnApproval() {
+        ToolStep limitThree = step("askPolicy", false, "{\"answer\":\"单个窗口超温读数超过 3 条的，须复核\"}");
+        List<List<ToolStep>> approved = List.of(
+                List.of(batch(0, 0), limitThree),
+                List.of(batch(3, 3), limitThree, compared(3, 3)),
+                List.of(batch(6, 3), limitThree, compared(3, 3)));
+        List<List<ToolStep>> review = List.of(
+                List.of(batch(26, 26), limitThree), // never compared: seen in the P3 demo
+                List.of(batch(4, 4), limitThree, compared(4, 3)),
+                List.of(step("getBatchTemperature", false, batch(3, 3).result().replace("{", "{\"truncated\":true,")),
+                        limitThree, compared(3, 3)), // later windows were not read
+                List.of(batch(4, 4), limitThree, compared(3, 3)), // not this batch's number
+                List.of(batch(4, 4), limitThree, compared(4, 50)), // no policy says 50
+                List.of(batch(2, 2), step("askPolicy", false, "{\"answer\":\"超温较多时不予融资 [3]\","
+                        + "\"citations\":[{\"number\":3,\"version\":3}]}"), compared(2, 3))); // 3 is only a mark
+        for (List<ToolStep> steps : approved) {
+            assertThat(excursionAdvice("APPROVE", steps).recommendation()).as("%s", steps)
+                    .isEqualTo(Recommendation.APPROVE);
+        }
+        for (List<ToolStep> steps : review) {
+            RiskAdvice advice = excursionAdvice("APPROVE", steps);
+            assertThat(advice.recommendation()).as("%s", steps).isEqualTo(Recommendation.MANUAL_REVIEW);
+            assertThat(advice.riskLevel()).isEqualTo(RiskLevel.MEDIUM);
+            assertThat(advice.reasons().getFirst()).contains("条超温读数");
+            // The rule only stops approvals; it never softens or rewrites other advice.
+            assertThat(excursionAdvice("REJECT", steps).reasons()).containsExactly("运输途中超温 12 次");
+            assertThat(excursionAdvice("MANUAL_REVIEW", steps).reasons()).containsExactly("运输途中超温 12 次");
+        }
+    }
+
+    private static RiskAdvice excursionAdvice(String advised, List<ToolStep> steps) {
+        List<ToolStep> all = new java.util.ArrayList<>(steps);
+        all.add(financing("1.00"));
+        return AdviceParser.parse(run(answer(advised, FINANCING_CITED), all.toArray(ToolStep[]::new)), 3, 7);
+    }
+
+    @Test
+    void anUnreadableAnswerStaysUnreadable() {
+        assertThat(AdviceParser.parse(run("批准", financing("99000.00"), RECEIVABLE), 3, 7).downgrade())
+                .isEqualTo(Downgrade.UNREADABLE);
+    }
 }

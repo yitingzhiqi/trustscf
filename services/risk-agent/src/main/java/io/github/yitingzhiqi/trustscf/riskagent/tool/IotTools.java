@@ -48,13 +48,17 @@ public class IotTools implements RiskTool {
 
     /**
      * @param truncated           more windows exist than were read; the figures cover the first {@code windowCount}
+     * @param maxExcursionReadingsPerWindow the worst of all windows, listed or not: what a per-window policy limit
+     *                            applies to (T612)
      * @param excursionWindows    the first {@value #MAX_LISTED} windows with excursions
      * @param anchorStatusCounts  windows by the flink job's anchoring outcome (SUCCEEDED, PENDING, DEAD, ...)
+     * @param beforeApproval      what is still to be checked when there are excursions; {@code null} without any
      */
     public record BatchTemperature(String batchNo, String coldChainRange, int windowCount, boolean truncated,
             String firstWindowStart, String lastWindowEnd, long readings, int maxDeviceCount, double temperatureMin,
             double temperatureMax, double temperatureAvg, long excursionReadings, int excursionWindowCount,
-            List<ExcursionWindow> excursionWindows, Map<String, Integer> anchorStatusCounts) {
+            long maxExcursionReadingsPerWindow, List<ExcursionWindow> excursionWindows,
+            Map<String, Integer> anchorStatusCounts, String beforeApproval) {
     }
 
     /** @param status MATCH, MISMATCH (data differs from the chain) or NOT_ANCHORED */
@@ -73,6 +77,10 @@ public class IotTools implements RiskTool {
     static final String SCOPE = "MATCH 表示时序库里该窗口的 Merkle Root 与链上存证一致；它不重算对象存储里的原始读数，"
             + "原始文件是否被改需运行 make iot-batch-verify。";
 
+    /** Next to the numbers, where the model reads it when it matters; the advice parser enforces it. */
+    static final String BEFORE_APPROVAL = "有超温读数：先用 askPolicy 查制度允许每个窗口几条，再用 compareWithLimit 比较"
+            + " maxExcursionReadingsPerWindow 与这个上限；没有比较过的，系统不接受批准建议。";
+
     @Tool(name = "getBatchTemperature", description = "按发货批次号查询冷链温度汇总（每 10 分钟一个窗口）：窗口数、"
             + "读数条数、设备数、最低/最高/平均温度、超出 2-8°C 的读数条数与窗口（列出前 20 个）、各窗口存证状态计数。"
             + "批次号可从订单的 batchNo 得到。")
@@ -85,6 +93,7 @@ public class IotTools implements RiskTool {
 
         long readings = 0;
         long excursions = 0;
+        long worstWindow = 0;
         int maxDevices = 0;
         double min = Double.POSITIVE_INFINITY;
         double max = Double.NEGATIVE_INFINITY;
@@ -95,6 +104,7 @@ public class IotTools implements RiskTool {
         for (Window w : ws) {
             readings += w.readings();
             excursions += w.excursionReadings();
+            worstWindow = Math.max(worstWindow, w.excursionReadings());
             maxDevices = Math.max(maxDevices, w.deviceCount());
             min = Math.min(min, w.temperatureMin());
             max = Math.max(max, w.temperatureMax());
@@ -111,7 +121,7 @@ public class IotTools implements RiskTool {
         double avg = readings == 0 ? 0 : round(weightedSum / readings);
         return new BatchTemperature(batch, COLD_CHAIN_RANGE, ws.size(), read.truncated(), iso(ws.getFirst().windowStart()),
                 iso(ws.getLast().windowEnd()), readings, maxDevices, min, max, avg, excursions, excursionWindows,
-                List.copyOf(listed), statuses);
+                worstWindow, List.copyOf(listed), statuses, excursions == 0 ? null : BEFORE_APPROVAL);
     }
 
     @Tool(name = "verifyBatchAnchors", description = "核验一个发货批次的温度数据是否与区块链存证一致：逐个窗口把时序库里"
