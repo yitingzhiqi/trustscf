@@ -74,8 +74,63 @@ public final class Report {
         return useJudge ? r.judgeCorrect() : Boolean.valueOf(r.ruleCorrect());
     }
 
-    /** Headline numbers, also written to {@code summary.json}. */
+    /**
+     * Headline numbers, also written to {@code summary.json}. The hard set (T610) is under {@code hard}, so the other
+     * numbers stay comparable with the runs before it existed.
+     */
     public static Map<String, Object> summary(List<QuestionResult> results, boolean judged) {
+        Map<String, Object> s = summarise(filter(results, r -> !r.category().hard()), judged);
+        List<QuestionResult> hard = filter(results, r -> r.category().hard());
+        if (!hard.isEmpty()) {
+            s.put("hard", hardSummary(hard, judged));
+        }
+        return s;
+    }
+
+    /**
+     * Retrieval of a hard question counts only when all of its evidence is found: {@code allEvidence@k} is the share
+     * of questions with every statement within the first k hits, {@code evidenceRecall@k} the share of statements.
+     */
+    private static Map<String, Object> hardSummary(List<QuestionResult> hard, boolean judged) {
+        Map<String, Object> s = new LinkedHashMap<>();
+        List<QuestionResult> answerable = filter(hard, QuestionResult::answerable);
+        List<QuestionResult> none = filter(hard, r -> !r.answerable());
+        // Without the evidence's chunks (lookup failed, or the search did) a rank is unknown, not a miss.
+        List<QuestionResult> measured = filter(answerable, r -> !r.evidenceRanks().isEmpty());
+        List<Integer> evidence = measured.stream().flatMap(r -> r.evidenceRanks().stream()).toList();
+        s.put("questions", hard.size());
+        s.put("errors", count(hard, r -> r.error() != null));
+        s.put("retrievalUnmeasured", answerable.size() - measured.size());
+        for (int k : new int[] {1, 3, 5, 8, 20}) {
+            s.put("evidenceRecall@" + k, ratio((int) evidence.stream().filter(r -> r > 0 && r <= k).count(),
+                    evidence.size()));
+            s.put("allEvidence@" + k, ratio(count(measured, r -> within(r.goldRank(), k)), measured.size()));
+        }
+        for (int k : new int[] {5, 10, 30}) {
+            s.put("vectorRoute@" + k, ratio(count(measured, r -> within(r.goldVectorRank(), k)), measured.size()));
+            s.put("keywordRoute@" + k, ratio(count(measured, r -> within(r.goldKeywordRank(), k)),
+                    measured.size()));
+            s.put("fused@" + k, ratio(count(measured, r -> within(r.goldFusedRank(), k)), measured.size()));
+        }
+        s.put("answerableAnswered", ratio(count(answerable, QuestionResult::answered), answerable.size()));
+        s.put("answerableRuleCorrect", ratio(count(answerable, QuestionResult::ruleCorrect), answerable.size()));
+        s.put("nearMissRefused", ratio(count(none, r -> !r.answered() && r.error() == null), none.size()));
+        if (judged) {
+            s.put("answerableJudgeCorrect", ratio(count(answerable, r -> Boolean.TRUE.equals(r.judgeCorrect())),
+                    answerable.size()));
+            List<QuestionResult> supported = filter(answerable, r -> r.judge() != null
+                    && r.judge().answerSupported() != null);
+            s.put("answerSupported", ratio(count(supported, r -> r.judge().answerSupported()), supported.size()));
+            s.put("judgeFailures", count(hard, r -> r.error() == null && r.judgeCorrect() == null));
+        }
+        return s;
+    }
+
+    private static boolean within(Integer rank, int k) {
+        return rank != null && rank <= k;
+    }
+
+    private static Map<String, Object> summarise(List<QuestionResult> results, boolean judged) {
         Map<String, Object> s = new LinkedHashMap<>();
         List<QuestionResult> single = filter(results,
                 r -> r.category() == Category.FACT || r.category() == Category.REVISION);
@@ -165,7 +220,13 @@ public final class Report {
         b.append("# RAG 评测结果\n\n").append(header).append("\n\n");
         b.append("## 概览\n\n| 指标 | 值 |\n|---|---|\n");
         for (Map.Entry<String, Object> e : s.entrySet()) {
-            b.append("| ").append(e.getKey()).append(" | ").append(format(e.getValue())).append(" |\n");
+            if (!e.getKey().equals("hard")) {
+                b.append("| ").append(e.getKey()).append(" | ").append(format(e.getValue())).append(" |\n");
+            }
+        }
+        if (s.get("hard") instanceof Map<?, ?> hard) {
+            b.append("\n## 难题集\n\n检索按“答案需要的全部依据都找到”计；上面的概览不含难题。\n\n| 指标 | 值 |\n|---|---|\n");
+            hard.forEach((k, v) -> b.append("| ").append(k).append(" | ").append(format(v)).append(" |\n"));
         }
         b.append("\n## 分类别\n\n| 类别 | 题数 | 作答 | 规则判对 | 裁判判对 |\n|---|---|---|---|---|\n");
         for (Category c : Category.values()) {

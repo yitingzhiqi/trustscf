@@ -13,7 +13,7 @@ class ReportTest {
     private static QuestionResult result(String id, Category category, Double score, boolean answered,
             String refusal, boolean ruleCorrect, Boolean judgeCorrect, Integer goldRank) {
         return new QuestionResult(id, category, "q", "e", List.of(), score, score != null, goldRank, goldRank, null,
-                null, null, 10, answered, refusal, answered ? "a [1]" : "refused", List.of(), List.of(), 100, ruleCorrect,
+                null, List.of(), null, 10, answered, refusal, answered ? "a [1]" : "refused", List.of(), List.of(), 100, ruleCorrect,
                 answered && category != Category.UNANSWERABLE ? Boolean.TRUE : null,
                 answered && category != Category.UNANSWERABLE ? 1.0 : null, judgeCorrect, null, null);
     }
@@ -96,7 +96,7 @@ class ReportTest {
     }
 
     private static QuestionResult withJudge(String id, Judge.Verdict verdict) {
-        return new QuestionResult(id, Category.CROSS, "q", "e", List.of(), 0.9, true, null, null, null, null, true, 10,
+        return new QuestionResult(id, Category.CROSS, "q", "e", List.of(), 0.9, true, null, null, null, null, List.of(), true, 10,
                 true, null, "a [1][2]", List.of(), List.of(), 100, true, true, 1.0, verdict.answerCorrect(), verdict, null);
     }
 
@@ -108,5 +108,47 @@ class ReportTest {
 
     private static Report.CalibrationRow row(List<Report.CalibrationRow> rows, double t) {
         return rows.stream().filter(r -> Math.abs(r.threshold() - t) < 1e-9).findFirst().orElseThrow();
+    }
+
+    @Test
+    void hardQuestionsAreReportedApartAndNeedAllTheirEvidence() {
+        List<QuestionResult> rs = new java.util.ArrayList<>(RESULTS);
+        rs.add(hard("m1", Category.MULTI_HOP, List.of(1, 4), true));
+        rs.add(hard("m2", Category.MULTI_HOP, List.of(2, 0), false));
+        rs.add(hard("n1", Category.NEAR_MISS, List.of(), true));
+
+        Map<String, Object> s = Report.summary(rs, false);
+        Map<String, Object> base = Report.summary(RESULTS, false);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> hard = (Map<String, Object>) s.remove("hard");
+
+        assertThat(s).as("the template numbers do not move").isEqualTo(base);
+        assertThat(hard).containsEntry("questions", 3).containsEntry("evidenceRecall@3", 0.5)
+                .containsEntry("allEvidence@3", 0.0).containsEntry("evidenceRecall@5", 0.75)
+                .containsEntry("allEvidence@5", 0.5).containsEntry("answerableRuleCorrect", 0.5)
+                .containsEntry("nearMissRefused", 0.0);
+        assertThat(Report.markdown(Report.summary(rs, false), rs, Report.calibrate(rs, false), "h"))
+                .contains("## 难题集").contains("| allEvidence@5 | 0.500 |").contains("`m2`").doesNotContain("{questions");
+    }
+
+    @Test
+    void aHardQuestionWithoutResolvedEvidenceIsUnmeasuredNotMissed() {
+        List<QuestionResult> rs = List.of(hard("m1", Category.MULTI_HOP, List.of(1, 2), true),
+                hard("broken", Category.MULTI_HOP, List.of(), false));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> hard = (Map<String, Object>) Report.summary(rs, false).get("hard");
+
+        assertThat(hard).containsEntry("retrievalUnmeasured", 1).containsEntry("evidenceRecall@3", 1.0)
+                .containsEntry("allEvidence@3", 1.0).containsEntry("vectorRoute@5", 1.0)
+                .containsEntry("keywordRoute@5", 1.0).containsEntry("fused@5", 1.0)
+                .containsEntry("answerableRuleCorrect", 0.5);
+    }
+
+    private static QuestionResult hard(String id, Category category, List<Integer> ranks, boolean answered) {
+        Integer covered = Evaluator.covered(ranks);
+        return new QuestionResult(id, category, "q", "e", List.of(), 0.8, true, covered, covered, covered, covered,
+                ranks, null, 10, answered, answered ? null : "MODEL_DECLINED", "a", List.of(), List.of(), 100,
+                answered == category.answerable(), null, null, null, null, null);
     }
 }

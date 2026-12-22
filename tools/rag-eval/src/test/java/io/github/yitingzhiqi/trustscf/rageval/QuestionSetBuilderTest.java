@@ -154,4 +154,42 @@ class QuestionSetBuilderTest {
     private static EvalQuestion byId(List<EvalQuestion> set, String id) {
         return set.stream().filter(q -> q.id().equals(id)).findFirst().orElseThrow(() -> new AssertionError(id));
     }
+
+    @Test
+    void hardQuestionsBindToTheLatestVersionsOfTheDefaultData() throws IOException {
+        List<EvalQuestion> hard = QuestionSetBuilder.hard(defaultManifest(), QuestionSetBuilder.defaultHard());
+
+        Map<Category, Long> perCategory = hard.stream()
+                .collect(Collectors.groupingBy(EvalQuestion::category, Collectors.counting()));
+        assertThat(perCategory).containsOnly(Map.entry(Category.COLLOQUIAL, 9L), Map.entry(Category.MULTI_HOP, 9L),
+                Map.entry(Category.COMPARE, 7L), Map.entry(Category.NEAR_MISS, 5L));
+        assertThat(hard).extracting(EvalQuestion::id).doesNotHaveDuplicates();
+        for (EvalQuestion q : hard) {
+            assertThat(q.category().hard()).isTrue();
+            if (!q.answerable()) {
+                assertThat(q.evidence()).as(q.id()).isEmpty();
+                continue;
+            }
+            // The reference must pass its own rule, or a right answer could never score.
+            assertThat(AnswerMatcher.matches(q.expectedAnswer(), q.matchers())).as(q.id()).isTrue();
+            assertThat(q.evidence()).as(q.id()).hasSizeGreaterThanOrEqualTo(q.category() == Category.COLLOQUIAL ? 1 : 2);
+            // Everyday wording: no question repeats the label of the fact it asks about.
+            if (q.category() == Category.COLLOQUIAL) {
+                String label = q.evidence().getFirst().text().split("：")[0];
+                assertThat(q.question()).as(q.id()).doesNotContain(label);
+            }
+        }
+        assertThat(byId(hard, "compare:unit-price-after-revision").expectedDocs())
+                .containsExactly(new DocRef("contract-purchase-0001", 2), new DocRef("contract-purchase-0002", 1));
+    }
+
+    @Test
+    void hardQuestionsAreLeftOutWhenTheDataIsNotTheirs() throws IOException {
+        String json = JSON.writeValueAsString(defaultManifest());
+
+        assertThat(QuestionSetBuilder.hard(JSON.readTree(json.replace("210 天", "180 天")),
+                QuestionSetBuilder.defaultHard())).isEmpty();
+        assertThat(QuestionSetBuilder.hard(JSON.readTree(json.replace("policy-financing-0001", "policy-financing-0009")),
+                QuestionSetBuilder.defaultHard())).isEmpty();
+    }
 }

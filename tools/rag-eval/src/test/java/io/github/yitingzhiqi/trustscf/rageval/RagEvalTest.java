@@ -50,7 +50,8 @@ class RagEvalTest {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/api/knowledge/search", ex -> {
             String q = body(ex).path("query").asString();
-            ObjectNode hit = JSON.createObjectNode().put("rank", 1).put("docId", "policy-cold-chain-0001")
+            ObjectNode hit = JSON.createObjectNode().put("rank", 1).put("chunkId", "policy-cold-chain-0001:v1:4")
+                    .put("docId", "policy-cold-chain-0001")
                     .put("version", 1).put("text", "- 温度记录保存期限：4 年").put("vectorRank", 2)
                     .put("keywordRank", 1).put("rerankScore", q.contains("温度记录") ? 0.9 : 0.1);
             // A second gold passage further down whose vector rank is better: route ranks take the best of all.
@@ -216,5 +217,39 @@ class RagEvalTest {
         assertThatThrownBy(() -> RagEval.run(EvalConfig.parse(new String[] {"--manifest",
                 dir.resolve("missing.json").toString()}), knowledge(), null, quiet))
                 .hasMessageContaining("manifest not found");
+    }
+
+    @Test
+    void theHardSetAloneNeedsTheDefaultData() {
+        var quiet = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> RagEval.run(config("--set", "hard"), knowledge(), null, quiet))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("seed 42");
+    }
+
+    @Test
+    void aHardQuestionIsFoundOnlyWhenAllItsEvidenceIs() {
+        var doc = new EvalQuestion.DocRef("policy-cold-chain-0001", 1);
+        var found = new EvalQuestion.Evidence(doc, "温度记录保存期限：4 年");
+        var elsewhere = new EvalQuestion.Evidence(doc, "无关");
+        var wrong = new EvalQuestion.Evidence(doc, "没有这句话");
+        Evaluator evaluator = new Evaluator(knowledge(), null, 20);
+
+        QuestionResult one = evaluator.evaluate(hard(found));
+        assertThat(one.goldRank()).isEqualTo(one.evidenceRanks().getFirst()).isPositive();
+        assertThat(one.goldVectorRank()).isEqualTo(3);
+        assertThat(one.goldFusedRank()).as("stale hits are not counted").isEqualTo(2);
+        assertThat(one.ruleCorrect()).isTrue();
+
+        QuestionResult half = evaluator.evaluate(hard(found, elsewhere));
+        assertThat(half.goldRank()).isNull();
+        assertThat(half.evidenceRanks()).hasSize(2).contains(0);
+
+        assertThat(evaluator.evaluate(hard(found, wrong)).error()).isEqualTo("evidence not in the document");
+    }
+
+    private static EvalQuestion hard(EvalQuestion.Evidence... evidence) {
+        return new EvalQuestion("h", Category.MULTI_HOP, "温度记录留几年？", "4 年", List.of("4年"),
+                List.of(evidence[0].doc()), List.of(evidence));
     }
 }
