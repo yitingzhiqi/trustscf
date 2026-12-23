@@ -2,7 +2,7 @@
   "openapi" : "3.1.0",
   "info" : {
     "title" : "LLM Gateway: one entry to all model vendors",
-    "description" : "OpenAI-compatible endpoints in front of Qwen, DeepSeek and OpenAI, with fallback, circuit breaking,\nper-caller limits, exact-match cache, redaction of personal data and billing.\n\n`/v1` is internal: other services call it, browsers and gateway-edge do not. Only the operator\nreports under `/api/llm-gateway/ops` go through gateway-edge. Streaming is not supported.\nA vendor error that ends the request keeps the vendor's status and body.",
+    "description" : "OpenAI-compatible endpoints in front of Qwen, DeepSeek and OpenAI, with fallback, circuit breaking,\nper-caller limits, response cache, redaction of personal data and billing.\n\n`/v1` is internal: other services call it, browsers and gateway-edge do not. Only the operator\nreports under `/api/llm-gateway/ops` go through gateway-edge. Streaming is not supported.\nA vendor error that ends the request keeps the vendor's status and body.",
     "version" : "0.1.0"
   },
   "servers" : [ {
@@ -27,7 +27,7 @@
       "get" : {
         "tags" : [ "Operations" ],
         "summary" : "Get cache results per caller and model",
-        "description" : "OPERATOR only. At most 31 days, both ends included. Models are the requested ones, because a request that failed was served by none.",
+        "description" : "OPERATOR only. At most 31 days, both ends included. Models are the requested ones, because a request that failed was served by none. The model calls semantic lookups make are not requests and appear in the usage report only.",
         "operationId" : "getCacheResultsPerCallerAndModel",
         "parameters" : [ {
           "name" : "from",
@@ -52,7 +52,7 @@
         } ],
         "responses" : {
           "200" : {
-            "description" : "Requests by what the exact-match cache did with them",
+            "description" : "Requests by what the cache did with them",
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -220,7 +220,7 @@
             "description" : "The completion, as the vendor sent it",
             "headers" : {
               "X-Gateway-Cache" : {
-                "description" : "hit, miss, skip, bypass, disabled or unavailable",
+                "description" : "hit, semantic_hit (an answer to the same question in other words), miss, skip, bypass, disabled or unavailable",
                 "style" : "simple",
                 "schema" : {
                   "type" : "string"
@@ -724,7 +724,13 @@
           },
           "hits" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "description" : "Answered from the cache, semantic hits included"
+          },
+          "semanticHits" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Hits on the same question in other words"
           },
           "misses" : {
             "type" : "integer",

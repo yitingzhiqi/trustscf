@@ -13,7 +13,7 @@ class OpenApiDocsTest {
                 .title("LLM Gateway: one entry to all model vendors")
                 .description("""
                         OpenAI-compatible endpoints in front of Qwen, DeepSeek and OpenAI, with fallback, circuit breaking,
-                        per-caller limits, exact-match cache, redaction of personal data and billing.
+                        per-caller limits, response cache, redaction of personal data and billing.
                         
                         `/v1` is internal: other services call it, browsers and gateway-edge do not. Only the operator
                         reports under `/api/llm-gateway/ops` go through gateway-edge. Streaming is not supported.

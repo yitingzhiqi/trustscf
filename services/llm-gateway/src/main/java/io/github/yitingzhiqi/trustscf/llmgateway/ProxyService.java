@@ -50,6 +50,7 @@ final class ProxyService {
     private final UpstreamMetrics metrics;
     private final Tracer tracer;
     private final String retryAfter;
+    private final String breakerPrefix;
 
     @Autowired(required = false)
     ProxyService(GatewayProperties properties) {
@@ -63,6 +64,22 @@ final class ProxyService {
 
     @Autowired(required = false)
     ProxyService(GatewayProperties properties, MeterRegistry meters, Tracer tracer) {
+        this(properties, meters, tracer, "");
+    }
+
+    /**
+     * For the model calls of the {@link SemanticCache}: one attempt each, a short timeout, and circuit breakers of its
+     * own, so that giving up early here never cuts callers off from the vendor.
+     */
+    static ProxyService forSemanticCache(GatewayProperties p, Duration timeout, MeterRegistry meters, Tracer tracer) {
+        var limited = new GatewayProperties(min(p.connectTimeout(), timeout), timeout, p.maxRequestBody(),
+                p.maxResponseBody(), p.qwen(), p.deepseek(), p.openai(), false, List.of(), p.circuitBreaker(),
+                p.keyDirectory(), p.rerank());
+        return new ProxyService(limited, meters == null ? new SimpleMeterRegistry() : meters, tracer, "semantic-cache:");
+    }
+
+    private ProxyService(GatewayProperties properties, MeterRegistry meters, Tracer tracer, String breakerPrefix) {
+        this.breakerPrefix = breakerPrefix;
         this.properties = properties;
         this.keys = new ProviderKeys(properties);
         this.tracer = tracer;
@@ -269,7 +286,7 @@ final class ProxyService {
         String called = upstreamEndpoint(endpoint, target);
         boolean scoreByChat = !called.equals(endpoint);
         String endpointName = ChatRoutes.CHAT.equals(called) ? "chat" : called.substring(1);
-        CircuitBreaker breaker = breakers.circuitBreaker(target.provider() + ":" + endpointName);
+        CircuitBreaker breaker = breakers.circuitBreaker(breakerPrefix + target.provider() + ":" + endpointName);
         if (!breaker.tryAcquirePermission()) {
             var error = new GatewayError(503, "server_error", "circuit_open", "Upstream circuit is open", retryAfter);
             return new Attempt(target, null, error, error.code(), false);

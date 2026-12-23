@@ -175,7 +175,8 @@ class LlmGatewayBillingMysqlIT {
     /** The admin page's two reports (T621) over the same rows, plus one row per cache outcome. */
     private void operatorReports(HttpClient client) throws Exception {
         var target = ModelTarget.parse("qwen/test");
-        for (String cache : new String[]{"too_large", "skip", "bypass", "unavailable", "disabled"}) {
+        for (String cache : new String[]{"too_large", "skip", "bypass", "unavailable", "disabled",
+            "semantic_hit", "semantic_check"}) {
             store.insert(new UsageRecord(UUID.randomUUID().toString(), DATE.atStartOfDay(), DATE, "knowledge", "chat",
                     target, target, 200, cache, 1, new UsageRecord.Tokens(7L, 0L, 7L), false, "CNY", BigDecimal.ONE,
                     BigDecimal.ONE, BigDecimal.ZERO, null, false, 2));
@@ -190,13 +191,14 @@ class LlmGatewayBillingMysqlIT {
         var knowledge = items.valueStream().filter(i -> i.path("callerId").stringValue().equals("knowledge"))
                 .findFirst().orElseThrow();
         assertThat(knowledge.path("model").stringValue()).isEqualTo("test");
-        assertThat(knowledge.path("requests").longValue()).isEqualTo(7);
-        assertThat(knowledge.path("hits").longValue()).isEqualTo(1);
+        assertThat(knowledge.path("requests").longValue()).isEqualTo(8); // semantic_check is not a request
+        assertThat(knowledge.path("hits").longValue()).isEqualTo(2);
+        assertThat(knowledge.path("semanticHits").longValue()).isEqualTo(1);
         assertThat(knowledge.path("misses").longValue()).isEqualTo(2);
         for (String field : new String[]{"skipped", "bypassed", "unavailable", "disabled"}) {
             assertThat(knowledge.path(field).longValue()).as(field).isEqualTo(1);
         }
-        assertThat(knowledge.path("savedTokens").longValue()).isEqualTo(1200);
+        assertThat(knowledge.path("savedTokens").longValue()).isEqualTo(1207);
         assertThat(operatorGet(client, "cache?from=2026-12-01&to=2026-12-02").path("items").size()).isZero();
     }
 

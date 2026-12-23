@@ -276,6 +276,13 @@ void load()
             :formatter="countCell"
           />
           <el-table-column
+            prop="semanticHits"
+            label="其中换说法"
+            align="right"
+            width="100"
+            :formatter="countCell"
+          />
+          <el-table-column
             prop="misses"
             label="未命中"
             align="right"

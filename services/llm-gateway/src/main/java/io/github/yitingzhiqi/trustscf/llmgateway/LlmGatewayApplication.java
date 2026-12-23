@@ -6,7 +6,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 
 @SpringBootApplication(exclude = DataSourceAutoConfiguration.class)
-@EnableConfigurationProperties({GatewayProperties.class, RateLimitSettings.class, CacheSettings.class, BillingSettings.class})
+@EnableConfigurationProperties({GatewayProperties.class, RateLimitSettings.class, CacheSettings.class,
+    SemanticSettings.class, BillingSettings.class})
 public class LlmGatewayApplication {
 
     public static void main(String[] args) {

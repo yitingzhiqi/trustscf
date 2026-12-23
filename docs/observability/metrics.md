@@ -35,7 +35,7 @@ HTTP 5xx 错误率阈值 1%，p99 阈值 2 秒，沿用 [T501](https://github.co
 
 ## 网关上游
 
-固定 endpoint 值包括 `chat`、`embeddings`、`rerank`、`responses`。尝试计数使用以下值。计时直方图按 `provider,endpoint` 记录尝试耗时，含熔断短路。熔断状态从现有 registry 读取，`breaker` 标签使用现有熔断器名称，0 表示关闭，1 表示打开，2 表示半开。
+固定 endpoint 值包括 `chat`、`embeddings`、`rerank`、`responses`。尝试计数使用以下值。计时直方图按 `provider,endpoint` 记录尝试耗时，含熔断短路。熔断状态从现有 registry 读取，`breaker` 标签使用现有熔断器名称，语义缓存自己的模型调用用带 `semantic-cache:` 前缀的独立熔断器（ADR-0049），0 表示关闭，1 表示打开，2 表示半开。
 
 | `outcome` | 来源 |
 |---|---|

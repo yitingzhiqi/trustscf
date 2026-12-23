@@ -37,7 +37,7 @@ class OperationsControllerTest {
 
         @Override
         public List<OperationsController.CacheItem> summarizeCache(LocalDate from, LocalDate to) {
-            return List.of(new OperationsController.CacheItem("knowledge", "chat", "qwen", "qwen-plus", 10, 3, 2, 1,
+            return List.of(new OperationsController.CacheItem("knowledge", "chat", "qwen", "qwen-plus", 10, 3, 1, 2, 1,
                     1, 2, 1, BigInteger.valueOf(900)));
         }
     };
@@ -90,6 +90,7 @@ class OperationsControllerTest {
         mvc.perform(as("ops-001", "OPERATOR", "cache" + RANGE)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.from").value("2026-12-01"))
                 .andExpect(jsonPath("$.items[0].hits").value(3))
+                .andExpect(jsonPath("$.items[0].semanticHits").value(1))
                 .andExpect(jsonPath("$.items[0].misses").value(2))
                 .andExpect(jsonPath("$.items[0].savedTokens").value(900));
     }
