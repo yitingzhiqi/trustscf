@@ -162,6 +162,32 @@ class PromptRedactorTest {
         assertThat(first.body().at("/messages/2/content").stringValue()).isEqualTo("[PHONE_1]");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "4000 0000 0000 0002 / 4000000000000002 / 4000-0000-0000-0002,"
+                + "[BANK_CARD_1] / [BANK_CARD_1_FORMAT_2] / [BANK_CARD_1_FORMAT_3]",
+        "13900000001 +86 139-0000-0001 13900000002,[PHONE_1] [PHONE_1_FORMAT_2] [PHONE_2]",
+        "99000020000229001X 990000 20000229 001x,[ID_CARD_1] [ID_CARD_1_FORMAT_2]",
+        "91990000MA00TEXT06 91990000ma00text06,[CREDIT_CODE_1] [CREDIT_CODE_1_FORMAT_2]",
+        "fixture@example.test Fixture@Example.test,[EMAIL_1] [EMAIL_1_FORMAT_2]",
+        "13900000001 139 0000 0001 [PHONE_1_FORMAT_2],[PHONE_1] [PHONE_1_FORMAT_3] [PHONE_1_FORMAT_2]"
+    })
+    void marksOtherSpellingsOfTheSameIdentifier(String input, String expected) {
+        assertThat(redactContent(input)).isEqualTo(expected);
+    }
+
+    @Test
+    void restoresEverySpellingAsWritten() {
+        ObjectNode body = FakeUpstream.JSON.createObjectNode();
+        body.putArray("messages").addObject().put("content", PHONE + " 139 0000 0001");
+        byte[] restored = redactor.redact(ChatRoutes.CHAT, body).restore(FakeUpstream.JSON.writeValueAsBytes(
+                FakeUpstream.JSON.readTree("""
+                        {"choices":[{"message":{"content":"[PHONE_1_FORMAT_2]=[PHONE_1] [PHONE_1_FORMAT_3]"}}]}
+                        """)));
+        assertThat(FakeUpstream.JSON.readTree(restored).at("/choices/0/message/content").stringValue())
+                .isEqualTo("139 0000 0001=" + PHONE + " [PHONE_1_FORMAT_3]");
+    }
+
     @Test
     void reservesLiteralsThroughoutTheRequestAndRestoresOnlyIssuedTokens() {
         var body = (ObjectNode) FakeUpstream.JSON.readTree("""

@@ -45,6 +45,19 @@ enum PiiRules {
         return validator.test(value);
     }
 
+    /** The same for every spelling of one identifier: separators, letter case and a country prefix do not count. */
+    String canonical(String value) {
+        return switch (this) {
+            case ID_CARD, CREDIT_CODE -> compact(value).toUpperCase(Locale.ROOT);
+            case BANK_CARD -> compact(value);
+            case PHONE -> {
+                String digits = compact(value);
+                yield digits.substring(digits.length() - 11);
+            }
+            case EMAIL -> value.toLowerCase(Locale.ROOT);
+        };
+    }
+
     /**
      * Prompts often carry serialized JSON, where a line break is the two characters {@code \n}. A match may
      * follow such an escape but must not start inside it, or the replacement would leave an invalid escape. The first character is
