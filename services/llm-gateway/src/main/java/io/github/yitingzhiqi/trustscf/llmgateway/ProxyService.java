@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.ObjIntConsumer;
+import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +28,8 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -40,6 +43,7 @@ final class ProxyService {
     private final ProviderKeys keys;
     private final HttpClient transport;
     private final RestClient client;
+    private final RestClient rerankClient;
     private final int responseLimit;
     private final ChatRoutes routes;
     private final CircuitBreakerRegistry breakers;
@@ -96,9 +100,20 @@ final class ProxyService {
         this.responseLimit = (int) maxResponseBytes;
         // HttpURLConnection's streaming mode loses the response body on HTTP 401.
         this.transport = HttpClient.newBuilder().connectTimeout(properties.connectTimeout()).build();
+        this.client = client(properties.readTimeout());
+        // Cutting the first attempt short only makes sense when ChatRoutes has a second one to offer.
+        this.rerankClient = !properties.routesEnabled() || properties.rerank().fallback() == null ? client
+                : client(min(properties.rerank().primaryTimeout(), properties.readTimeout()));
+    }
+
+    private RestClient client(Duration readTimeout) {
         var factory = new JdkClientHttpRequestFactory(transport);
-        factory.setReadTimeout(properties.readTimeout());
-        this.client = RestClient.builder().requestFactory(factory).build();
+        factory.setReadTimeout(readTimeout);
+        return RestClient.builder().requestFactory(factory).build();
+    }
+
+    private static Duration min(Duration a, Duration b) {
+        return a.compareTo(b) < 0 ? a : b;
     }
 
     @PreDestroy
@@ -107,7 +122,7 @@ final class ProxyService {
     }
 
     Result route(String endpoint, String caller, ModelTarget requested, ObjectNode body, JsonMapper json) {
-        return route(endpoint, caller, requested, body, json, null, (target, attempts) -> { });
+        return route(endpoint, caller, requested, body, json, null, (target, attempts) -> { }, UnaryOperator.identity());
     }
 
     /**
@@ -115,9 +130,10 @@ final class ProxyService {
      * holds the completion they add up to. Once the first chunk is out there is no falling back.
      *
      * @param answering called with the target and the attempts so far, right before the first chunk goes out
+     * @param redaction applied to the chat request a rerank fallback sends, like to any other chat request
      */
     Result route(String endpoint, String caller, ModelTarget requested, ObjectNode body, JsonMapper json,
-            ChatStream stream, ObjIntConsumer<ModelTarget> answering) {
+            ChatStream stream, ObjIntConsumer<ModelTarget> answering, UnaryOperator<ObjectNode> redaction) {
         var targets = routes.targets(endpoint, caller, requested).iterator();
         var reasons = new ArrayList<String>();
         Attempt lastSent = null;
@@ -132,7 +148,7 @@ final class ProxyService {
                 int attempt = attempts + 1;
                 stream.beforeStart(() -> answering.accept(candidate, attempt));
             }
-            Attempt current = traced(endpoint, target, requested, body, json, stream);
+            Attempt current = traced(endpoint, target, requested, body, json, stream, redaction);
             long elapsed = System.nanoTime() - started;
             boolean mayFallBack = current.fallbackReason() != null && (stream == null || !stream.started());
             ModelTarget fallback = mayFallBack && targets.hasNext() ? targets.next() : null;
@@ -164,13 +180,19 @@ final class ProxyService {
 
     /** The bounded name metrics, logs and spans use for the vendor API of this attempt. */
     private String endpointName(String endpoint, ModelTarget target) {
-        return switch (endpoint) {
+        return switch (upstreamEndpoint(endpoint, target)) {
             case ChatRoutes.CHAT -> target.provider().equals("openai")
                     && GatewayProperties.RESPONSES.equals(properties.openai().chatApi()) ? "responses" : "chat";
-            case "/embeddings" -> "embeddings";
-            case "/reranks" -> "rerank";
+            case ChatRoutes.EMBEDDINGS -> "embeddings";
+            case ChatRoutes.RERANK -> "rerank";
             default -> "other";
         };
+    }
+
+    /** Only Qwen has a rerank API; any other target of a rerank request is a chat model that scores instead. */
+    private static String upstreamEndpoint(String endpoint, ModelTarget target) {
+        return ChatRoutes.RERANK.equals(endpoint) && !target.provider().equals(ModelTarget.QWEN)
+                ? ChatRoutes.CHAT : endpoint;
     }
 
     private void recordAttempt(String caller, String endpoint, Attempt attempt, ModelTarget fallback,
@@ -201,14 +223,14 @@ final class ProxyService {
      * {@code traceparent}; prompts and answers never go into a span (ADR-0038).
      */
     private Attempt traced(String endpoint, ModelTarget target, ModelTarget requested, ObjectNode body,
-            JsonMapper json, ChatStream stream) {
+            JsonMapper json, ChatStream stream, UnaryOperator<ObjectNode> redaction) {
         Span span = tracer.spanBuilder().name("upstream " + target.provider()).kind(Span.Kind.CLIENT)
                 .tag("gen_ai.provider.name", target.provider())
                 .tag("gen_ai.request.model", target.model())
                 .tag("llm.gateway.endpoint", endpointName(endpoint, target))
                 .start();
         try {
-            Attempt attempt = attempt(endpoint, target, requested, body, json, stream);
+            Attempt attempt = attempt(endpoint, target, requested, body, json, stream, redaction);
             span.tag("llm.gateway.outcome", attempt.sent() || isCircuitOpen(attempt)
                     ? UpstreamMetrics.Outcome.of(attempt).tag() : attempt.error().code());
             if (attempt.reply() != null) {
@@ -231,7 +253,7 @@ final class ProxyService {
     }
 
     private Attempt attempt(String endpoint, ModelTarget target, ModelTarget requested, ObjectNode body,
-            JsonMapper json, ChatStream stream) {
+            JsonMapper json, ChatStream stream, UnaryOperator<ObjectNode> redaction) {
         GatewayProperties.Provider upstream = switch (target.provider()) {
             case ModelTarget.QWEN -> properties.qwen();
             case ModelTarget.DEEPSEEK -> properties.deepseek();
@@ -244,7 +266,9 @@ final class ProxyService {
             var error = new GatewayError(503, "server_error", "provider_unavailable", "Provider key is not configured");
             return new Attempt(target, null, error, error.code(), false);
         }
-        String endpointName = ChatRoutes.CHAT.equals(endpoint) ? "chat" : endpoint.substring(1);
+        String called = upstreamEndpoint(endpoint, target);
+        boolean scoreByChat = !called.equals(endpoint);
+        String endpointName = ChatRoutes.CHAT.equals(called) ? "chat" : called.substring(1);
         CircuitBreaker breaker = breakers.circuitBreaker(target.provider() + ":" + endpointName);
         if (!breaker.tryAcquirePermission()) {
             var error = new GatewayError(503, "server_error", "circuit_open", "Upstream circuit is open", retryAfter);
@@ -252,12 +276,13 @@ final class ProxyService {
         }
 
         long start = System.nanoTime();
-        boolean adapt = ChatRoutes.CHAT.equals(endpoint) && target.provider().equals("openai")
+        boolean adapt = ChatRoutes.CHAT.equals(called) && target.provider().equals("openai")
                 && GatewayProperties.RESPONSES.equals(upstream.chatApi());
         boolean sent = false;
         Attempt result;
         try {
-            ObjectNode rewritten = ChatRoutes.rewrite(body, requested, target);
+            ObjectNode rewritten = scoreByChat ? redaction.apply(ChatReranker.toChatRequest(body, target))
+                    : ChatRoutes.rewrite(body, requested, target);
             if (stream != null) {
                 if (adapt) {
                     // The Responses API has a stream format of its own; its answer is fetched whole (ADR-0046).
@@ -268,12 +293,14 @@ final class ProxyService {
             }
             byte[] request = json.writeValueAsBytes(adapt ? OpenAiResponsesAdapter.toResponsesRequest(rewritten) : rewritten);
             sent = true;
-            Reply reply = forward(upstream, key, adapt ? "/responses" : endpoint, request, stream);
+            Reply reply = forward(upstream, key, adapt ? "/responses" : called, request, stream);
             String reason = null;
             if (reply.status() == 429) {
                 reason = "upstream_429";
             } else if (reply.status() >= 500 && reply.status() < 600) {
                 reason = "upstream_5xx";
+            } else if (inArrears(reply, json)) {
+                reason = "upstream_arrears";
             }
             result = new Attempt(target, reply, null, reason, true);
         } catch (GatewayError error) {
@@ -293,12 +320,13 @@ final class ProxyService {
             // Ignored results do not fill the window or consume a half-open probe.
             breaker.releasePermission();
         }
-        if (adapt && result.reply() != null && result.reply().status() / 100 == 2) {
+        if ((adapt || scoreByChat) && result.reply() != null && result.reply().status() / 100 == 2) {
             // Circuit breaker accounting uses the upstream HTTP result.
             Reply reply = result.reply();
             try {
+                byte[] answer = adapt ? OpenAiResponsesAdapter.toChatCompletion(reply.body()) : reply.body();
                 Reply converted = new Reply(reply.status(), MediaType.APPLICATION_JSON_VALUE, reply.retryAfter(),
-                        OpenAiResponsesAdapter.toChatCompletion(reply.body()));
+                        scoreByChat ? ChatReranker.toRerankReply(answer, body, target) : answer);
                 return new Attempt(target, converted, null, null, true);
             } catch (GatewayError error) {
                 return new Attempt(target, null, error, null, true);
@@ -307,13 +335,31 @@ final class ProxyService {
         return result;
     }
 
+    /**
+     * An unpaid Alibaba Cloud account is refused as a client error with code {@code Arrearage}. It is an outage of the
+     * vendor for us all the same, and the request itself is fine (ADR-0047).
+     */
+    private static boolean inArrears(Reply reply, JsonMapper json) {
+        if (reply.status() / 100 != 4) {
+            return false;
+        }
+        try {
+            JsonNode body = json.readTree(reply.body());
+            return "Arrearage".equals(body.path("error").path("code").asString(""))
+                    || "Arrearage".equals(body.path("code").asString(""));
+        } catch (JacksonException error) {
+            return false;
+        }
+    }
+
     private Reply forward(GatewayProperties.Provider upstream, String key, String endpoint, byte[] body,
             ChatStream stream) {
-        String baseUrl = endpoint.equals("/reranks") ? upstream.rerankBaseUrl() : upstream.baseUrl();
+        boolean rerank = endpoint.equals(ChatRoutes.RERANK);
+        String baseUrl = rerank ? upstream.rerankBaseUrl() : upstream.baseUrl();
         URI uri = UriComponentsBuilder.fromUriString(baseUrl).pathSegment(endpoint.substring(1).split("/"))
                 .build(true).toUri();
         try {
-            return client.post().uri(uri)
+            return (rerank ? rerankClient : client).post().uri(uri)
                     .contentType(MediaType.APPLICATION_JSON)
                     .headers(headers -> headers.setBearerAuth(key))
                     .body(body)

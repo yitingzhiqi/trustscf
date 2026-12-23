@@ -40,6 +40,11 @@ trustscf:
         url: ${ELASTICSEARCH_URL:}
         username: ${ELASTICSEARCH_USERNAME:elastic}
         password: ${ELASTIC_PASSWORD:}
+      embedding:
+        # A second vendor's embedding model with its own Milvus collection, used while the first one fails
+        # (ADR-0047), e.g. openai/text-embedding-3-large. Empty: none. Takes effect with `make index-rebuild`;
+        # from then on every document is embedded twice and its text goes to both vendors.
+        backup-model: ${TRUSTSCF_KNOWLEDGE_EMBEDDING_BACKUP_MODEL:}
     search:
       # Hybrid retrieval (T205, ADR-0007): each side returns this many candidates, fused with RRF (k = 60).
       candidates: 30

@@ -46,6 +46,7 @@ P2 起业务代码要调模型（RAG 问答、向量化，P3 风控 Agent）。A
 - 新依赖：`spring-ai-openai`、`spring-ai-anthropic`（版本由 ADR-001 的 Spring AI BOM 管理），带入 openai-java 4.101.0、anthropic-java 2.75.0、OkHttp 4.12。两家 SDK 要求的 `error_prone_annotations`、`swagger-annotations` 版本不同，在 `services/pom.xml` 固定为较高版本；anthropic-java 要 `opentelemetry-api` 1.62，Boot 4.0 管到 1.55，在根 POM 的 requireUpperBoundDeps 中逐条豁免（Spring AI 已关闭该 SDK 自带的 OpenTelemetry）。
 - R7：只用 Spring AI 的模型类，不加载它按 Boot 4.1 编译的自动配置；本模块 26 个单测在 Boot 4.0.10 + JDK 25 上通过。R7 对 `common-ai` 已关闭；以后若要用 `ChatClient`、advisor、向量库 starter，再单独复核。
 - 补充（2026-12-22，T622，[ADR-0046](0046-streaming-answers.md)）：接口增加 `ModelClient.chatStream`，逐段交出对话文字。
+- 补充（2026-12-23，T624，[ADR-0047](0047-embedding-and-rerank-backup.md)）：`EmbeddingRequest` 可指定 `<厂商>/<模型>`，增加 OpenAI 向量化（`text-embedding-3-large`）；`RerankResult` 带打分的厂商。
 - 暂不做（T201 当时）：流式输出、工具调用、多模态、按调用方限额与计费（P4 llm-gateway 做）。
 - 重新评估：千问或 Claude 改协议或改模型名时；P4 接 llm-gateway 时；Spring AI 升级时。
 

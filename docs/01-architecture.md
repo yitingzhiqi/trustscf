@@ -12,7 +12,7 @@
 | ledger | LedgerService 实现，链交互，本地消息表重试补偿 | FISCO BCOS Java SDK | MySQL（消息表）、链 | P1 |
 | knowledge | 文档导入、切片、向量化、混合检索、问答 | Spring AI | MySQL（文档版本与存证状态，T203）、Milvus、Elasticsearch、SeaweedFS（S3） | P2 |
 | risk-agent | 风控 Agent、工具调用、人工确认、审计（工具调用与权限见 ADR-0008） | Spring AI（经 common-ai）；MCP 待定 | MySQL（T303 起：待确认建议；T304 加审计） | P3 |
-| llm-gateway | 多模型路由、对话降级、对话流式转发（ADR-0046）、OpenAI 对话经 Responses API、熔断（Resilience4j）、按调用方限流与日配额（Redis）、精确匹配响应缓存（Redis），出网前脱敏（ADR-0027、ADR-0044、ADR-0048）、回答还原、用量与计费（MySQL） | Spring MVC（RestClient） | Redis、MySQL | P4 |
+| llm-gateway | 多模型路由、对话与重排降级（ADR-0047）、对话流式转发（ADR-0046）、OpenAI 对话经 Responses API、熔断（Resilience4j）、按调用方限流与日配额（Redis）、精确匹配响应缓存（Redis），出网前脱敏（ADR-0027、ADR-0044、ADR-0048）、回答还原、用量与计费（MySQL） | Spring MVC（RestClient） | Redis、MySQL | P4 |
 
 P1 服务的边界、各自拥有的数据、同步/异步通信方式见 ADR-005（`docs/adr/0005-service-boundaries.md`）。每个服务以 `services/pom.xml` 为父工程，按需引入公共模块：`common-core`（错误码、日志脱敏）、`common-web`（统一错误响应、请求 id、健康检查约定）、`common-idempotency`（幂等键：Redis + 唯一索引）。`services/demo-service` 是起步模板。
 
@@ -89,8 +89,9 @@ public interface LedgerService {
   - 经 `ModelClient` 向量化后写入两处：Milvus（`<env>_trustscf_kn_chunks_<维度>`，HNSW + COSINE）和 ES（`<env>-trustscf-kn-chunks`，`cjk` 分析器）。
   - 片 id 为 `<文档>:v<版本>:<序号>`，重跑只会覆盖。
   - 只有每个文档的最新版本可以被检索，新版本建好后删除旧版本的片。
+  - 可选的备用向量模型（T624，ADR-0047）：每片另存一份备用厂商的向量，放在单独的集合。一家停用时照常发布，恢复后补齐。
 - 索引重建（T617，ADR-0041）：改了切片规则或设置后，在旧索引旁边建新一代，补齐后在库里一次切换 Milvus 与 ES；旧一代继续写入，可随时回滚。接口 `/api/knowledge/ops/index`，须 `OPERATOR` 角色，命令 `make index-rebuild`，见 `docs/knowledge/index-rebuild.md`。
-- 混合检索（T205，ADR-0007）：`POST /api/knowledge/search`。问题向量化后查 Milvus，同时 ES 做 BM25，各取前 30，应用层 RRF（k=60）融合；按库里 INDEXED 版本号过滤残留旧片；前 20 个经 `ModelClient.rerank`（千问 `qwen3-rerank`）重排后返回 topK，每段带文档、版本、章节、原文偏移量与内容哈希。向量或重排失败时降级并在响应里写明，ES 故障返回 503。
+- 混合检索（T205，ADR-0007）：`POST /api/knowledge/search`。问题向量化后查 Milvus，同时 ES 做 BM25，各取前 30，应用层 RRF（k=60）融合；按库里 INDEXED 版本号过滤残留旧片；前 20 个经 `ModelClient.rerank`（千问 `qwen3-rerank`）重排后返回 topK，每段带文档、版本、章节、原文偏移量与内容哈希。向量或重排失败时降级并在响应里写明；配了备用向量模型时改查备用集合，千问重排失败时由网关让对话模型打分（ADR-0047）。ES 故障返回 503。
 - 文档问答（T206，ADR-0018）：`POST /api/knowledge/answer`。检索前 8 段；无片段或最高重排分低于 0.3 直接拒答；对涉及的文档版本从 S3 读原文重算哈希、经 ledger 与链上比对，并核对片段原文与偏移，被改过或原文丢失的剔除并警告，未上链的照用并标注；再由 `ModelClient.chat`（千问）仅依据片段作答，句末 `[n]` 引用；只有一部分有依据时答这部分并说明缺什么（T623）；模型拒答或答案无合法引用时拒答。ledger、S3、ES 或模型故障返回 503。`POST /api/knowledge/answer/stream`（T622，ADR-0046）用 SSE 边写边返回同一答案，第一处合法引用之前不发文字。
 - 问答评测（T207）：`tools/rag-eval`（`make rag-eval`）从 doc-datagen 的事实清单出题，调检索与问答接口，按规则判分；加参数时由另一家模型（OpenAI，经 `ModelClient`）当裁判。结果见 `docs/eval/`。
 - 服务边界：每个服务独立库与独立账号；构建期 enforcer 禁止服务依赖其他服务实现（ADR-005）。

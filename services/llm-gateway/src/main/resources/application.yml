@@ -45,6 +45,10 @@ trustscf:
     routes:
       - model: qwen/*
         fallbacks: [deepseek/deepseek-flash]
+    rerank:
+      # When the rerank vendor fails, this chat model scores the documents instead (ADR-0047). Empty turns it off.
+      fallback: ${TRUSTSCF_LLM_GATEWAY_RERANK_FALLBACK:deepseek/deepseek-flash}
+      primary-timeout: ${TRUSTSCF_LLM_GATEWAY_RERANK_PRIMARY_TIMEOUT:4s}
     circuit-breaker:
       sliding-window-size: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_SLIDING_WINDOW_SIZE:20}
       minimum-number-of-calls: ${TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_MINIMUM_NUMBER_OF_CALLS:10}
@@ -103,6 +107,17 @@ trustscf:
           currency: USD
           input-per-million: 5
           output-per-million: 30
+        # OpenAI Standard rates (checked 2026-12-23).
+        # https://developers.openai.com/api/docs/models/text-embedding-3-large
+        - model: openai/text-embedding-3-large
+          currency: USD
+          input-per-million: 0.13
+          output-per-million: 0
+        # https://developers.openai.com/api/docs/models/text-embedding-3-small
+        - model: openai/text-embedding-3-small
+          currency: USD
+          input-per-million: 0.02
+          output-per-million: 0
     qwen:
       base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
       rerank-base-url: ${TRUSTSCF_LLM_GATEWAY_QWEN_RERANK_BASE_URL:https://dashscope.aliyuncs.com/compatible-api/v1}

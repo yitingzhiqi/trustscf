@@ -28,6 +28,7 @@ public interface ModelClient {
         return result;
     }
 
+    /** Vectors from the model the request names, never from another one: see {@link EmbeddingRequest}. */
     EmbeddingResult embed(EmbeddingRequest request);
 
     /**
@@ -37,6 +38,9 @@ public interface ModelClient {
      */
     ToolChatResult chatWithTools(ToolChatRequest request);
 
-    /** Orders candidate texts by relevance to a query (Qwen {@code qwen3-rerank}, ADR-0007). */
+    /**
+     * Orders candidate texts by relevance to a query (Qwen {@code qwen3-rerank}, ADR-0007). Behind llm-gateway a chat
+     * model may stand in when Qwen is down; {@link RerankResult#provider()} says who scored (ADR-0047).
+     */
     RerankResult rerank(RerankRequest request);
 }

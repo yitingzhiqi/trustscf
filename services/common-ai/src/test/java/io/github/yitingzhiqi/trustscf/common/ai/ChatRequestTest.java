@@ -55,6 +55,16 @@ class ChatRequestTest {
     }
 
     @Test
+    void embeddingModelNamesCarryTheProvider() {
+        var id = EmbeddingModelId.parse("OpenAI/text-embedding-3-large");
+        assertThat(id).isEqualTo(new EmbeddingModelId(ModelProvider.OPENAI, "text-embedding-3-large"));
+        assertThat(EmbeddingModelId.parse(id.toString())).isEqualTo(id).hasToString("openai/text-embedding-3-large");
+        for (String bad : new String[] {null, "", "text-embedding-v4", "/x", "qwen/", "acme/x", "qwen/a b"}) {
+            assertThatThrownBy(() -> EmbeddingModelId.parse(bad)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
     void finishReasonsAreNormalised() {
         assertThat(ChatBackend.normaliseFinishReason("end_turn")).isEqualTo("stop");
         assertThat(ChatBackend.normaliseFinishReason("STOP")).isEqualTo("stop");

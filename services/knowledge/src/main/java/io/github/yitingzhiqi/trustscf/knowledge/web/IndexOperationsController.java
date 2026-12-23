@@ -7,6 +7,7 @@ import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations.Progress;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations.Rebuild;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexSpec;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStatus;
+import io.github.yitingzhiqi.trustscf.knowledge.index.VectorSide;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -39,11 +40,12 @@ class IndexOperationsController {
     }
 
     record GenerationView(int generation, GenerationStatus status, IndexSpec spec, String vectorCollection,
-            String keywordIndex, String createdBy, Instant createdAt, String activatedBy, Instant activatedAt,
+            String backupVectorCollection, String keywordIndex, String createdBy, Instant createdAt, String activatedBy, Instant activatedAt,
             String droppedBy, Instant dropRequestedAt, Instant droppedAt) {
 
         static GenerationView of(IndexGeneration g) {
-            return new GenerationView(g.id(), g.status(), g.spec(), g.vectorCollection(), g.keywordIndex(),
+            return new GenerationView(g.id(), g.status(), g.spec(), g.vectorCollection(),
+                    g.backupVectorCollection(), g.keywordIndex(),
                     g.createdBy(), g.createdAt(), g.activatedBy(), g.activatedAt(), g.droppedBy(), g.dropRequestedAt(),
                     g.droppedAt());
         }
@@ -51,10 +53,11 @@ class IndexOperationsController {
 
     /** {@code versions} is empty for a dropped generation. */
     record ProgressView(GenerationView index, boolean matchesConfiguration, Map<IndexStatus, Integer> versions,
-            int behindCount, List<String> behind) {
+            Map<VectorSide, Integer> missingVectors, int behindCount, List<String> behind) {
 
         static ProgressView of(Progress p) {
             return new ProgressView(GenerationView.of(p.generation()), p.matchesConfiguration(), p.counts(),
+                    p.missingVectors(),
                     p.behind().size(), p.behind().stream().limit(MAX_LISTED).toList());
         }
     }
@@ -68,7 +71,8 @@ class IndexOperationsController {
     @Operation(summary = "List the index generations and their progress",
             description = "OPERATOR only. `upToDate` is false while searches use an index built with other rules or "
                     + "settings than the service has now. `behind` lists documents a generation still lacks in the "
-                    + "version that searches find now; it can be activated once that is empty.")
+                    + "version that searches find now, or without the vectors of one collection (`missingVectors` "
+                    + "counts those); it can be activated once that is empty.")
     @ApiResponse(responseCode = "200", description = "Every generation ever built, oldest first")
     @ApiResponse(responseCode = "403", description = "The caller is not an operator")
     @GetMapping

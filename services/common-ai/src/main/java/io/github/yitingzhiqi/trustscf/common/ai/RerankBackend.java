@@ -28,6 +28,8 @@ import tools.jackson.databind.json.JsonMapper;
 final class RerankBackend {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    /** llm-gateway names the model that really answered, {@code <provider>/<model>} (ADR-0023). */
+    private static final String SERVED_MODEL = "X-Gateway-Served-Model";
 
     private final ModelProvider provider;
     private final HttpClient http;
@@ -83,10 +85,27 @@ final class RerankBackend {
         if (response.statusCode() != 200) {
             throw ErrorTranslator.forStatus(provider, response.statusCode(), "rerank", null);
         }
-        return parse(response.body(), request.documents().size());
+        Served served = served(response.headers().firstValue(SERVED_MODEL).orElse(null));
+        return parse(response.body(), request.documents().size(), served);
     }
 
-    private RerankResult parse(byte[] raw, int documents) {
+    private record Served(ModelProvider provider, String model) {
+    }
+
+    /** Only believed from the gateway; a vendor called directly is the one that was asked. */
+    private Served served(String header) {
+        int slash = callerId == null || header == null ? -1 : header.indexOf('/');
+        if (slash > 0) {
+            for (ModelProvider candidate : ModelProvider.values()) {
+                if (candidate.name().equalsIgnoreCase(header.substring(0, slash))) {
+                    return new Served(candidate, header.substring(slash + 1));
+                }
+            }
+        }
+        return new Served(provider, modelName);
+    }
+
+    private RerankResult parse(byte[] raw, int documents, Served served) {
         JsonNode root;
         try {
             root = JSON.readTree(new String(raw, StandardCharsets.UTF_8));
@@ -111,7 +130,7 @@ final class RerankBackend {
         ranked.sort(Comparator.comparingDouble(RerankResult.Ranked::score).reversed()
                 .thenComparingInt(RerankResult.Ranked::index));
         int tokens = root.path("usage").path("total_tokens").asInt(0);
-        return new RerankResult(ranked, provider, modelName, new TokenUsage(Math.max(tokens, 0), 0), null);
+        return new RerankResult(ranked, served.provider(), served.model(), new TokenUsage(Math.max(tokens, 0), 0), null);
     }
 
     private ModelClientException invalid(String why) {

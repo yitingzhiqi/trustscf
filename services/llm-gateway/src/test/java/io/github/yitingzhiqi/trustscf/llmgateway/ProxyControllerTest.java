@@ -76,6 +76,7 @@ class ProxyControllerTest {
                 Arguments.of(CHAT, "deepseek/model", "/deepseek/chat/completions"),
                 Arguments.of(CHAT, "openai/model", "/openai/chat/completions"),
                 Arguments.of(EMBED, "qwen/model", "/qwen/embeddings"),
+                Arguments.of(EMBED, "openai/model", "/openai/embeddings"),
                 Arguments.of(RERANK, "qwen/model", "/qwen-rerank/reranks"));
     }
 

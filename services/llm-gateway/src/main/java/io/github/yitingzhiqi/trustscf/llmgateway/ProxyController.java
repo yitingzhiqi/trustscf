@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +36,8 @@ final class ProxyController {
     private static final String CALLER_HEADER = "X-Caller-Id";
     private static final String SERVED_MODEL = "X-Gateway-Served-Model";
     private static final String CACHE = "X-Gateway-Cache";
+    /** Understood by the OpenAI SDKs: "false" makes them report the error at once instead of retrying. */
+    private static final String SHOULD_RETRY = "X-Should-Retry";
     private static final String ATTEMPTS = "X-Gateway-Attempts";
     private static final Logger log = LoggerFactory.getLogger(ProxyController.class);
 
@@ -94,7 +97,9 @@ final class ProxyController {
         handle(ChatRoutes.CHAT, request, response);
     }
 
-    @Operation(summary = "Create embeddings", description = "Qwen only.")
+    @Operation(summary = "Create embeddings",
+            description = "Qwen or OpenAI. Never falls back to another vendor: vectors of different models cannot be "
+                    + "compared, so the caller has to choose the other model itself.")
     @RequestBody(required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
             schema = @Schema(implementation = OpenAiShapes.Embeddings.class)))
     @ApiResponse(responseCode = "200", description = "The embeddings",
@@ -118,10 +123,13 @@ final class ProxyController {
     @ApiResponse(responseCode = "504", description = "The vendor timed out")
     @PostMapping("/v1/embeddings")
     void embeddings(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        handle("/embeddings", request, response);
+        handle(ChatRoutes.EMBEDDINGS, request, response);
     }
 
-    @Operation(summary = "Rerank documents", description = "Qwen only.")
+    @Operation(summary = "Rerank documents",
+            description = "Ask for a Qwen model. When Qwen fails, a chat model of another vendor scores the documents "
+                    + "instead; `X-Gateway-Served-Model` names it. Its scores order the documents but are not on the "
+                    + "same scale.")
     @RequestBody(required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
             schema = @Schema(implementation = OpenAiShapes.Rerank.class)))
     @ApiResponse(responseCode = "200", description = "The ranking",
@@ -145,7 +153,7 @@ final class ProxyController {
     @ApiResponse(responseCode = "504", description = "The vendor timed out")
     @PostMapping("/v1/reranks")
     void rerank(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        handle("/reranks", request, response);
+        handle(ChatRoutes.RERANK, request, response);
     }
 
     private void handle(String endpoint, HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -214,7 +222,7 @@ final class ProxyController {
                 response.setIntHeader(ATTEMPTS, attempts);
                 response.setHeader(SERVED_MODEL, target.qualifiedName());
                 response.setHeader(CACHE, cached.status());
-            });
+            }, chat -> redactor.redact(ChatRoutes.CHAT, chat).body());
             var outcome = result.outcome();
             if (outcome.error() != null && outcome.error().status() / 100 == 5) {
                 redaction.setReplyHeader(response);
@@ -259,6 +267,11 @@ final class ProxyController {
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             if (error.retryAfter() != null) {
                 response.setHeader(HttpHeaders.RETRY_AFTER, error.retryAfter());
+            }
+            if (endpoint.equals(ChatRoutes.EMBEDDINGS) && "circuit_open".equals(error.code())) {
+                // OpenAI SDKs would sleep for Retry-After and hold the caller's search meanwhile. The caller has
+                // other vectors, BM25 or its own retry instead (ADR-0047).
+                response.setHeader(SHOULD_RETRY, "false");
             }
             json.writeValue(response.getOutputStream(), ChatStream.errorBody(error));
         } finally {
@@ -356,7 +369,12 @@ final class ProxyController {
         if (!target.supported()) {
             throw GatewayError.invalid("unknown_provider", "Unknown provider");
         }
-        if (!ChatRoutes.CHAT.equals(endpoint) && !target.provider().equals("qwen")) {
+        boolean offered = switch (endpoint) {
+            case ChatRoutes.EMBEDDINGS -> Set.of(ModelTarget.QWEN, ModelTarget.OPENAI).contains(target.provider());
+            case ChatRoutes.RERANK -> target.provider().equals(ModelTarget.QWEN);
+            default -> true;
+        };
+        if (!offered) {
             throw GatewayError.invalid("provider_unsupported", "Provider does not support this endpoint");
         }
     }

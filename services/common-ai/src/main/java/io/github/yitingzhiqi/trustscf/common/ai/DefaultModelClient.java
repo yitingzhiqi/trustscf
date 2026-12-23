@@ -9,8 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Routes chat requests to the requested (or default) provider and embeddings to the embedding
- * backend, measures latency, translates failures and logs one line per call with provider, model,
+ * Routes chat and embedding requests to the requested (or default) provider, measures latency, translates failures and logs one line per call with provider, model,
  * latency and token counts. Prompts and answers are never logged.
  */
 public final class DefaultModelClient implements ModelClient {
@@ -18,18 +17,20 @@ public final class DefaultModelClient implements ModelClient {
     private static final Logger log = LoggerFactory.getLogger(DefaultModelClient.class);
 
     private final Map<ModelProvider, ChatBackend> chat = new EnumMap<>(ModelProvider.class);
-    private final EmbeddingBackend embedding;
+    private final Map<ModelProvider, EmbeddingBackend> embeddings = new EnumMap<>(ModelProvider.class);
     private final RerankBackend rerank;
     private final ModelProvider defaultChatProvider;
     private final int defaultMaxTokens;
     private final int defaultDimensions;
 
-    DefaultModelClient(Iterable<ChatBackend> chatBackends, EmbeddingBackend embedding, RerankBackend rerank,
-            ModelProvider defaultChatProvider, int defaultMaxTokens, int defaultDimensions) {
+    DefaultModelClient(Iterable<ChatBackend> chatBackends, Iterable<EmbeddingBackend> embeddingBackends,
+            RerankBackend rerank, ModelProvider defaultChatProvider, int defaultMaxTokens, int defaultDimensions) {
         for (ChatBackend backend : chatBackends) {
             chat.put(backend.provider(), backend);
         }
-        this.embedding = embedding;
+        for (EmbeddingBackend backend : embeddingBackends) {
+            embeddings.put(backend.provider(), backend);
+        }
         this.rerank = rerank;
         this.defaultChatProvider = defaultChatProvider;
         this.defaultMaxTokens = defaultMaxTokens;
@@ -117,11 +118,14 @@ public final class DefaultModelClient implements ModelClient {
 
     @Override
     public EmbeddingResult embed(EmbeddingRequest request) {
+        ModelProvider provider = request.model() != null ? request.model().provider() : ModelProvider.QWEN;
+        EmbeddingBackend embedding = embeddings.get(provider);
         if (embedding == null) {
-            throw notConfigured(ModelProvider.QWEN);
+            throw notConfigured(provider);
         }
+        String model = request.model() != null ? request.model().model() : null;
         int dimensions = request.dimensions() != null ? request.dimensions() : defaultDimensions;
-        Timed<EmbeddingResult> timed = timed(embedding.provider(), () -> embedding.call(request.texts(), dimensions));
+        Timed<EmbeddingResult> timed = timed(provider, () -> embedding.call(request.texts(), model, dimensions));
         EmbeddingResult r = timed.value();
         log.info("model embed provider={} model={} latencyMs={} texts={} dimensions={} inputTokens={}",
                 r.provider(), r.model(), timed.latency().toMillis(), r.vectors().size(), dimensions,

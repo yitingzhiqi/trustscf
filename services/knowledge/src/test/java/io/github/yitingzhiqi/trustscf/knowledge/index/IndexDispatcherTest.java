@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -13,7 +14,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.yitingzhiqi.trustscf.common.ai.EmbeddingModelId;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException;
+import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
 import io.github.yitingzhiqi.trustscf.knowledge.FakeModelClient;
 import io.github.yitingzhiqi.trustscf.knowledge.document.AnchorStatus;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentIds;
@@ -21,6 +24,7 @@ import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentType;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentVersion;
 import io.github.yitingzhiqi.trustscf.knowledge.document.InMemoryObjectStore;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexTarget.Vectors;
 import io.github.yitingzhiqi.trustscf.ledger.api.Digest;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -40,6 +44,8 @@ class IndexDispatcherTest {
 
     private static final Instant NOW = Instant.parse("2026-12-10T08:00:00Z");
     private static final long ID = 7;
+    private static final EmbeddingModelId QWEN = EmbeddingModelId.parse("qwen/text-embedding-v4");
+    private static final EmbeddingModelId OPENAI = EmbeddingModelId.parse("openai/text-embedding-3-large");
     private static final String DOC = "contract-1";
     private static final String TEXT = """
             # 采购合同
@@ -69,12 +75,16 @@ class IndexDispatcherTest {
     private final FakeModelClient model = new FakeModelClient();
     private final InMemoryChunkStore milvus = new InMemoryChunkStore("milvus");
     private final InMemoryChunkStore elasticsearch = new InMemoryChunkStore("elasticsearch");
+    private final InMemoryChunkStore backup = new InMemoryChunkStore("milvus-backup");
+    private final ModelPauses pauses = new ModelPauses(Duration.ofSeconds(30), Clock.fixed(NOW, ZoneOffset.UTC));
     private final IndexDispatcher dispatcher = new IndexDispatcher(index, versions, originals, model,
             generations, 2, Duration.ofMinutes(2), Duration.ofSeconds(2), Duration.ofSeconds(10), Clock.fixed(NOW, ZoneOffset.UTC),
-            TransactionOperations.withoutTransaction());
+            TransactionOperations.withoutTransaction(), pauses);
 
     private final IndexTarget target = new IndexTarget(GEN, 64, new MarkdownChunker(100, 20),
-            List.of(milvus, elasticsearch));
+            elasticsearch, List.of(new Vectors(VectorSide.PRIMARY, QWEN, milvus)));
+    private final IndexTarget twoModels = new IndexTarget(GEN, 64, new MarkdownChunker(100, 20), elasticsearch,
+            List.of(new Vectors(VectorSide.PRIMARY, QWEN, milvus), new Vectors(VectorSide.BACKUP, OPENAI, backup)));
 
     private static DocumentVersion version() {
         return new DocumentVersion(ID, DOC, 2, DocumentType.CONTRACT, "采购合同", "text/markdown", TEXT.length(), HASH,
@@ -83,7 +93,7 @@ class IndexDispatcherTest {
     }
 
     private static IndexState pending(int attempts) {
-        return new IndexState(ID, DOC, 2, IndexStatus.PENDING, attempts, NOW, null, null, null);
+        return new IndexState(ID, DOC, 2, IndexStatus.PENDING, attempts, NOW, null, null, null, null);
     }
 
     @BeforeEach
@@ -111,7 +121,7 @@ class IndexDispatcherTest {
                 IndexDispatcher.embeddingInput(version(), first.chunk(), LEAD), 64))).isTrue();
         assertThat(LEAD.text()).isEqualTo("第一条 标的 货物：海南金煌芒 第二条 付款 单价：8600 元/吨 第三条 交付 交付地点：广州冷库");
         verify(index).lockDocument(DOC);
-        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW));
+        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW), isNull(), any());
         verify(index).supersedeOlderIndexed(GEN, DOC, 2);
     }
 
@@ -185,7 +195,7 @@ class IndexDispatcherTest {
 
         dispatcher.index(target, pending(0));
 
-        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW));
+        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW), isNull(), any());
         assertThat(milvus.ids()).allMatch(id -> id.startsWith("contract-1:v2:"));
     }
 
@@ -199,7 +209,7 @@ class IndexDispatcherTest {
         assertThat(milvus.ids()).as("only v3 stays").containsExactly("contract-1:v3:0");
         assertThat(elasticsearch.ids()).isEmpty();
         verify(index).markSuperseded(eq(GEN), eq(ID), anyString(), eq(1));
-        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any());
+        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -211,7 +221,7 @@ class IndexDispatcherTest {
         dispatcher.index(target, pending(0));
 
         assertThat(milvus.ids()).as("no delete at all").contains("contract-1:v1:0", "contract-1:v2:0");
-        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any());
+        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any(), any(), any());
         verify(index, never()).markSuperseded(eq(GEN), anyLong(), anyString(), anyInt());
     }
 
@@ -223,7 +233,7 @@ class IndexDispatcherTest {
         dispatcher.index(target, pending(0));
 
         assertThat(milvus.ids()).contains("contract-1:v1:0");
-        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any());
+        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -232,7 +242,7 @@ class IndexDispatcherTest {
         dispatcher.index(target, pending(0));
 
         verify(index).claim(eq(GEN), eq(ID), eq(NOW), any(), token.capture());
-        verify(index).markIndexed(GEN, ID, token.getValue(), 1, 3, NOW);
+        verify(index).markIndexed(eq(GEN), eq(ID), eq(token.getValue()), eq(1), eq(3), eq(NOW), isNull(), any());
         verify(index, times(2)).renewLease(eq(GEN), eq(ID), eq(token.getValue()), any());
     }
 
@@ -293,7 +303,7 @@ class IndexDispatcherTest {
         dispatcher.index(target, pending(0));
 
         verify(index).markRetry(eq(GEN), eq(ID), anyString(), eq(1), eq(NOW.plusSeconds(2)), eq("ELASTICSEARCH_UNAVAILABLE"));
-        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any());
+        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -313,7 +323,7 @@ class IndexDispatcherTest {
         var order = inOrder(index);
         order.verify(index).enqueueMissing(GEN, NOW);
         order.verify(index).findDue(GEN, NOW, 5);
-        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW));
+        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW), isNull(), any());
     }
 
     @Test
@@ -324,7 +334,7 @@ class IndexDispatcherTest {
 
         assertThat(milvus.readied).as("ensureReady would create the collection again").isZero();
         assertThat(model.embedCalls()).isZero();
-        verify(index, never()).markIndexed(anyInt(), anyLong(), anyString(), anyInt(), anyInt(), any());
+        verify(index, never()).markIndexed(anyInt(), anyLong(), anyString(), anyInt(), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -336,7 +346,7 @@ class IndexDispatcherTest {
         assertThat(model.embedCalls()).isEqualTo(1);
         assertThat(milvus.upserts).isZero();
         assertThat(elasticsearch.upserts).isZero();
-        verify(index, never()).markIndexed(anyInt(), anyLong(), anyString(), anyInt(), anyInt(), any());
+        verify(index, never()).markIndexed(anyInt(), anyLong(), anyString(), anyInt(), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -348,7 +358,7 @@ class IndexDispatcherTest {
 
         assertThat(milvus.upserts).isEqualTo(2);
         verify(index, never()).lockDocument(anyString());
-        verify(index, never()).markIndexed(anyInt(), anyLong(), anyString(), anyInt(), anyInt(), any());
+        verify(index, never()).markIndexed(anyInt(), anyLong(), anyString(), anyInt(), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -358,7 +368,7 @@ class IndexDispatcherTest {
         var order = inOrder(generations, index);
         order.verify(generations, times(4)).lockWritable(GEN);
         order.verify(index).lockDocument(DOC);
-        order.verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW));
+        order.verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW), isNull(), any());
     }
 
     @Test
@@ -370,11 +380,142 @@ class IndexDispatcherTest {
         when(generations.lockWritable(4)).thenReturn(true);
 
         dispatcher.index(target, pending(0));
-        dispatcher.index(new IndexTarget(4, 128, new MarkdownChunker(100, 20, 0), List.of(other)), pending(0));
+        dispatcher.index(new IndexTarget(4, 128, new MarkdownChunker(100, 20, 0), new InMemoryChunkStore("es"),
+                List.of(new Vectors(VectorSide.PRIMARY, QWEN, other))), pending(0));
 
         Chunk chunk = other.entries().get("contract-1:v2:0").chunk();
         assertThat(other.entries().get("contract-1:v2:0").vector())
                 .isEqualTo(FakeModelClient.vector(IndexDispatcher.embeddingInput(version(), chunk, NO_LEAD), 128));
         assertThat(milvus.entries().get("contract-1:v2:0").vector()).hasSize(64);
+    }
+
+    // ---- a second embedding model (ADR-0047) --------------------------------------------------------
+
+    private static final List<String> IDS = List.of("contract-1:v2:0", "contract-1:v2:1", "contract-1:v2:2");
+
+    private static IndexState lacking(VectorSide side, int attempts) {
+        return new IndexState(ID, DOC, 2, IndexStatus.INDEXED, attempts, NOW, null, 3, NOW, side);
+    }
+
+    private void assertVectorsOf(ModelProvider provider, InMemoryChunkStore store) {
+        assertThat(store.ids()).isEqualTo(IDS);
+        assertThat(store.entries().values()).allSatisfy(e -> assertThat(e.vector()).isEqualTo(FakeModelClient.vector(
+                provider, IndexDispatcher.embeddingInput(version(), e.chunk(), LEAD), 64)));
+    }
+
+    @Test
+    void everyCollectionHoldsOnlyVectorsOfItsOwnModel() {
+        dispatcher.index(twoModels, pending(0));
+
+        assertVectorsOf(ModelProvider.QWEN, milvus);
+        assertVectorsOf(ModelProvider.OPENAI, backup);
+        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW), isNull(), any());
+    }
+
+    @Test
+    void whileThePrimaryModelIsDownAVersionIsPublishedWithTheBackupVectors() {
+        model.failEmbeddings(ModelProvider.QWEN, ModelClientException.Kind.UNAVAILABLE);
+
+        dispatcher.index(twoModels, pending(0));
+
+        assertVectorsOf(ModelProvider.OPENAI, backup);
+        assertThat(elasticsearch.ids()).isEqualTo(IDS);
+        assertThat(milvus.ids()).as("never another model's vectors").isEmpty();
+        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW), eq(VectorSide.PRIMARY),
+                eq(NOW.plusSeconds(2)));
+        // Two slices, but the broken model is asked only once.
+        assertThat(model.embeddedBy()).containsExactly(ModelProvider.QWEN, ModelProvider.OPENAI, ModelProvider.OPENAI);
+    }
+
+    @Test
+    void theNextDocumentDoesNotAskTheModelThatJustFailed() {
+        pauses.failed(QWEN);
+
+        dispatcher.index(twoModels, pending(0));
+
+        assertThat(model.embeddedBy()).containsOnly(ModelProvider.OPENAI);
+        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW), eq(VectorSide.PRIMARY), any());
+    }
+
+    @Test
+    void withBothModelsPausedBothAreStillAsked() {
+        pauses.failed(QWEN);
+        pauses.failed(OPENAI);
+
+        dispatcher.index(twoModels, pending(0));
+
+        verify(index).markIndexed(eq(GEN), eq(ID), anyString(), eq(1), eq(3), eq(NOW), isNull(), any());
+        assertThat(pauses.paused(QWEN)).as("it works again").isFalse();
+    }
+
+    @Test
+    void withBothModelsDownTheVersionWaits() {
+        model.failEmbeddings(ModelProvider.QWEN, ModelClientException.Kind.RATE_LIMITED);
+        model.failEmbeddings(ModelProvider.OPENAI, ModelClientException.Kind.UNAVAILABLE);
+
+        dispatcher.index(twoModels, pending(0));
+
+        verify(index).markRetry(eq(GEN), eq(ID), anyString(), eq(1), eq(NOW.plusSeconds(2)), eq("MODEL_RATE_LIMITED"));
+        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any(), any(), any());
+        assertThat(elasticsearch.ids()).isEmpty();
+    }
+
+    @Test
+    void missingVectorsAreAddedWithoutTouchingWhatIsSearchable() {
+        milvus.put(new Chunk(DOC, 1, 0, List.of(), "旧版本", 0, 3));
+
+        dispatcher.index(twoModels, lacking(VectorSide.PRIMARY, 1));
+
+        assertVectorsOf(ModelProvider.QWEN, milvus);
+        assertThat(model.embeddedBy()).as("the other vectors are not paid for again").containsOnly(ModelProvider.QWEN);
+        assertThat(elasticsearch.upserts + backup.upserts).isZero();
+        verify(index).markVectorsAdded(eq(GEN), eq(ID), anyString(), eq(2));
+        verify(index, never()).markIndexed(eq(GEN), anyLong(), anyString(), anyInt(), anyInt(), any(), any(), any());
+    }
+
+    @Test
+    void addingMissingVectorsBacksOffWhileTheModelIsStillDown() {
+        model.failEmbeddings(ModelProvider.QWEN, ModelClientException.Kind.UNAVAILABLE);
+
+        dispatcher.index(twoModels, lacking(VectorSide.PRIMARY, 1));
+
+        verify(index).markRetry(eq(GEN), eq(ID), anyString(), eq(2), eq(NOW.plusSeconds(4)), eq("MODEL_UNAVAILABLE"));
+        verify(index, never()).markVectorsAdded(anyInt(), anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void addingMissingVectorsWaitsForThePauseWithoutCountingAnAttempt() {
+        pauses.failed(QWEN);
+
+        dispatcher.index(twoModels, lacking(VectorSide.PRIMARY, 1));
+
+        assertThat(model.embeddedBy()).isEmpty();
+        verify(index).markRetry(eq(GEN), eq(ID), anyString(), eq(1), eq(NOW.plusSeconds(30)), eq("MODEL_PAUSED"));
+    }
+
+    @Test
+    void anAlteredOriginalGetsNoVectorsButStaysPublished() {
+        originals.replace(DocumentIds.objectKey(DOC, HASH), "改过的原文".getBytes(StandardCharsets.UTF_8));
+
+        dispatcher.index(twoModels, lacking(VectorSide.PRIMARY, 0));
+
+        assertThat(milvus.ids()).isEmpty();
+        verify(index).markRetry(eq(GEN), eq(ID), anyString(), eq(1), any(), eq("CONTENT_MISMATCH"));
+        verify(index, never()).markFailed(eq(GEN), anyLong(), anyString(), anyInt(), anyString());
+    }
+
+    @Test
+    void vectorsAddedToAVersionThatWasReplacedMeanwhileAreRemoved() {
+        milvus.put(new Chunk(DOC, 3, 0, List.of(), "新版本", 0, 3));
+        // Publishing v3 superseded v2 and took the lease away.
+        when(index.renewLease(eq(GEN), eq(ID), anyString(), any())).thenReturn(false);
+        when(index.holdsLease(eq(GEN), eq(ID), anyString())).thenReturn(false);
+        when(index.findById(GEN, ID)).thenReturn(Optional.of(
+                new IndexState(ID, DOC, 2, IndexStatus.SUPERSEDED, 1, NOW, null, 3, NOW, null)));
+
+        dispatcher.index(twoModels, lacking(VectorSide.PRIMARY, 0));
+
+        assertThat(milvus.ids()).containsExactly("contract-1:v3:0");
+        verify(index, never()).markVectorsAdded(anyInt(), anyLong(), anyString(), anyInt());
     }
 }

@@ -2,6 +2,7 @@ package io.github.yitingzhiqi.trustscf.knowledge;
 
 import io.github.yitingzhiqi.trustscf.common.ai.ChatRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.ChatResult;
+import io.github.yitingzhiqi.trustscf.common.ai.EmbeddingModelId;
 import io.github.yitingzhiqi.trustscf.common.ai.EmbeddingRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.EmbeddingResult;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClient;
@@ -15,6 +16,8 @@ import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -52,6 +55,35 @@ public final class FakeModelClient implements ModelClient {
     /** Makes embedding calls wait until the latch opens; {@code null} lets them through again. */
     public void holdEmbeddings(java.util.concurrent.CountDownLatch gate) {
         this.embedGate = gate;
+    }
+
+    private final Map<ModelProvider, ModelClientException.Kind> embeddingFailures = new ConcurrentHashMap<>();
+    private final List<ModelProvider> embeddedBy = java.util.Collections.synchronizedList(new ArrayList<>());
+    private volatile ModelProvider slowEmbeddings;
+    private volatile java.util.function.Function<RerankRequest, ModelProvider> rerankedBy = r -> ModelProvider.QWEN;
+
+    /** Makes the embedding calls to one vendor fail with this kind until {@code null} is set again. */
+    public void failEmbeddings(ModelProvider provider, ModelClientException.Kind kind) {
+        if (kind == null) {
+            embeddingFailures.remove(provider);
+        } else {
+            embeddingFailures.put(provider, kind);
+        }
+    }
+
+    /** Makes one vendor never answer embedding calls; the caller has to give up. {@code null} heals it. */
+    public void hangEmbeddings(ModelProvider provider) {
+        this.slowEmbeddings = provider;
+    }
+
+    /** The vendors asked for embeddings, failed calls included, in order. */
+    public List<ModelProvider> embeddedBy() {
+        return List.copyOf(embeddedBy);
+    }
+
+    /** Whom the rerank scores come from, as when the gateway falls back. */
+    public void rerankedBy(java.util.function.Function<RerankRequest, ModelProvider> provider) {
+        this.rerankedBy = provider;
     }
 
     public int rerankCalls() {
@@ -142,9 +174,20 @@ public final class FakeModelClient implements ModelClient {
 
     @Override
     public EmbeddingResult embed(EmbeddingRequest request) {
-        ModelClientException.Kind kind = failure;
+        EmbeddingModelId id = request.model();
+        ModelProvider provider = id == null ? ModelProvider.QWEN : id.provider();
+        embeddedBy.add(provider);
+        ModelClientException.Kind kind = failure != null ? failure : embeddingFailures.get(provider);
         if (kind != null) {
-            throw new ModelClientException(kind, ModelProvider.QWEN, 0, "simulated", null);
+            throw new ModelClientException(kind, provider, 0, "simulated", null);
+        }
+        if (provider == slowEmbeddings) {
+            try {
+                Thread.sleep(Duration.ofSeconds(30));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ModelClientException(ModelClientException.Kind.UNAVAILABLE, provider, 0, "interrupted", e);
+            }
         }
         embedCalls.incrementAndGet();
         java.util.concurrent.CountDownLatch gate = embedGate;
@@ -161,9 +204,9 @@ public final class FakeModelClient implements ModelClient {
         int dims = request.dimensions() == null ? 1024 : request.dimensions();
         List<float[]> vectors = new ArrayList<>();
         for (String text : request.texts()) {
-            vectors.add(vector(text, dims));
+            vectors.add(vector(provider, text, dims));
         }
-        return new EmbeddingResult(vectors, ModelProvider.QWEN, "fake-embedding", dims, TokenUsage.NONE,
+        return new EmbeddingResult(vectors, provider, "fake-embedding", dims, TokenUsage.NONE,
                 Duration.ZERO);
     }
 
@@ -188,7 +231,7 @@ public final class FakeModelClient implements ModelClient {
         ranked.sort(java.util.Comparator.comparingDouble(RerankResult.Ranked::score).reversed()
                 .thenComparingInt(RerankResult.Ranked::index));
         int n = request.topN() == null ? ranked.size() : Math.min(request.topN(), ranked.size());
-        return new RerankResult(ranked.subList(0, n), ModelProvider.QWEN, "fake-rerank", TokenUsage.NONE,
+        return new RerankResult(ranked.subList(0, n), rerankedBy.apply(request), "fake-rerank", TokenUsage.NONE,
                 Duration.ZERO);
     }
 
@@ -205,9 +248,15 @@ public final class FakeModelClient implements ModelClient {
     }
 
     public static float[] vector(String text, int dims) {
+        return vector(ModelProvider.QWEN, text, dims);
+    }
+
+    /** Every vendor has its own vector space: the same text gives unrelated vectors. */
+    public static float[] vector(ModelProvider provider, String text, int dims) {
+        int salt = provider == ModelProvider.QWEN ? 0 : provider.ordinal() * 104_729;
         float[] v = new float[dims];
         for (int i = 0; i + 1 < text.length(); i++) {
-            int h = (text.charAt(i) * 31 + text.charAt(i + 1)) & 0x7fffffff;
+            int h = (text.charAt(i) * 31 + text.charAt(i + 1) + salt) & 0x7fffffff;
             v[h % dims] += 1f;
         }
         v[0] += 0.001f; // never the zero vector, which cosine similarity cannot handle

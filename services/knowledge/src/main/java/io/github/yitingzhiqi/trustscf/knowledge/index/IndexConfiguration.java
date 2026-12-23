@@ -29,9 +29,16 @@ class IndexConfiguration {
         RestClient milvus = milvusClient(properties.milvus());
         RestClient elasticsearch = elasticsearchClient(properties.elasticsearch());
         JsonMapper json = JsonMapper.builder().build();
-        return new IndexStores(g -> new IndexStores.Pair(
+        return new IndexStores(g -> new IndexStores.Stores(
                 new MilvusChunkStore(milvus, g.vectorCollection(), g.spec().dimensions()),
+                g.backupVectorCollection() == null ? null
+                        : new MilvusChunkStore(milvus, g.backupVectorCollection(), g.spec().dimensions()),
                 new ElasticsearchChunkStore(elasticsearch, json, g.keywordIndex())));
+    }
+
+    @Bean
+    ModelPauses modelPauses(IndexProperties properties, Clock clock) {
+        return new ModelPauses(properties.embedding().pauseAfterFailure(), clock);
     }
 
     private static RestClient milvusClient(IndexProperties.Milvus milvus) {
@@ -61,7 +68,7 @@ class IndexConfiguration {
         if (!DIMENSIONS.contains(dimensions)) {
             throw new IllegalStateException("trustscf.knowledge.index.embedding.dimensions must be one of " + DIMENSIONS);
         }
-        // Fails at startup, not at the next rebuild, when the chunk settings make no sense.
+        // Fails at startup, not at the next rebuild, when the chunk settings or the models make no sense.
         IndexSpec.configured(properties).chunker();
         return new IndexGenerations(generations, index, stores, properties, clock, transactions);
     }
@@ -69,14 +76,14 @@ class IndexConfiguration {
     @Bean
     IndexDispatcher indexDispatcher(IndexRepository index, DocumentRepository versions, ObjectStore originals,
             ModelClient model, IndexGenerationRepository generations, IndexProperties properties, Clock clock,
-            TransactionOperations transactions) {
+            TransactionOperations transactions, ModelPauses pauses) {
         IndexProperties.Dispatch d = properties.dispatch();
         if (properties.milvus().readTimeout().compareTo(d.lease()) >= 0
                 || properties.elasticsearch().readTimeout().compareTo(d.lease()) >= 0) {
             throw new IllegalStateException("index store read timeouts must be shorter than trustscf.knowledge.index.dispatch.lease");
         }
         return new IndexDispatcher(index, versions, originals, model, generations, properties.embedding().sliceSize(),
-                d.lease(), d.initialBackoff(), d.maxBackoff(), clock, transactions);
+                d.lease(), d.initialBackoff(), d.maxBackoff(), clock, transactions, pauses);
     }
 
     private static JdkClientHttpRequestFactory requestFactory(Duration connectTimeout, Duration readTimeout) {

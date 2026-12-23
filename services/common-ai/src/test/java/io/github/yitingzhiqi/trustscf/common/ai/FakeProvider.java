@@ -33,7 +33,15 @@ final class FakeProvider implements AutoCloseable {
         }
     }
 
-    record Reply(int status, String body, long delayMillis) {
+    record Reply(int status, String body, long delayMillis, Map<String, String> headers) {
+        Reply(int status, String body, long delayMillis) {
+            this(status, body, delayMillis, Map.of());
+        }
+
+        Reply with(String header, String value) {
+            return new Reply(status, body, delayMillis, Map.of(header, value));
+        }
+
         static Reply ok(String body) {
             return new Reply(200, body, 0);
         }
@@ -73,6 +81,7 @@ final class FakeProvider implements AutoCloseable {
             byte[] out = reply.body().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.getResponseHeaders().add("retry-after-ms", "10");
+            reply.headers().forEach(exchange.getResponseHeaders()::add);
             try {
                 exchange.sendResponseHeaders(reply.status(), out.length);
                 exchange.getResponseBody().write(out);

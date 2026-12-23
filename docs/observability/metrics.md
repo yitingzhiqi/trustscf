@@ -47,7 +47,7 @@ HTTP 5xx 错误率阈值 1%，p99 阈值 2 秒，沿用 [T501](https://github.co
 | `io_error` | 传输、响应读取或适配失败，包括 `upstream_body_too_large`、Responses 转换失败 |
 | `circuit_open` | 已有熔断器拒绝发起请求 |
 
-缺少提供方配置时，若路由切换到下一个提供方，只增加 `provider_unavailable` 回退计数。其他固定回退原因是 `upstream_429`、`upstream_5xx`、`upstream_timeout`、`upstream_io` 和 `circuit_open`。启动时按配置推导并注册实际路由可达的提供方组合和这些原因，默认组合为 `qwen → deepseek`。
+缺少提供方配置时，若路由切换到下一个提供方，只增加 `provider_unavailable` 回退计数。其他固定回退原因是 `upstream_429`、`upstream_5xx`、`upstream_timeout`、`upstream_io`、`upstream_arrears`（欠费，ADR-0047）和 `circuit_open`。启动时按配置推导并注册实际路由可达的提供方组合和这些原因，默认组合为 `qwen → deepseek`。
 
 每次非 `success` 的上游尝试记录 `event=upstream_failure`。通过外部 `requestId` 关联 k6、失败日志和网关请求完成日志，再用完成日志的 `usageRecordId` 查询 `llm_usage_record.request_id`。后者是内部 UUID，只有构造了用量行才会出现在日志中。模型、调用方和请求 ID 仅用于日志，指标标签使用有界的提供方、端点和结果。
 

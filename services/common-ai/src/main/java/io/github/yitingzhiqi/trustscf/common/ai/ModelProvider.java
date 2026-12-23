@@ -11,8 +11,8 @@ public enum ModelProvider {
     /** Anthropic Messages API (native protocol). Chat only: Anthropic has no embedding model. */
     CLAUDE,
     /**
-     * OpenAI Chat Completions. Chat only, used as the evaluation judge (T207) so that answers from Qwen are not
-     * graded by Qwen. Reasoning models: no temperature, the token limit includes reasoning tokens.
+     * OpenAI Chat Completions, used as the evaluation judge (T207) so that answers from Qwen are not graded by
+     * Qwen, and embeddings, the second vendor next to Qwen (ADR-0047). Reasoning models: no temperature, the token limit includes reasoning tokens.
      */
     OPENAI,
     /** DeepSeek Chat Completions (OpenAI-compatible protocol). Chat and tool calling only. */

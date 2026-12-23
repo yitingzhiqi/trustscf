@@ -26,7 +26,7 @@ export interface Citation {
 }
 
 export interface Degradation {
-  stage: 'VECTOR' | 'RERANK' | 'DOCUMENT_RERANK'
+  stage: 'VECTOR' | 'VECTOR_PRIMARY' | 'RERANK' | 'DOCUMENT_RERANK' | 'RERANK_PRIMARY'
   reason: string
 }
 

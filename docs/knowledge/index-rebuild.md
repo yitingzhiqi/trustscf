@@ -1,6 +1,6 @@
 # 重建检索索引
 
-改了切片长度、重叠、文档开头长度、向量维度，或改了切片、向量输入、ES 映射的代码之后，用本页的命令把已有文档按新规则重建一遍。设计理由见 [ADR-0041](../adr/0041-index-generations.md)。
+改了切片长度、重叠、文档开头长度、向量维度、向量模型，或改了切片、向量输入、ES 映射的代码之后，用本页的命令把已有文档按新规则重建一遍。设计理由见 [ADR-0041](../adr/0041-index-generations.md)。
 
 ## 什么时候需要
 
@@ -39,5 +39,16 @@ make index-drop                         # 删掉备用索引（约 2 分钟后�
 | 409 `INDEX_STANDBY_EXISTS` | 上次的旧索引还留着。确认不再需要回滚后 `make index-drop`，再重建 |
 | 409 `INDEX_GENERATION_BEHIND` | 目标索引还缺文档。等它补齐再切 |
 | 等待超时 | 服务在后台继续建。再执行一次 `make index-rebuild` 接着等，或用 `INDEX_WAIT_SECONDS` 调长 |
+| `vectors still missing` 或 `without the vectors of one model` | 这些文档已能检索，只差其中一个向量模型的那份。模型恢复后自动补齐，不用操作。一直不减就看服务日志：可能是那家欠费或限流 |
 
-不能用它换向量模型，原因见 ADR-0041 的“后果”。
+## 换向量模型，或加一个备用模型
+
+向量模型记在每一代索引上，改配置后重建即可，过程与上面相同。
+
+```bash
+# knowledge 的环境变量，改后重启，再重建
+TRUSTSCF_KNOWLEDGE_EMBEDDING_BACKUP_MODEL=openai/text-embedding-3-large
+make index-rebuild
+```
+
+配了备用模型后，每个文档向量化两次，原文会发给两家厂商。千问停用时，新文档照常建索引，检索自动改用备用向量。想关掉就清空变量再重建一次。经 llm-gateway 调用时，网关也要有 `TRUSTSCF_OPENAI_API_KEY`。设计理由见 [ADR-0047](../adr/0047-embedding-and-rerank-backup.md)。

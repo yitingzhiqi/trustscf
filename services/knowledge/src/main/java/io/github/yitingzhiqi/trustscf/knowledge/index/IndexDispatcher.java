@@ -13,8 +13,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,6 +49,9 @@ import org.springframework.transaction.support.TransactionOperations;
  *       indexed version searchable until a newer one is completely written.</li>
  * </ol>
  *
+ * <p>With a backup embedding model (ADR-0047) every chunk gets a vector from each model, in separate collections. A
+ * version is published as soon as one of them has it; the other collection is filled once its model works again.
+ *
  * <p>Model, Milvus, Elasticsearch and S3 outages leave the version PENDING with exponential backoff; they never
  * fail it, since they heal by themselves (a missing model key too, once it is added).
  */
@@ -62,10 +69,12 @@ public class IndexDispatcher {
     private final AnchorBackoff backoff;
     private final Clock clock;
     private final TransactionOperations tx;
+    private final ModelPauses pauses;
 
     public IndexDispatcher(IndexRepository index, DocumentRepository versions, ObjectStore originals,
             ModelClient model, IndexGenerationRepository generations, int sliceSize, Duration lease,
-            Duration initialBackoff, Duration maxBackoff, Clock clock, TransactionOperations tx) {
+            Duration initialBackoff, Duration maxBackoff, Clock clock, TransactionOperations tx,
+            ModelPauses pauses) {
         if (sliceSize < 1) {
             throw new IllegalArgumentException("sliceSize must be positive");
         }
@@ -79,6 +88,7 @@ public class IndexDispatcher {
         this.backoff = new AnchorBackoff(initialBackoff, maxBackoff);
         this.clock = clock;
         this.tx = tx;
+        this.pauses = pauses;
     }
 
     /** Indexes up to {@code limit} due versions into one generation; returns how many were due. */
@@ -92,7 +102,7 @@ public class IndexDispatcher {
         return due.size();
     }
 
-    /** Indexes one version if it is still PENDING and due, and returns its state afterwards. */
+    /** Works on one version if it still has work and is due, and returns its state afterwards. */
     public IndexState index(IndexTarget target, IndexState state) {
         Instant now = clock.instant();
         String token = UUID.randomUUID().toString();
@@ -101,7 +111,11 @@ public class IndexDispatcher {
         }
         int attempt = state.attempts() + 1;
         try {
-            run(target, state, token, attempt);
+            if (state.missingVectors() == null) {
+                run(target, state, token, attempt);
+            } else {
+                addMissingVectors(target, state, token, attempt);
+            }
         } catch (ModelClientException e) {
             retry(target, state, token, attempt, "MODEL_" + e.kind().name(), e.getMessage());
         } catch (IndexUnavailableException e) {
@@ -115,6 +129,26 @@ public class IndexDispatcher {
         return current(target, state);
     }
 
+    /** The recorded original, or why it must not be indexed. */
+    private record Original(DocumentVersion version, String text, String problem) {
+    }
+
+    private Original original(IndexState state) {
+        DocumentVersion v = versions.findById(state.versionId()).orElseThrow();
+        Optional<byte[]> original = originals.get(v.objectKey());
+        if (original.isEmpty()) {
+            log.warn("Document {} v{} not indexed: the original is missing from the object store", state.docId(),
+                    state.version());
+            return new Original(v, null, "ORIGINAL_MISSING");
+        }
+        if (!Digest.sha256(original.get()).toHex().equals(v.contentHash())) {
+            log.warn("Document {} v{} not indexed: the original no longer matches its recorded hash", state.docId(),
+                    state.version());
+            return new Original(v, null, "CONTENT_MISMATCH");
+        }
+        return new Original(v, new String(original.get(), StandardCharsets.UTF_8), null);
+    }
+
     private void run(IndexTarget target, IndexState state, String token, int attempt) {
         String docId = state.docId();
         int version = state.version();
@@ -123,32 +157,28 @@ public class IndexDispatcher {
             locked(docId, () -> supersede(target, state, token, attempt));
             return;
         }
-        DocumentVersion v = versions.findById(state.versionId()).orElseThrow();
-        Optional<byte[]> original = originals.get(v.objectKey());
-        if (original.isEmpty()) {
-            index.markFailed(target.generationId(), state.versionId(), token, attempt, "ORIGINAL_MISSING");
-            log.warn("Document {} v{} not indexed: the original is missing from the object store", docId, version);
+        Original original = original(state);
+        if (original.problem() != null) {
+            index.markFailed(target.generationId(), state.versionId(), token, attempt, original.problem());
             return;
         }
-        if (!Digest.sha256(original.get()).toHex().equals(v.contentHash())) {
-            index.markFailed(target.generationId(), state.versionId(), token, attempt, "CONTENT_MISMATCH");
-            log.warn("Document {} v{} not indexed: the original no longer matches its recorded hash", docId, version);
-            return;
-        }
-        String text = new String(original.get(), StandardCharsets.UTF_8);
-        List<Chunk> chunks = target.chunker().chunk(docId, version, text);
-        DocumentLead lead = target.chunker().lead(text, v.title());
+        DocumentVersion v = original.version();
+        List<Chunk> chunks = target.chunker().chunk(docId, version, original.text());
+        DocumentLead lead = target.chunker().lead(original.text(), v.title());
         // Before paying for vectors, so that a store that is down costs nothing.
         if (!whileWritable(target, () -> target.stores().forEach(ChunkStore::ensureReady))) {
             logDropped(target, state);
             return;
         }
+        Set<VectorSide> missing = EnumSet.noneOf(VectorSide.class);
         for (int from = 0; from < chunks.size(); from += sliceSize) {
             List<Chunk> slice = chunks.subList(from, Math.min(from + sliceSize, chunks.size()));
-            List<float[]> vectors = model.embed(new EmbeddingRequest(
-                    slice.stream().map(c -> embeddingInput(v, c, lead)).toList(), target.dimensions())).vectors();
-            var batch = new ChunkBatch(v, slice, vectors, lead);
-            if (!whileWritable(target, () -> target.stores().forEach(store -> store.upsert(batch)))) {
+            Map<IndexTarget.Vectors, List<float[]>> vectors = embed(target, state, token,
+                    slice.stream().map(c -> embeddingInput(v, c, lead)).toList(), missing);
+            if (!whileWritable(target, () -> {
+                vectors.forEach((side, values) -> side.store().upsert(new ChunkBatch(v, slice, values, lead)));
+                target.keywords().upsert(new ChunkBatch(v, slice, vectors.values().iterator().next(), lead));
+            })) {
                 logDropped(target, state);
                 return;
             }
@@ -163,7 +193,102 @@ public class IndexDispatcher {
         // The generation before the document's rows: a switch waits for this publication or comes first (ADR-0041).
         if (!whileWritable(target, () -> {
             index.lockDocument(docId);
-            publish(target, state, token, attempt, chunks.size());
+            publish(target, state, token, attempt, chunks.size(), missing.stream().findFirst().orElse(null));
+        })) {
+            logDropped(target, state);
+        }
+    }
+
+    /**
+     * Embeds one slice with every model that still works for this version (ADR-0047). A model that fails is added to
+     * {@code missing} and not asked again for this version; its vectors are added later. Only when no model is left
+     * does the failure reach the caller and the version waits, as it always does with a single model.
+     */
+    private Map<IndexTarget.Vectors, List<float[]>> embed(IndexTarget target, IndexState state, String token,
+            List<String> texts, Set<VectorSide> missing) {
+        List<IndexTarget.Vectors> open = target.vectors().stream().filter(v -> !missing.contains(v.side())).toList();
+        boolean anyReady = open.stream().anyMatch(v -> !pauses.paused(v.model()));
+        Map<IndexTarget.Vectors, List<float[]>> vectors = new LinkedHashMap<>();
+        ModelClientException failure = null;
+        for (IndexTarget.Vectors side : open) {
+            if (anyReady && pauses.paused(side.model())) {
+                missing.add(side.side());
+                continue;
+            }
+            try {
+                vectors.put(side, embed(target, side, texts));
+            } catch (ModelClientException e) {
+                failure = failure == null ? e : failure;
+                missing.add(side.side());
+                // The model may have used up most of the lease before it failed. A lost lease shows after the slice.
+                index.renewLease(target.generationId(), state.versionId(), token, clock.instant().plus(lease));
+                log.warn("Document {} v{}: no {} vectors for now, {} failed ({})", state.docId(), state.version(),
+                        side.side(), side.model(), e.kind());
+            }
+        }
+        if (vectors.isEmpty()) {
+            throw failure;
+        }
+        return vectors;
+    }
+
+    private List<float[]> embed(IndexTarget target, IndexTarget.Vectors side, List<String> texts) {
+        try {
+            List<float[]> vectors = model.embed(new EmbeddingRequest(texts, target.dimensions(), side.model()))
+                    .vectors();
+            pauses.succeeded(side.model());
+            return vectors;
+        } catch (ModelClientException e) {
+            pauses.failed(side.model());
+            throw e;
+        }
+    }
+
+    /**
+     * Completes a version that was published while one model was down. It stays searchable all the time; only the
+     * collection of that model is written.
+     */
+    private void addMissingVectors(IndexTarget target, IndexState state, String token, int attempt) {
+        IndexTarget.Vectors side = target.vectors().stream().filter(v -> v.side() == state.missingVectors())
+                .findFirst().orElseThrow();
+        if (pauses.paused(side.model())) {
+            // Just failed for another document: no attempt, so no longer backoff either.
+            index.markRetry(target.generationId(), state.versionId(), token, state.attempts(),
+                    pauses.until(side.model()), "MODEL_PAUSED");
+            return;
+        }
+        Original original = original(state);
+        if (original.problem() != null) {
+            retry(target, state, token, attempt, original.problem(), "the original cannot be used");
+            return;
+        }
+        DocumentVersion v = original.version();
+        List<Chunk> chunks = target.chunker().chunk(state.docId(), state.version(), original.text());
+        DocumentLead lead = target.chunker().lead(original.text(), v.title());
+        boolean held = true;
+        for (int from = 0; held && from < chunks.size(); from += sliceSize) {
+            List<Chunk> slice = chunks.subList(from, Math.min(from + sliceSize, chunks.size()));
+            List<float[]> vectors = embed(target, side, slice.stream().map(c -> embeddingInput(v, c, lead)).toList());
+            if (!whileWritable(target, () -> {
+                side.store().ensureReady();
+                side.store().upsert(new ChunkBatch(v, slice, vectors, lead));
+            })) {
+                logDropped(target, state);
+                return;
+            }
+            held = index.renewLease(target.generationId(), state.versionId(), token, clock.instant().plus(lease));
+        }
+        if (!whileWritable(target, () -> {
+            index.lockDocument(state.docId());
+            if (index.holdsLease(target.generationId(), state.versionId(), token)) {
+                side.store().deleteFromSeq(state.docId(), state.version(), chunks.size());
+                side.store().deleteOlderThan(state.docId(), state.version());
+                index.markVectorsAdded(target.generationId(), state.versionId(), token, attempt);
+                log.info("Document {} v{}: missing {} vectors added", state.docId(), state.version(), side.side());
+            } else if (current(target, state).status() == IndexStatus.SUPERSEDED) {
+                // A newer version was published meanwhile and removed older chunks before we wrote ours.
+                side.store().deleteVersion(state.docId(), state.version());
+            }
         })) {
             logDropped(target, state);
         }
@@ -203,7 +328,8 @@ public class IndexDispatcher {
     }
 
     /** Under the generation and document locks: makes this version the searchable one, or supersedes it. */
-    private void publish(IndexTarget target, IndexState state, String token, int attempt, int chunkCount) {
+    private void publish(IndexTarget target, IndexState state, String token, int attempt, int chunkCount,
+            VectorSide missing) {
         String docId = state.docId();
         int version = state.version();
         if (!index.holdsLease(target.generationId(), state.versionId(), token)) {
@@ -220,7 +346,8 @@ public class IndexDispatcher {
             store.deleteFromSeq(docId, version, chunkCount);
             store.deleteOlderThan(docId, version);
         }
-        index.markIndexed(target.generationId(), state.versionId(), token, attempt, chunkCount, clock.instant());
+        index.markIndexed(target.generationId(), state.versionId(), token, attempt, chunkCount, clock.instant(),
+                missing, clock.instant().plus(backoff.after(attempt)));
         int superseded = index.supersedeOlderIndexed(target.generationId(), docId, version);
         log.info("Document {} v{} indexed: {} chunks; {} older version(s) superseded", docId, version, chunkCount,
                 superseded);

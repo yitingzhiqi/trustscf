@@ -4,12 +4,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import io.github.yitingzhiqi.trustscf.common.ai.EmbeddingModelId;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException.Kind;
+import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
 import io.github.yitingzhiqi.trustscf.knowledge.FakeModelClient;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentType;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexUnavailableException;
+import io.github.yitingzhiqi.trustscf.knowledge.index.ModelPauses;
+import io.github.yitingzhiqi.trustscf.knowledge.index.VectorSide;
+import io.github.yitingzhiqi.trustscf.knowledge.search.HybridSearchService.VectorRoute;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchResult.Degradation;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchResult.Stage;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -24,8 +30,15 @@ import org.junit.jupiter.api.Test;
 
 class HybridSearchServiceTest {
 
+    private static final EmbeddingModelId QWEN = EmbeddingModelId.parse("qwen/text-embedding-v4");
+    private static final EmbeddingModelId OPENAI = EmbeddingModelId.parse("openai/text-embedding-3-large");
+
     private final FakeModelClient model = new FakeModelClient();
     private final FakeVectors vectors = new FakeVectors();
+    private final FakeVectors backup = new FakeVectors();
+    private final List<VectorRoute> routes = new ArrayList<>(List.of(
+            new VectorRoute(VectorSide.PRIMARY, QWEN, vectors)));
+    private final ModelPauses pauses = new ModelPauses(Duration.ofMinutes(5), Clock.systemUTC());
     private final FakeKeywords keywords = new FakeKeywords();
     private final Map<String, Integer> indexed = new HashMap<>();
     private final List<Set<String>> indexedQueries = new ArrayList<>();
@@ -41,20 +54,25 @@ class HybridSearchServiceTest {
         service.close();
     }
 
+    /** From now on the index has a second collection, filled by another model. */
+    private void withBackup() {
+        routes.add(new VectorRoute(VectorSide.BACKUP, OPENAI, backup));
+    }
+
     private HybridSearchService service(boolean rerank, Duration vectorTimeout) {
         return service(rerank, vectorTimeout, 0);
     }
 
     private HybridSearchService service(boolean rerank, Duration vectorTimeout, double documentWeight) {
         SearchProperties props = new SearchProperties(30, 60, 5, 20, 500, vectorTimeout,
-                new SearchProperties.Rerank(rerank, 20, documentWeight));
-        var index = new HybridSearchService.SearchIndex(1, vectors, keywords, ids -> {
+                new SearchProperties.Rerank(rerank, 20, documentWeight), Duration.ofMillis(300));
+        var index = new HybridSearchService.SearchIndex(1, routes, keywords, ids -> {
             indexedQueries.add(Set.copyOf(ids));
             Map<String, Integer> out = new HashMap<>(indexed);
             out.keySet().retainAll(ids);
             return out;
         }, 64);
-        return new HybridSearchService(() -> index, model, props);
+        return new HybridSearchService(() -> index, model, props, pauses);
     }
 
     private static StoredChunk chunk(String docId, int version, int seq, String text) {
@@ -307,6 +325,114 @@ class HybridSearchServiceTest {
                 .isInstanceOf(SearchUnavailableException.class);
     }
 
+    // ---- a second embedding model, a stand-in reranker (ADR-0047) ---------------------------------
+
+    /** One chunk only the primary vectors find, one only the backup vectors find. */
+    private StoredChunk[] oneHitPerCollection() {
+        withBackup();
+        StoredChunk a = chunk("c1", 1, 0, "甲");
+        StoredChunk b = chunk("c1", 1, 1, "乙");
+        indexed.put("c1", 1);
+        vectors.hits(a);
+        backup.hits(b);
+        keywords.store(a, b);
+        return new StoredChunk[] {a, b};
+    }
+
+    @Test
+    void theBackupVectorsAreNotUsedWhileThePrimaryModelWorks() {
+        StoredChunk[] c = oneHitPerCollection();
+
+        SearchResult r = service.search("付款", 5, SearchFilter.NONE);
+
+        assertThat(ids(r)).containsExactly(c[0].chunkId());
+        assertThat(r.degraded()).isEmpty();
+        assertThat(model.embeddedBy()).containsExactly(ModelProvider.QWEN);
+    }
+
+    @Test
+    void aFailedPrimaryModelIsReplacedByTheBackupModelAndItsOwnCollection() {
+        StoredChunk[] c = oneHitPerCollection();
+        model.failEmbeddings(ModelProvider.QWEN, Kind.NOT_CONFIGURED);
+
+        SearchResult r = service.search("付款", 5, SearchFilter.NONE);
+
+        assertThat(ids(r)).containsExactly(c[1].chunkId());
+        assertThat(r.degraded()).containsExactly(new Degradation(Stage.VECTOR_PRIMARY, "MODEL_NOT_CONFIGURED"));
+        assertThat(backup.lastVector).isEqualTo(FakeModelClient.vector(ModelProvider.OPENAI, "付款", 64));
+        assertThat(vectors.calls).as("never searched with another model's vector").isZero();
+
+        // The next search does not wait for the broken model again.
+        SearchResult next = service.search("付款", 5, SearchFilter.NONE);
+        assertThat(ids(next)).containsExactly(c[1].chunkId());
+        assertThat(next.degraded()).containsExactly(new Degradation(Stage.VECTOR_PRIMARY, "MODEL_PAUSED"));
+        assertThat(model.embeddedBy()).containsExactly(ModelProvider.QWEN, ModelProvider.OPENAI, ModelProvider.OPENAI);
+    }
+
+    @Test
+    void aPrimaryModelThatHangsLeavesTimeForTheBackup() {
+        StoredChunk[] c = oneHitPerCollection();
+        model.hangEmbeddings(ModelProvider.QWEN);
+
+        SearchResult r = service.search("付款", 5, SearchFilter.NONE);
+
+        assertThat(ids(r)).containsExactly(c[1].chunkId());
+        assertThat(r.degraded()).containsExactly(new Degradation(Stage.VECTOR_PRIMARY, "MODEL_UNAVAILABLE"));
+    }
+
+    @Test
+    void aPausedPrimaryModelIsStillAskedWhenTheBackupFails() {
+        StoredChunk[] c = oneHitPerCollection();
+        pauses.failed(QWEN);
+        model.failEmbeddings(ModelProvider.OPENAI, Kind.UNAVAILABLE);
+
+        SearchResult r = service.search("付款", 5, SearchFilter.NONE);
+
+        assertThat(ids(r)).containsExactly(c[0].chunkId());
+        assertThat(r.degraded()).isEmpty();
+        assertThat(pauses.paused(QWEN)).isFalse();
+    }
+
+    @Test
+    void withBothModelsDownTheSearchDegradesToBm25() {
+        StoredChunk[] c = oneHitPerCollection();
+        keywords.hits(c[1]);
+        model.failEmbeddings(ModelProvider.QWEN, Kind.UNAVAILABLE);
+        model.failEmbeddings(ModelProvider.OPENAI, Kind.RATE_LIMITED);
+
+        SearchResult r = service.search("乙", 5, SearchFilter.NONE);
+
+        assertThat(ids(r)).containsExactly(c[1].chunkId());
+        assertThat(r.degraded()).containsExactly(new Degradation(Stage.VECTOR, "MODEL_RATE_LIMITED"));
+    }
+
+    @Test
+    void scoresFromAStandInRerankerAreReportedOnce() {
+        StoredChunk first = clause("f1", "保理商：甲方保理公司");
+        StoredChunk second = clause("f2", "保理商：乙方保理公司");
+        indexed.put("f1", 1);
+        indexed.put("f2", 1);
+        vectors.hits(first, second);
+        keywords.store(first, second);
+        try (HybridSearchService twoLevel = service(true, Duration.ofSeconds(5), 0.5)) {
+            assertThat(twoLevel.search("融资利率", 2, SearchFilter.NONE).calibratedScores()).isTrue();
+            model.rerankedBy(req -> ModelProvider.DEEPSEEK);
+
+            SearchResult r = twoLevel.search("融资利率", 2, SearchFilter.NONE);
+
+            assertThat(r.reranked()).isTrue();
+            assertThat(r.calibratedScores()).isFalse();
+            assertThat(r.degraded()).containsExactly(new Degradation(Stage.RERANK_PRIMARY, "SCORED_BY_DEEPSEEK"));
+
+            // Only the document scores come from the stand-in: the chunk scores keep their meaning.
+            model.rerankedBy(req -> req.documents().stream().anyMatch(d -> d.contains("融资利率"))
+                    ? ModelProvider.QWEN : ModelProvider.DEEPSEEK);
+            SearchResult mixed = twoLevel.search("融资利率", 2, SearchFilter.NONE);
+            assertThat(mixed.calibratedScores()).isTrue();
+            assertThat(mixed.degraded()).containsExactly(new Degradation(Stage.DOCUMENT_RERANK, "SCORED_BY_DEEPSEEK"));
+        }
+    }
+
     // ---- validation -------------------------------------------------------------------------------
 
     @Test
@@ -324,12 +450,13 @@ class HybridSearchServiceTest {
     @Test
     void settingsAreChecked() {
         var rerank = new SearchProperties.Rerank(true, 10, 0);
-        assertThatThrownBy(() -> new SearchProperties(30, 60, 5, 20, 500, Duration.ofSeconds(1), rerank))
+        assertThatThrownBy(() -> new SearchProperties(30, 60, 5, 20, 500, Duration.ofSeconds(1), rerank,
+                Duration.ofMillis(500)))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SearchProperties(30, 0, 5, 20, 500, Duration.ofSeconds(1),
-                new SearchProperties.Rerank(false, 0, 0))).isInstanceOf(IllegalArgumentException.class);
+                new SearchProperties.Rerank(false, 0, 0), Duration.ofMillis(500))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SearchProperties(30, 60, 5, 20, 500, Duration.ZERO,
-                new SearchProperties.Rerank(false, 0, 0))).isInstanceOf(IllegalArgumentException.class);
+                new SearchProperties.Rerank(false, 0, 0), Duration.ofMillis(500))).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

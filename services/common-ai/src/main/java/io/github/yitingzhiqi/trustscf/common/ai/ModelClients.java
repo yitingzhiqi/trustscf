@@ -40,7 +40,7 @@ public final class ModelClients {
     }
 
     /**
-     * @param qwenApiKey   DashScope key, or blank to leave Qwen (and embeddings) unwired
+     * @param qwenApiKey   DashScope key, or blank to leave Qwen (chat, embeddings, rerank) unwired
      * @param claudeApiKey Anthropic key, or blank to leave Claude unwired
      */
     public static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey) {
@@ -85,11 +85,11 @@ public final class ModelClients {
     private static DefaultModelClient create(ModelClientProperties props, String qwenApiKey, String claudeApiKey,
             String openAiApiKey, String deepSeekApiKey, Gateway gateway, ObservationRegistry observations) {
         List<ChatBackend> chat = new ArrayList<>();
-        EmbeddingBackend embedding = null;
+        List<EmbeddingBackend> embeddings = new ArrayList<>();
         RerankBackend rerank = null;
         if (hasText(qwenApiKey)) {
             chat.add(qwenChat(props, qwenApiKey, gateway, observations));
-            embedding = qwenEmbedding(props, qwenApiKey, gateway);
+            embeddings.add(qwenEmbedding(props, qwenApiKey, gateway));
             ModelClientProperties.Qwen qwen = props.getQwen();
             String rerankUrl = gateway == null ? qwen.getRerankBaseUrl() : gateway.url();
             rerank = new RerankBackend(ModelProvider.QWEN, rerankUrl, qwenApiKey, qwen.getRerankModel(),
@@ -100,6 +100,7 @@ public final class ModelClients {
         }
         if (hasText(openAiApiKey)) {
             chat.add(openAiChat(props, openAiApiKey, gateway, observations));
+            embeddings.add(openAiEmbedding(props, openAiApiKey, gateway));
         }
         if (hasText(deepSeekApiKey)) {
             chat.add(deepSeekChat(props, deepSeekApiKey, gateway, observations));
@@ -108,7 +109,7 @@ public final class ModelClients {
             throw new IllegalArgumentException("trustscf.ai.qwen.embedding-dimensions must be one of "
                     + EmbeddingRequest.SUPPORTED_DIMENSIONS);
         }
-        return new DefaultModelClient(chat, embedding, rerank, props.getDefaultChatProvider(), props.getMaxTokens(),
+        return new DefaultModelClient(chat, embeddings, rerank, props.getDefaultChatProvider(), props.getMaxTokens(),
                 props.getQwen().getEmbeddingDimensions());
     }
 
@@ -149,21 +150,32 @@ public final class ModelClients {
 
     private static EmbeddingBackend qwenEmbedding(ModelClientProperties props, String apiKey, Gateway gateway) {
         ModelClientProperties.Qwen qwen = props.getQwen();
-        String modelName = gateway == null ? qwen.getEmbeddingModel() : gateway.model(ModelProvider.QWEN, qwen.getEmbeddingModel());
+        return embedding(props, ModelProvider.QWEN, qwen.getBaseUrl(), apiKey, qwen.getEmbeddingModel(),
+                qwen.getEmbeddingBatchSize(), gateway);
+    }
+
+    private static EmbeddingBackend openAiEmbedding(ModelClientProperties props, String apiKey, Gateway gateway) {
+        ModelClientProperties.OpenAi openai = props.getOpenai();
+        return embedding(props, ModelProvider.OPENAI, openai.getBaseUrl(), apiKey, openai.getEmbeddingModel(),
+                openai.getEmbeddingBatchSize(), gateway);
+    }
+
+    private static EmbeddingBackend embedding(ModelClientProperties props, ModelProvider provider, String baseUrl,
+            String apiKey, String defaultModel, int batchSize, Gateway gateway) {
         OpenAiEmbeddingModel model = OpenAiEmbeddingModel.builder()
                 .options(OpenAiEmbeddingOptions.builder()
-                        .baseUrl(gateway == null ? qwen.getBaseUrl() : gateway.url())
+                        .baseUrl(gateway == null ? baseUrl : gateway.url())
                         .apiKey(apiKey)
                         .customHeaders(gateway == null ? Map.of() : gateway.headers())
-                        .model(modelName)
+                        .model(gateway == null ? defaultModel : gateway.model(provider, defaultModel))
                         .timeout(props.getTimeout())
                         .maxRetries(props.getMaxRetries())
                         .encodingFormat(OpenAiEmbeddingOptions.EncodingFormat.FLOAT)
                         .build())
                 .build();
-        return new EmbeddingBackend(ModelProvider.QWEN, model, qwen.getEmbeddingModel(), qwen.getEmbeddingBatchSize(),
-                dimensions -> OpenAiEmbeddingOptions.builder()
-                        .model(modelName)
+        return new EmbeddingBackend(provider, model, defaultModel, batchSize,
+                (name, dimensions) -> OpenAiEmbeddingOptions.builder()
+                        .model(gateway == null ? name : gateway.model(provider, name))
                         // DashScope compatible mode only accepts float; the SDK may default to base64.
                         .encodingFormat(OpenAiEmbeddingOptions.EncodingFormat.FLOAT)
                         .dimensions(dimensions)

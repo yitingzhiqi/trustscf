@@ -4,7 +4,10 @@ package io.github.yitingzhiqi.trustscf.knowledge.index;
 public enum IndexStatus {
     /** Not indexed yet, or waiting for a retry. */
     PENDING,
-    /** Every chunk is in Milvus and Elasticsearch. */
+    /**
+     * Searchable: every chunk is in Elasticsearch and in Milvus. With a backup model, one of the two collections may
+     * still lack it, see {@link IndexState#missingVectors()}.
+     */
     INDEXED,
     /** A newer version is indexed; this version's chunks were removed or never written. */
     SUPERSEDED,

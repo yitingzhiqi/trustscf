@@ -228,6 +228,47 @@ class ModelClientTest {
         assertThat(qwen.requests().getFirst().body().get("dimensions").asInt()).isEqualTo(128);
     }
 
+    /** Vectors of two models must never be mixed, so the named model is asked, and nobody else when it fails. */
+    @Test
+    void embeddingsComeFromTheNamedModelOnly() {
+        props.setMaxRetries(0);
+        try (FakeProvider openai = new FakeProvider()) {
+            props.getOpenai().setBaseUrl(openai.url("/v1"));
+            openai.then(FakeProvider.openAiEmbeddings(7, 0));
+            ModelClient client = ModelClients.create(props, "qwen-test-key", null, "openai-test-key");
+            var small = EmbeddingModelId.parse("openai/text-embedding-3-small");
+
+            EmbeddingResult r = client.embed(new EmbeddingRequest(List.of("a"), 64, small));
+
+            assertThat(r.provider()).isEqualTo(ModelProvider.OPENAI);
+            assertThat(r.model()).isEqualTo("text-embedding-3-small");
+            assertThat(r.vectors().getFirst()[0]).isEqualTo(7f);
+            var sent = openai.requests().getFirst();
+            assertThat(sent.path()).isEqualTo("/v1/embeddings");
+            assertThat(sent.header("Authorization")).isEqualTo("Bearer openai-test-key");
+            assertThat(sent.body().get("model").asString()).isEqualTo("text-embedding-3-small");
+            assertThat(sent.body().get("dimensions").asInt()).isEqualTo(64);
+
+            openai.always(Reply.status(503, "{}"));
+            assertThatThrownBy(() -> client.embed(new EmbeddingRequest(List.of("a"), 64, small)))
+                    .isInstanceOfSatisfying(ModelClientException.class, e -> {
+                        assertThat(e.kind()).isEqualTo(Kind.UNAVAILABLE);
+                        assertThat(e.provider()).isEqualTo(ModelProvider.OPENAI);
+                    });
+        }
+        assertThat(qwen.requests()).isEmpty();
+    }
+
+    @Test
+    void aNamedEmbeddingModelWithoutAKeyIsNotConfigured() {
+        assertThatThrownBy(() -> client().embed(new EmbeddingRequest(List.of("a"), 64,
+                EmbeddingModelId.parse("openai/text-embedding-3-large"))))
+                .isInstanceOfSatisfying(ModelClientException.class, e -> {
+                    assertThat(e.kind()).isEqualTo(Kind.NOT_CONFIGURED);
+                    assertThat(e.provider()).isEqualTo(ModelProvider.OPENAI);
+                });
+    }
+
     @Test
     void embeddingWithWrongVectorSizeIsRejected() {
         qwen.then(FakeProvider.openAiEmbeddings(0, 8));

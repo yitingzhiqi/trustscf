@@ -102,6 +102,26 @@ class ProxyRoutingTest {
         }
     }
 
+    /** An unpaid account answers 4xx, but is an outage like any other (ADR-0047). */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "400|{\"error\":{\"code\":\"Arrearage\",\"message\":\"x\"}}|2", "403|{\"code\":\"Arrearage\"}|2",
+        "400|{\"error\":{\"code\":\"invalid_parameter\"}}|1", "400|Arrearage|1"})
+    void anUnpaidAccountFallsBackAndOpensTheCircuit(int upstreamStatus, String answer, int attempts) throws Exception {
+        try (var qwen = new FakeUpstream(req -> FakeUpstream.Reply.json(upstreamStatus, answer));
+                var backup = new FakeUpstream(req -> FakeUpstream.Reply.json(200, "{}"))) {
+            var mvc = mvc(provider(qwen, ""), provider(backup, ""), provider(backup, ""), true, QUICK_BREAKER,
+                    rule("qwen/*", null, "deepseek/backup"));
+            for (int i = 0; i < 3; i++) {
+                send(mvc, CHAT, REQUEST, "risk-agent")
+                        .andExpect(status().is(attempts == 2 ? 200 : upstreamStatus));
+            }
+            // After two failures the breaker is open and the third request does not reach the vendor.
+            assertThat(qwen.requests()).hasSize(attempts == 2 ? 2 : 3);
+            assertThat(backup.requests()).hasSize(attempts == 2 ? 3 : 0);
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"io,2", "timeout,2", "missing-key,1", "oversized,1"})
     void handlesTransportFailuresMissingKeyAndResponseLimit(String failure, int attempts) throws Exception {
@@ -182,6 +202,22 @@ class ProxyRoutingTest {
             assertError(mixed, "provider_unavailable");
             assertThat(qwen.requests()).hasSize(2);
             assertThat(backup.requests()).hasSize(2);
+        }
+    }
+
+    @Test
+    void anOpenEmbeddingCircuitTellsTheClientNotToWaitForIt() throws Exception {
+        try (var qwen = new FakeUpstream(req -> FakeUpstream.Reply.json(500, "{}"))) {
+            var mvc = mvc(provider(qwen, ""), provider(qwen, ""), provider(qwen, ""), true,
+                    new GatewayProperties.CircuitBreakerSettings(4, 2, 50, Duration.ofSeconds(30), 2));
+            String request = "{\"model\":\"qwen/text-embedding-v4\",\"input\":[\"a\"]}";
+            for (int i = 0; i < 2; i++) {
+                send(mvc, "/v1/embeddings", request, "knowledge").andExpect(status().isInternalServerError())
+                        .andExpect(header().doesNotExist("X-Should-Retry"));
+            }
+            assertError(send(mvc, "/v1/embeddings", request, "knowledge").andExpect(status().isServiceUnavailable())
+                    .andExpect(header().string("Retry-After", "30"))
+                    .andExpect(header().string("X-Should-Retry", "false")), "circuit_open");
         }
     }
 

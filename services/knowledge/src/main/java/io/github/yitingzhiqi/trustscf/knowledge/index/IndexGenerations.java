@@ -45,10 +45,12 @@ public class IndexGenerations {
      * How far a generation is.
      *
      * @param counts versions per index status; versions the indexer has not seen yet count as PENDING
-     * @param behind documents the active generation serves in a newer version than this one, or that this one lacks
+     * @param missingVectors INDEXED versions that one collection still lacks, per collection (ADR-0047)
+     * @param behind documents the active generation serves better: in a newer version, or with the vectors of a
+     *               collection that this one still lacks
      */
     public record Progress(IndexGeneration generation, boolean matchesConfiguration, Map<IndexStatus, Integer> counts,
-            List<String> behind) {
+            Map<VectorSide, Integer> missingVectors, List<String> behind) {
     }
 
     private final IndexGenerationRepository generations;
@@ -109,8 +111,9 @@ public class IndexGenerations {
         IndexGeneration active = active();
         return generations.findAll().stream().map(g -> g.status().writable()
                 ? new Progress(g, g.spec().equals(configured), index.countByStatus(g.id()),
+                        index.countMissingVectors(g.id()),
                         index.behind(g.id(), active.id()))
-                : new Progress(g, g.spec().equals(configured), Map.of(), List.of())).toList();
+                : new Progress(g, g.spec().equals(configured), Map.of(), Map.of(), List.of())).toList();
     }
 
     /**
@@ -152,7 +155,7 @@ public class IndexGenerations {
 
     /**
      * Makes a standby generation answer searches; the current one becomes the standby. Refused while the target
-     * lacks a document, or holds an older version of one, that searches can find now.
+     * lacks a document, or holds an older version of one, that searches can find now, or still lacks vectors of one.
      */
     public IndexGeneration activate(int id, String operator) {
         active();
@@ -170,7 +173,7 @@ public class IndexGenerations {
             List<String> behind = index.behind(id, active.id());
             if (!behind.isEmpty()) {
                 throw new BusinessException(KnowledgeErrorCode.INDEX_GENERATION_BEHIND, "Index generation " + id
-                        + " lacks the current version of " + behind.size() + " document(s), e.g. "
+                        + " lacks the current version or vectors of " + behind.size() + " document(s), e.g. "
                         + String.join(", ", behind.subList(0, Math.min(5, behind.size()))));
             }
             generations.activate(id, operator, clock.instant());
@@ -209,9 +212,7 @@ public class IndexGenerations {
                 continue;
             }
             try {
-                IndexStores.Pair pair = stores.of(g);
-                pair.milvus().drop();
-                pair.elasticsearch().drop();
+                stores.target(g).stores().forEach(ChunkStore::drop);
             } catch (IndexUnavailableException e) {
                 log.warn("Index generation {} not dropped yet ({}): {}", g.id(), e.errorCode(), e.getMessage());
                 continue;

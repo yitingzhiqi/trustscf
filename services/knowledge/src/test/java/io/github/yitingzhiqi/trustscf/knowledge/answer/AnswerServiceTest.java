@@ -88,7 +88,7 @@ class AnswerServiceTest {
     @BeforeEach
     void setUp() {
         when(search.properties()).thenReturn(new SearchProperties(30, 60, 5, 20, 500, Duration.ofSeconds(5),
-                new SearchProperties.Rerank(true, 20, 0)));
+                new SearchProperties.Rerank(true, 20, 0), Duration.ofSeconds(3)));
         when(ledger.verify(any(), any())).thenAnswer(inv -> {
             Digest given = inv.getArgument(1);
             String key = inv.getArgument(0).toString();
@@ -204,6 +204,20 @@ class AnswerServiceTest {
 
         assertThat(r.answered()).isTrue();
         assertThat(r.reranked()).isFalse();
+    }
+
+    @Test
+    void scoresOfAStandInModelDoNotRefuseTheQuestion() {
+        // The threshold was calibrated on qwen3-rerank; a chat model's 0.1 means something else (ADR-0047).
+        SearchHit low = hit(1, "contract-1", CONTRACT, "厢内温度保持在 2 至 8 摄氏度。", 0.1);
+        model.reply("2 至 8 度[1]。");
+
+        found(true, low);
+        assertThat(service.answer("q", SearchFilter.NONE).answered()).isFalse();
+
+        when(search.search(anyString(), anyInt(), any())).thenReturn(new SearchResult(List.of(low), true,
+                List.of(new Degradation(SearchResult.Stage.RERANK_PRIMARY, "SCORED_BY_DEEPSEEK")), 0));
+        assertThat(service.answer("q", SearchFilter.NONE).answered()).isTrue();
     }
 
     @Test

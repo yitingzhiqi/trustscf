@@ -105,6 +105,10 @@ public class ModelClientProperties {
         private String chatModel = "gpt-5.5";
         /** {@code none|minimal|low|medium|high|xhigh}, sent as {@code reasoning_effort}; blank leaves the model default. */
         private String reasoningEffort = "medium";
+        /** Used when an {@link EmbeddingRequest} names no model of its own (ADR-0047). */
+        private String embeddingModel = "text-embedding-3-large";
+        /** The API takes up to 2048 texts per request; the limit on tokens per request is reached earlier. */
+        private int embeddingBatchSize = 100;
 
         public String getApiKey() { return apiKey; }
         public void setApiKey(String apiKey) { this.apiKey = apiKey; }
@@ -114,6 +118,10 @@ public class ModelClientProperties {
         public void setChatModel(String chatModel) { this.chatModel = chatModel; }
         public String getReasoningEffort() { return reasoningEffort; }
         public void setReasoningEffort(String reasoningEffort) { this.reasoningEffort = reasoningEffort; }
+        public String getEmbeddingModel() { return embeddingModel; }
+        public void setEmbeddingModel(String embeddingModel) { this.embeddingModel = embeddingModel; }
+        public int getEmbeddingBatchSize() { return embeddingBatchSize; }
+        public void setEmbeddingBatchSize(int embeddingBatchSize) { this.embeddingBatchSize = embeddingBatchSize; }
     }
 
     public static class DeepSeek {
