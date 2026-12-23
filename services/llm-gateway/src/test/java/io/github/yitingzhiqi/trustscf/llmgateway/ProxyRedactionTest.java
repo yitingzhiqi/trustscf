@@ -45,8 +45,8 @@ class ProxyRedactionTest {
     private static final String CACHE_HEADER = "X-Gateway-Cache";
     private static final String CALLER = "fixture";
     private static final String PREFIX = "redaction-test";
-    private static final String ALL_TYPES_SEGMENT = "chat-r17fcc4f9";
-    private static final String PHONE_SEGMENT = "chat-r97d9f1fe";
+    private static final String ALL_TYPES_SEGMENT = "chat-r90afc3d3";
+    private static final String PHONE_SEGMENT = "chat-r1474b249";
     private static final String ALL = String.join(" ", PHONE, ID_CARD, CREDIT_CODE, BANK_CARD, EMAIL);
     private static final String MASKED = "[PHONE_1] [ID_CARD_1] [CREDIT_CODE_1] [BANK_CARD_1] [EMAIL_1]";
     private static final String CHAT_REPLY = """

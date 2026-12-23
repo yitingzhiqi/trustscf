@@ -36,7 +36,7 @@ final class PromptRedactor {
     static final String DEFAULT_TYPES = "PHONE,ID_CARD,CREDIT_CODE,BANK_CARD,EMAIL";
     private static final String HEADER = "X-Gateway-Redactions";
     private static final Pattern PLACEHOLDER = Pattern.compile(Arrays.stream(PiiRules.values())
-            .map(Enum::name).collect(Collectors.joining("|", "\\[(?:", ")_[0-9]+\\]")));
+            .map(Enum::name).collect(Collectors.joining("|", "\\[(?:", ")_[0-9]+(?:_SAME_VALUE_OTHER_FORMAT_[0-9]+)?\\]")));
     private static final Logger log = LoggerFactory.getLogger(PromptRedactor.class);
 
     private final JsonMapper json;
@@ -77,7 +77,7 @@ final class PromptRedactor {
 
     private static String cacheSegment(Set<PiiRules> types) {
         String sorted = types.stream().map(Enum::name).sorted().collect(Collectors.joining(","));
-        byte[] digest = CacheKeys.sha256().digest(("redaction-v2:" + sorted).getBytes(StandardCharsets.UTF_8));
+        byte[] digest = CacheKeys.sha256().digest(("redaction-v3:" + sorted).getBytes(StandardCharsets.UTF_8));
         return "chat-r" + HexFormat.of().formatHex(digest, 0, 4);
     }
 
@@ -183,6 +183,7 @@ final class PromptRedactor {
         private final Map<String, String> originals = new HashMap<>();
         private final Map<String, Integer> counts = new LinkedHashMap<>();
         private final Map<PiiRules, Integer> sequences = new EnumMap<>(PiiRules.class);
+        private final Map<PiiRules, Map<String, String>> firstSpellings = new EnumMap<>(PiiRules.class);
 
         Replacements(Set<String> reserved) {
             this.reserved = reserved;
@@ -284,11 +285,26 @@ final class PromptRedactor {
                     && (end == text.length() || "+-.eE".indexOf(text.charAt(end)) < 0);
         }
 
+        /**
+         * Another spelling of an identifier seen before becomes {@code [PHONE_1_SAME_VALUE_OTHER_FORMAT_2]}. It has to differ from
+         * {@code [PHONE_1]} to be restored as written, but the model must still see that both are the same one.
+         */
         private String next(PiiRules type, String original) {
+            var spellings = firstSpellings.computeIfAbsent(type, key -> new HashMap<>());
+            String canonical = type.canonical(original);
+            String first = spellings.get(canonical);
             String placeholder;
-            do {
-                placeholder = "[" + type.name() + "_" + sequences.merge(type, 1, Integer::sum) + "]";
-            } while (reserved.contains(placeholder));
+            if (first == null) {
+                do {
+                    placeholder = "[" + type.name() + "_" + sequences.merge(type, 1, Integer::sum) + "]";
+                } while (reserved.contains(placeholder));
+                spellings.put(canonical, placeholder);
+            } else {
+                int format = 2;
+                do {
+                    placeholder = first.substring(0, first.length() - 1) + "_SAME_VALUE_OTHER_FORMAT_" + format++ + "]";
+                } while (reserved.contains(placeholder) || originals.containsKey(placeholder));
+            }
             originals.put(placeholder, original);
             counts.merge(type.name(), 1, Integer::sum);
             return placeholder;
