@@ -8,6 +8,8 @@ import java.util.List;
  *
  * @param results one entry per returned candidate; {@link Ranked#index()} points into
  *                {@link RerankRequest#documents()}
+ * @param provider who scored: Qwen, or the vendor llm-gateway fell back to (ADR-0047). Scores of the two are not on
+ *                 the same scale
  */
 public record RerankResult(List<Ranked> results, ModelProvider provider, String model, TokenUsage usage,
         Duration latency) {

@@ -67,7 +67,7 @@ class UpstreamMetricsTest {
                     req.path().startsWith("/qwen") ? 503 : 200, "{\"synthetic_response\":true}"))) {
             var proxy = new ProxyService(properties(upstream, true, PROVIDER_CREDENTIAL), meters);
             try {
-                assertThat(meters.find("llm.gateway.fallbacks").counters()).hasSize(6)
+                assertThat(meters.find("llm.gateway.fallbacks").counters()).hasSize(7)
                         .allSatisfy(counter -> {
                             assertThat(counter.count()).isZero();
                             assertThat(counter.getId().getTag("from_provider")).isEqualTo("qwen");

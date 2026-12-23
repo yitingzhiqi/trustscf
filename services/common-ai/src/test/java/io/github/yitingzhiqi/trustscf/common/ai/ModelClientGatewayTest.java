@@ -79,6 +79,28 @@ class ModelClientGatewayTest {
         }
     }
 
+    @Test
+    void namesTheEmbeddingModelOfAnotherVendorAndLearnsWhoReranked() {
+        try (FakeProvider gateway = new FakeProvider()) {
+            gateway.then(FakeProvider.openAiEmbeddings(1, 64))
+                    .then(Reply.ok("{\"results\":[{\"index\":0,\"relevance_score\":0.8}]}")
+                            .with("X-Gateway-Served-Model", "deepseek/deepseek-flash"));
+            runner.withPropertyValues("trustscf.ai.gateway.enabled=true",
+                    "trustscf.ai.gateway.base-url=" + gateway.url(""), "spring.application.name=knowledge")
+                    .run(ctx -> {
+                        ModelClient client = ctx.getBean(ModelClient.class);
+                        var model = EmbeddingModelId.parse("openai/text-embedding-3-large");
+                        assertThat(client.embed(new EmbeddingRequest(List.of("fixture"), 64, model)).model())
+                                .isEqualTo("text-embedding-3-large");
+                        var rerank = client.rerank(RerankRequest.of("fixture", List.of("document")));
+                        assertThat(rerank.provider()).isEqualTo(ModelProvider.DEEPSEEK);
+                        assertThat(rerank.model()).isEqualTo("deepseek-flash");
+                    });
+            assertThat(gateway.requests().stream().map(r -> r.body().path("model").asString()))
+                    .containsExactly("openai/text-embedding-3-large", "qwen/qwen3-rerank");
+        }
+    }
+
     /** Stands in for the tracing handler: writes the trace context wherever a client observation offers to carry it. */
     private static ObservationRegistry tracingInto(List<Observation.Context> seen) {
         var registry = ObservationRegistry.create();

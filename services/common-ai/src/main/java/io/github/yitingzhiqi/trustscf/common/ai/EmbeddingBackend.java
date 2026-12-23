@@ -11,25 +11,25 @@ import org.springframework.ai.chat.metadata.Usage;
 /** The embedding model, called in batches the provider accepts; vectors come back in input order. */
 final class EmbeddingBackend {
 
-    /** Builds per-request options carrying the dimensions. */
+    /** Builds per-request options carrying the model and the dimensions. */
     interface OptionsFactory {
-        EmbeddingOptions create(int dimensions);
+        EmbeddingOptions create(String model, int dimensions);
     }
 
     private final ModelProvider provider;
     private final EmbeddingModel model;
-    private final String modelName;
+    private final String defaultModel;
     private final int batchSize;
     private final OptionsFactory options;
 
-    EmbeddingBackend(ModelProvider provider, EmbeddingModel model, String modelName, int batchSize,
+    EmbeddingBackend(ModelProvider provider, EmbeddingModel model, String defaultModel, int batchSize,
             OptionsFactory options) {
         if (batchSize < 1) {
             throw new IllegalArgumentException("batchSize must be positive");
         }
         this.provider = provider;
         this.model = model;
-        this.modelName = modelName;
+        this.defaultModel = defaultModel;
         this.batchSize = batchSize;
         this.options = options;
     }
@@ -38,13 +38,15 @@ final class EmbeddingBackend {
         return provider;
     }
 
-    EmbeddingResult call(List<String> texts, int dimensions) {
+    /** @param requestedModel {@code null} means the configured one */
+    EmbeddingResult call(List<String> texts, String requestedModel, int dimensions) {
+        String modelName = requestedModel == null ? defaultModel : requestedModel;
         List<float[]> vectors = new ArrayList<>(texts.size());
         TokenUsage total = TokenUsage.NONE;
         for (int from = 0; from < texts.size(); from += batchSize) {
             List<String> batch = texts.subList(from, Math.min(from + batchSize, texts.size()));
             EmbeddingResponse response = model.call(
-                    new org.springframework.ai.embedding.EmbeddingRequest(batch, options.create(dimensions)));
+                    new org.springframework.ai.embedding.EmbeddingRequest(batch, options.create(modelName, dimensions)));
             List<Embedding> results = response == null ? List.of() : response.getResults();
             if (results.size() != batch.size()) {
                 throw new ModelClientException(ModelClientException.Kind.INVALID_RESPONSE, provider, 0,

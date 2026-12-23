@@ -10,10 +10,13 @@ import tools.jackson.databind.node.ObjectNode;
 final class ChatRoutes {
 
     static final String CHAT = "/chat/completions";
+    static final String EMBEDDINGS = "/embeddings";
+    static final String RERANK = "/reranks";
     static final Pattern CALLER_ID = Pattern.compile("[A-Za-z0-9:._-]{1,64}");
 
     private final List<Rule> rules;
     private final boolean enabled;
+    private final ModelTarget rerankFallback;
 
     ChatRoutes(GatewayProperties properties) {
         enabled = properties.routesEnabled();
@@ -27,9 +30,22 @@ final class ChatRoutes {
             }
         }
         rules = List.copyOf(configured);
+        try {
+            rerankFallback = properties.rerank().fallback() == null ? null
+                    : parse(properties.rerank().fallback(), "fallback", false);
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException("trustscf.llm-gateway.rerank: " + error.getMessage(), error);
+        }
     }
 
+    /**
+     * The models to try, in order. Never more than one for embeddings: vectors of another model would land in the
+     * wrong vector space, so only the caller can switch (ADR-0047).
+     */
     List<ModelTarget> targets(String endpoint, String caller, ModelTarget requested) {
+        if (enabled && RERANK.equals(endpoint) && rerankFallback != null) {
+            return List.of(requested, rerankFallback);
+        }
         if (enabled && CHAT.equals(endpoint)) {
             for (Rule rule : rules) {
                 if (rule.matches(caller, requested)) {
@@ -47,6 +63,9 @@ final class ChatRoutes {
         Set<ProviderPair> pairs = new LinkedHashSet<>();
         if (!enabled) {
             return pairs;
+        }
+        if (rerankFallback != null) {
+            pairs.add(new ProviderPair(ModelTarget.QWEN, rerankFallback.provider()));
         }
         for (Rule rule : rules) {
             if (rule.primary() != null) {

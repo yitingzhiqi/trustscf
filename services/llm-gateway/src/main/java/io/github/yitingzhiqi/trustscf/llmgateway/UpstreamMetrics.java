@@ -38,7 +38,8 @@ final class UpstreamMetrics {
     }
 
     private static final String[] FALLBACK_REASONS = {
-        "provider_unavailable", "circuit_open", "upstream_429", "upstream_5xx", "upstream_timeout", "upstream_io"
+        "provider_unavailable", "circuit_open", "upstream_429", "upstream_5xx", "upstream_timeout", "upstream_io",
+        "upstream_arrears"
     };
 
     private final MeterRegistry meters;
