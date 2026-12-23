@@ -63,6 +63,7 @@ public class FinancingReviewService {
             只按它的 relation 和 exceeds 下结论，不要自己比较；limit 只能是 askPolicy 查到的数字，不能自己设。
             制度没有写融资比例上限时，只要融资金额不超过应收金额就算符合，不要为此调用 compareWithLimit，也不算事实查不到。
             制度的阈值按字面执行：没有超过就是符合，刚好等于上限也是符合，不因为“接近阈值”或“没有余量”改变建议。
+            relation 为 EQUAL 时，制度写“超过”才适用的复核或降额要求不触发，这是明确的结论，不是解释模糊，不要为此给 MANUAL_REVIEW。
             MISSING_PAYMENT 的 paymentDue 为 NOT_YET_DUE 时，未付款是应收未到期的正常状态，不算风险，也不能作为 REJECT 或 MANUAL_REVIEW 的理由。
             订单状态为 RECEIVED 表示已收货，没有另查收货单不算事实不足。
             riskLevel：REJECT 或存证核验不一致为 HIGH，其他 MANUAL_REVIEW 为 MEDIUM，APPROVE 为 LOW。

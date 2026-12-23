@@ -60,7 +60,8 @@ public class LimitTools implements RiskTool {
         String relation = order > 0 ? "ABOVE" : order == 0 ? "EQUAL" : "BELOW";
         String conclusion = shown + switch (relation) {
             case "ABOVE" -> "高于上限 " + bound + "，超过";
-            case "EQUAL" -> "刚好等于上限 " + bound + "，没有超过";
+            case "EQUAL" -> "刚好等于上限 " + bound + "，没有超过。制度写“超过 " + bound
+                    + "”才适用的要求不触发，写“达到 " + bound + "”就适用的要求触发";
             default -> "低于上限 " + bound + "，没有超过";
         };
         return new LimitCheck(actual, max, base, percent, relation, order > 0, conclusion);

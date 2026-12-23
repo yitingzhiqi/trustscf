@@ -303,6 +303,24 @@ class AdviceParserTest {
         }
     }
 
+    @Test
+    void excursionsOfAnotherBatchDoNotCountOnceTheOwnBatchIsKnown() {
+        ToolStep receivable = step("getReceivable", false, "{\"id\":\"3\",\"orderId\":\"9\",\"amount\":98000.00}");
+        ToolStep own = step("getBatchTemperature", false, "{\"batchNo\":\"B-2\",\"excursionReadings\":0}");
+        ToolStep order = step("getOrder", false, "{\"id\":\"9\",\"batchNo\":\"B-2\"}");
+
+        assertThat(excursionAdvice("APPROVE", List.of(receivable, order, own, batch(26, 26))).recommendation())
+                .isEqualTo(Recommendation.APPROVE);
+        // Not known which batch is the financing's own: the warm one may be it.
+        ToolStep otherOrder = step("getOrder", false, "{\"id\":\"8\",\"batchNo\":\"B-2\"}");
+        for (List<ToolStep> steps : List.of(List.of(order, own, batch(26, 26)),
+                List.of(receivable, otherOrder, own, batch(26, 26)),
+                List.of(receivable, step("getOrder", false, "{\"id\":\"9\",\"batchNo\":\"B-1\"}"), own, batch(26, 26)))) {
+            assertThat(excursionAdvice("APPROVE", steps).recommendation()).as("%s", steps)
+                    .isEqualTo(Recommendation.MANUAL_REVIEW);
+        }
+    }
+
     private static RiskAdvice excursionAdvice(String advised, List<ToolStep> steps) {
         List<ToolStep> all = new java.util.ArrayList<>(steps);
         all.add(financing("1.00"));

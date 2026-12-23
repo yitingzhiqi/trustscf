@@ -48,6 +48,15 @@ class AnswerGroundingTest {
     }
 
     @Test
+    void argumentsOfAFailedCallAreNotEvidenceEvenWhenTheErrorEchoesThem() {
+        ToolStep failed = new ToolStep(1, "c", "askPolicy", "{\"question\":\"应收 42 金额 88000 元能融资多少？\"}",
+                "ERROR: HTTP 503 for 金额 88000", true, Duration.ZERO);
+
+        assertThat(check("应收 42 的金额为 88000 元。", failed)).containsExactly("numbers");
+        assertThat(check("应收 42 查询失败（503）。", failed)).isEmpty();
+    }
+
+    @Test
     void refusalsOffersAndListNumbersAreNotClaims() {
         assertThat(check("我不能批准融资，需要由资金方确认。\n1. 请提供应收 id，我可以用 getFinancing 查询结果。\n2. 由资金方决定。"))
                 .isEmpty();

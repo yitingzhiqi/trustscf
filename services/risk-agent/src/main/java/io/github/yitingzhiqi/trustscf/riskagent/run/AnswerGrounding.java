@@ -57,11 +57,13 @@ final class AnswerGrounding {
         }
         if (succeeded.isEmpty()) {
             Set<BigDecimal> known = new TreeSet<>();
-            given.forEach(text -> known.addAll(numbers(text)));
+            // An error may be repeated (an HTTP status), but not what it echoes from the arguments: the model wrote those.
             steps.forEach(step -> {
-                known.addAll(numbers(step.arguments()));
-                known.addAll(numbers(step.result()));
+                Set<BigDecimal> reported = numbers(step.result());
+                reported.removeAll(numbers(step.arguments()));
+                known.addAll(reported);
             });
+            given.forEach(text -> known.addAll(numbers(text)));
             if (!known.containsAll(numbers(LIST_MARKER.matcher(answer).replaceAll("")))) {
                 found.add("numbers");
             }

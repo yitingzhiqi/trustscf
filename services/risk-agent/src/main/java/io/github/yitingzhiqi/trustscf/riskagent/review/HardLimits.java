@@ -78,11 +78,15 @@ final class HardLimits {
             breaches.add(new Breach(Recommendation.REJECT, "应收已逾期且未付款",
                     List.of(new Evidence("getLatestReconciliation", "paymentDue", "OVERDUE", true))));
         }
+        String ownBatch = batchOf(steps, receivableId);
         for (ToolStep step : steps) {
             if (step.failed() || !step.tool().equals("getBatchTemperature")) {
                 continue;
             }
             JsonNode batch = ToolResults.data(step.result());
+            if (ownBatch != null && !ownBatch.equals(batch.path("batchNo").asString(""))) {
+                continue;
+            }
             BigDecimal readings = ToolResults.decimal(batch.path("excursionReadings"));
             if (readings != null && readings.signum() > 0 && !withinPolicyLimit(steps, batch, readings)) {
                 breaches.add(new Breach(Recommendation.MANUAL_REVIEW, "批次 " + batch.path("batchNo").asString("")
@@ -92,6 +96,23 @@ final class HardLimits {
             }
         }
         return breaches;
+    }
+
+    /**
+     * The batch behind the receivable, following its order in the results; {@code null} when the run did not look it
+     * up. Then every batch it read counts, because the financing's own may be among them.
+     */
+    private static String batchOf(List<ToolStep> steps, String receivableId) {
+        String orderId = field(steps, "getReceivable", receivableId, "orderId");
+        return orderId == null ? null : field(steps, "getOrder", orderId, "batchNo");
+    }
+
+    private static String field(List<ToolStep> steps, String tool, String id, String field) {
+        return steps.stream().filter(step -> !step.failed() && step.tool().equals(tool))
+                .map(step -> ToolResults.data(step.result()))
+                .filter(result -> id.equals(result.path("id").asString("")))
+                .map(result -> result.path(field).asString("")).filter(value -> !value.isBlank())
+                .findFirst().orElse(null);
     }
 
     /**
