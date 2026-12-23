@@ -45,6 +45,7 @@ class GatewayEdgeTest {
     static final StubUpstream IOT = new StubUpstream("iot-ingest");
     static final EventStreamUpstream KNOWLEDGE = new EventStreamUpstream();
     static final StubUpstream LLM = new StubUpstream("llm-gateway");
+    static final StubUpstream MCP = new StubUpstream("mcp-server");
     /** Nothing listens here: the route's upstream is down. */
     static final String DOWN_UPSTREAM = deadAddress();
 
@@ -67,6 +68,7 @@ class GatewayEdgeTest {
         registry.add("trustscf.gateway.routes.iot-ingest.uri", IOT::uri);
         registry.add("trustscf.gateway.routes.knowledge.uri", KNOWLEDGE::uri);
         registry.add("trustscf.gateway.routes.llm-gateway.uri", LLM::uri);
+        registry.add("trustscf.gateway.routes.mcp-server.uri", MCP::uri);
         registry.add("trustscf.gateway.routes.down.path", () -> "/api/down/**");
         registry.add("trustscf.gateway.routes.down.uri", () -> DOWN_UPSTREAM);
         registry.add("trustscf.gateway.routes.nohost.path", () -> "/api/nohost/**");
@@ -89,6 +91,7 @@ class GatewayEdgeTest {
         IOT.close();
         KNOWLEDGE.close();
         LLM.close();
+        MCP.close();
     }
 
     @LocalServerPort
@@ -127,6 +130,18 @@ class GatewayEdgeTest {
         assertThat(client.sendAs(token, "PUT", "/api/iot/devices/DEV-000000/public-key").statusCode()).isEqualTo(404);
         assertThat(client.getAs(token, "/api/iot/devices/DEV-000000/public-key").statusCode()).isEqualTo(404);
         assertThat(IOT.hits()).isEqualTo(before);
+    }
+
+    @Test
+    void mcpNeedsATokenAndForwardsTheVerifiedCaller() throws Exception {
+        // T626: mcp-server reads every service as the caller it is told about, so this is where that is decided.
+        assertThat(client.sendAs(TestTokens.valid("partner-a"), "POST", "/api/mcp").body())
+                .contains("\"service\":\"mcp-server\"", "\"caller\":\"partner-a\"", "\"path\":\"/api/mcp\"");
+        var before = MCP.hits();
+        assertThat(client.sendAs("not-a-token", "POST", "/api/mcp").statusCode()).isEqualTo(401);
+        assertThat(client.sendAs(TestTokens.valid("partner-a"), "POST", "/api/mcp/other").statusCode()).isEqualTo(404);
+        assertThat(client.sendAs(TestTokens.valid("partner-a"), "DELETE", "/api/mcp").statusCode()).isEqualTo(404);
+        assertThat(MCP.hits()).isEqualTo(before);
     }
 
     @Test

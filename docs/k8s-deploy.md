@@ -31,6 +31,7 @@ k3s 只跑在远程交付主机或云端临时会话里，不在个人电脑上�
 | iot-ingest | 1 | 约 230 MiB | `WITH_EMQX=1` 起 EMQX，没有它启动不了 |
 | risk-agent | 1 | 约 233 MiB | 真实评估需要模型 Key 与可用的 knowledge |
 | knowledge | 1 | 约 272 MiB | SeaweedFS、Milvus、Elasticsearch。Pod 怎么访问它们还没定（ADR-0017），目前只验证了能启动并就绪 |
+| mcp-server | 1 | 未测 | 无。工具要能用，对应的服务得先部署 |
 
 依赖空载：MySQL 约 235 MiB、Kafka 约 347 MiB、Redis 约 8 MiB。默认三个服务加依赖约 1.7 GiB，k3s 自身另算。
 

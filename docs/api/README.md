@@ -12,6 +12,8 @@
 | `risk-agent.json` | 融资评估与资金方确认 | 同上，仅资金方角色；审计核验报告仅 `OPERATOR` |
 | `llm-gateway.json` | 模型网关 | 仅平台内部服务，带 `X-Caller-Id` |
 
+mcp-server 说的是 MCP 协议，不是 REST，所以没有 OpenAPI 文档，工具清单见 [mcp.md](../mcp.md)。
+
 **不要手改这些文件。** 它们由控制器代码生成（[ADR-0037](../adr/0037-openapi-from-controllers.md)）。改了接口之后：
 
 ```bash

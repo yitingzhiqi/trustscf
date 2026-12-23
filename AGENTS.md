@@ -39,7 +39,7 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 ## 4. 目录结构
 
 ```
-services/        各微服务（gateway-edge、iot-ingest、scf-core、reconcile、ledger、knowledge（T203 起）、risk-agent、llm-gateway）
+services/        各微服务（gateway-edge、iot-ingest、scf-core、reconcile、ledger、knowledge（T203 起）、risk-agent、llm-gateway、mcp-server（只读 MCP 接口，ADR-0050））
                  与公共模块 common-core / common-web / common-idempotency / common-ai（ModelClient，ADR-0014）/ common-apidoc（只在测试里生成 OpenAPI，ADR-0037）/ common-tracing（调用链，ADR-0038）、模板 demo-service（ADR-005）
 flink-jobs/      流处理作业（JDK 21）
 web/             浏览器演示页（Vue 3，独立 npm 构建，T601 起，ADR-0031）
@@ -125,7 +125,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 - 链上数据：只存哈希、状态与关键事件，原文放对象存储（SeaweedFS，S3 API）。
 - 配置：来自环境变量与 Nacos，不写死；密钥只放 `.env`，仓库只提交 `.env.example`。
 - 日志：结构化日志；不得打印密钥、个人信息、含敏感内容的完整提示词。
-- 模型调用：业务代码通过 `ModelClient` 抽象调用（`services/common-ai`，ADR-0014），不直接依赖某家模型 SDK 或 Spring AI 类型（P4 切换到 llm-gateway）；唯一例外是声明 Agent 工具用的 `@Tool`、`@ToolParam` 注解，工具调用走 `ModelClient.chatWithTools`（ADR-0008）。模型 Key 只用 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY`、`TRUSTSCF_OPENAI_API_KEY`（T207 裁判与 T306 Agent 对比用）、`TRUSTSCF_DEEPSEEK_API_KEY`（T306 Agent 对比用）环境变量；llm-gateway 另可从 `TRUSTSCF_LLM_GATEWAY_KEY_DIRECTORY` 下的同名文件读取，用于不停机换 Key（ADR-0043）。
+- 模型调用：业务代码通过 `ModelClient` 抽象调用（`services/common-ai`，ADR-0014），不直接依赖某家模型 SDK 或 Spring AI 类型（P4 切换到 llm-gateway）；唯一例外是声明 Agent 工具用的 `@Tool`、`@ToolParam` 注解，工具调用走 `ModelClient.chatWithTools`（ADR-0008）。mcp-server 不调模型，用 Spring AI 的 MCP 服务端模块，工具一律只读（ADR-0050）。模型 Key 只用 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY`、`TRUSTSCF_OPENAI_API_KEY`（T207 裁判与 T306 Agent 对比用）、`TRUSTSCF_DEEPSEEK_API_KEY`（T306 Agent 对比用）环境变量；llm-gateway 另可从 `TRUSTSCF_LLM_GATEWAY_KEY_DIRECTORY` 下的同名文件读取，用于不停机换 Key（ADR-0043）。
 
 ## 8. 禁止事项
 

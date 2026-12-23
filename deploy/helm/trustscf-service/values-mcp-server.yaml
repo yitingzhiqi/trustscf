@@ -1,0 +1,10 @@
+# mcp-server (T626, ADR-0050). No secret and no database. Reached through gateway-edge only: it trusts X-Caller-Id.
+image:
+  repository: trustscf/mcp-server
+replicaCount: 1
+env:
+  TRUSTSCF_MCP_SCF_CORE_BASE_URL: http://scf-core:8080
+  TRUSTSCF_MCP_RECONCILE_BASE_URL: http://reconcile:8080
+  TRUSTSCF_MCP_LEDGER_BASE_URL: http://ledger:8080
+  TRUSTSCF_MCP_KNOWLEDGE_BASE_URL: http://knowledge:8080
+  TRUSTSCF_MCP_IOT_INGEST_BASE_URL: http://iot-ingest:8080

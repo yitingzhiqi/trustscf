@@ -76,6 +76,12 @@ trustscf:
         path: /api/llm-gateway/ops/**
         uri: ${LLM_GATEWAY_URI:http://llm-gateway:8080}
         methods: [GET]
+      # MCP clients (T626, ADR-0050). The exact path only. mcp-server reads the services as this caller; it answers
+      # GET with 405, which is how the protocol says "no server-initiated stream".
+      mcp-server:
+        path: /api/mcp
+        uri: ${MCP_SERVER_URI:http://mcp-server:8080}
+        methods: [GET, POST]
 
 management:
   # Same conventions as common-web (ADR-005), which this reactive service cannot use directly.

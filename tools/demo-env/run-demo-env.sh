@@ -18,7 +18,7 @@ declare -Ar COMPONENTS=(
     [p4]='llm-gateway:38408:UP fault-simulator:39408:cleanup-only'
 )
 # make demo-web (T605): gateway-edge and the pages served by vite preview.
-WEB_DEMO_PORTS=(38086 38087 4173)
+WEB_DEMO_PORTS=(38086 38087 38088 4173)
 WEB_DEMO_WORK=target/demo-web
 FISCO_LABEL=io.github.yitingzhiqi.trustscf.demo.fisco
 FISCO_P2P=30330 FISCO_RPC=30220
