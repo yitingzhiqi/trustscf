@@ -3,8 +3,16 @@
 image:
   repository: trustscf/llm-gateway
 replicaCount: 1
+# Usage rows wait in /tmp while MySQL is down (ADR-0040). That volume survives a container restart but not a
+# deleted pod, and its 64Mi limit is why the spool stops at 32MB: check llm_gateway_usage_spool_rows is 0 first.
 env:
   SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/trustscf_llm_gateway
   SPRING_DATASOURCE_USERNAME: trustscf_llm_gateway
   SPRING_DATA_REDIS_HOST: redis
+  TRUSTSCF_LLM_GATEWAY_KEY_DIRECTORY: /etc/trustscf/model-keys
 envFromSecrets: [llm-gateway-env]
+# Model keys also as files: changing them in the Secret rotates them without a restart (docs/key-rotation.md).
+secretFiles:
+  - secret: llm-gateway-env
+    mountPath: /etc/trustscf/model-keys
+    keys: [TRUSTSCF_DASHSCOPE_API_KEY, TRUSTSCF_DEEPSEEK_API_KEY, TRUSTSCF_OPENAI_API_KEY]

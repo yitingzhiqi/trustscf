@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Chunk vectors in Milvus through its RESTful API v2 (ADR-0016: plain HTTP, no SDK). One collection per
- * environment and vector size, primary key {@code chunk_id}, HNSW index with cosine similarity. Milvus answers
+ * index generation (ADR-0041), primary key {@code chunk_id}, HNSW index with cosine similarity. Milvus answers
  * HTTP 200 for most failures and puts the outcome in {@code code}; anything but 0 is a failure here.
  */
 public class MilvusChunkStore implements ChunkStore, VectorSearch {
@@ -67,7 +67,23 @@ public class MilvusChunkStore implements ChunkStore, VectorSearch {
         ready = true;
     }
 
-    private Map<String, Object> createRequest() {
+    /**
+     * For searches: false when the collection does not exist. A search never creates it, or one that is late could
+     * bring back the collection of a dropped generation (ADR-0041).
+     */
+    private boolean readable() {
+        if (!ready) {
+            if (!call("/v2/vectordb/collections/has", Map.of("collectionName", collection)).path("data")
+                    .path("has").asBoolean(false)) {
+                return false;
+            }
+            call("/v2/vectordb/collections/load", Map.of("collectionName", collection));
+            ready = true;
+        }
+        return true;
+    }
+
+    Map<String, Object> createRequest() {
         List<Map<String, Object>> fields = List.of(
                 field("chunk_id", "VarChar", Map.of("max_length", 128), true),
                 field("doc_id", "VarChar", Map.of("max_length", 48), false),
@@ -137,6 +153,15 @@ public class MilvusChunkStore implements ChunkStore, VectorSearch {
         delete("doc_id == \"" + docId + "\" and version == " + version);
     }
 
+    @Override
+    public void drop() {
+        ready = false;
+        if (call("/v2/vectordb/collections/has", Map.of("collectionName", collection)).path("data")
+                .path("has").asBoolean(false)) {
+            call("/v2/vectordb/collections/drop", Map.of("collectionName", collection));
+        }
+    }
+
     /**
      * Cosine search over the HNSW index (T205). {@code ef} is the HNSW search breadth: it must be at least the
      * limit, and a little above it buys recall for almost no time on a corpus this size.
@@ -146,7 +171,9 @@ public class MilvusChunkStore implements ChunkStore, VectorSearch {
         if (vector.length != dimensions) {
             throw new IllegalArgumentException("expected " + dimensions + " dimensions, got " + vector.length);
         }
-        ensureReady();
+        if (!readable()) {
+            return List.of(); // nothing indexed yet
+        }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("collectionName", collection);
         request.put("data", List.of(vector));

@@ -15,6 +15,13 @@ import io.github.yitingzhiqi.trustscf.knowledge.storage.StorageUnavailableExcept
 import io.github.yitingzhiqi.trustscf.knowledge.web.KnowledgeViews.DocumentView;
 import io.github.yitingzhiqi.trustscf.knowledge.web.KnowledgeViews.VerificationView;
 import io.github.yitingzhiqi.trustscf.knowledge.web.KnowledgeViews.VersionView;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -47,6 +54,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>201 with the new version, or 200 with the existing one when these bytes were imported before. The anchor
  * is tried once inline; if the ledger is down the version stays PENDING and the dispatcher retries.
  */
+@Tag(name = "Documents", description = "Import, read and verify originals")
 @RestController
 @RequestMapping("/api/knowledge/documents")
 class DocumentController {
@@ -66,6 +74,20 @@ class DocumentController {
         this.maxSize = properties.maxDocumentSize().toBytes();
     }
 
+    @Operation(summary = "Import a document version",
+            description = "The body is the original, byte for byte, and its hash is anchored on chain. Importing the "
+                    + "same bytes again returns the existing version. If the ledger is down the version stays "
+                    + "PENDING and is anchored later.")
+    @RequestBody(required = true, content = {
+        @Content(mediaType = "text/markdown", schema = @Schema(type = "string")),
+        @Content(mediaType = "text/plain", schema = @Schema(type = "string"))})
+    @ApiResponse(responseCode = "201", description = "New version stored")
+    @ApiResponse(responseCode = "200", description = "These bytes were imported before: the existing version")
+    @ApiResponse(responseCode = "400", description = "Malformed id or title, or the body is not UTF-8 text")
+    @ApiResponse(responseCode = "409", description = "Another version was being imported at the same moment; retry")
+    @ApiResponse(responseCode = "413", description = "Larger than the configured limit")
+    @ApiResponse(responseCode = "415", description = "Not text/markdown or text/plain in UTF-8")
+    @ApiResponse(responseCode = "503", description = "The object store cannot be reached; retry later")
     @PostMapping("/{docId}/versions")
     ResponseEntity<VersionView> importVersion(@PathVariable String docId, @RequestParam String title,
             @RequestParam(defaultValue = "OTHER") DocumentType type, HttpServletRequest request) throws IOException {
@@ -99,12 +121,18 @@ class DocumentController {
         return imported.created() ? ResponseEntity.created(location).body(body) : ResponseEntity.ok(body);
     }
 
+    @Operation(summary = "Get a document with all its versions")
+    @ApiResponse(responseCode = "200", description = "The document")
+    @ApiResponse(responseCode = "404", description = "No such document")
     @GetMapping("/{docId}")
     DocumentView document(@PathVariable String docId) {
         requireDocId(docId);
         return DocumentView.of(docId, documents.versions(docId));
     }
 
+    @Operation(summary = "Get one version")
+    @ApiResponse(responseCode = "200", description = "The version, without its content")
+    @ApiResponse(responseCode = "404", description = "No such document or version")
     @GetMapping("/{docId}/versions/{version}")
     VersionView version(@PathVariable String docId, @PathVariable int version) {
         requireDocId(docId);
@@ -112,6 +140,14 @@ class DocumentController {
     }
 
     /** The original, byte for byte, as stored in S3. */
+    @Operation(summary = "Download the original",
+            description = "Exactly the stored bytes. `X-Content-SHA256` holds the hash recorded at import.")
+    @ApiResponse(responseCode = "200", description = "The original",
+            headers = @Header(name = "X-Content-SHA256", schema = @Schema(type = "string")), content = {
+                @Content(mediaType = "text/markdown", schema = @Schema(type = "string")),
+                @Content(mediaType = "text/plain", schema = @Schema(type = "string"))})
+    @ApiResponse(responseCode = "404", description = "No such document or version")
+    @ApiResponse(responseCode = "503", description = "The object store cannot be reached; retry later")
     @GetMapping("/{docId}/versions/{version}/content")
     ResponseEntity<byte[]> content(@PathVariable String docId, @PathVariable int version) {
         requireDocId(docId);
@@ -129,6 +165,11 @@ class DocumentController {
     }
 
     /** Recomputes the original's hash from S3 and compares it with the chain. */
+    @Operation(summary = "Verify an original against the chain",
+            description = "Recomputes the hash from the stored bytes. A mismatch is a normal answer (200).")
+    @ApiResponse(responseCode = "200", description = "The comparison")
+    @ApiResponse(responseCode = "404", description = "No such document or version")
+    @ApiResponse(responseCode = "503", description = "The object store or the ledger cannot be reached; retry later")
     @GetMapping("/{docId}/versions/{version}/verification")
     VerificationView verify(@PathVariable String docId, @PathVariable int version) {
         requireDocId(docId);

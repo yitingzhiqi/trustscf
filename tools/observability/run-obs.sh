@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# T502 one-shot exercise. Run in a temporary Cloud session or authorized remote Docker host.
+# T502 one-shot exercise and the T614 trace demo, on one throwaway stack. Run in a temporary Cloud session or authorized remote Docker host.
 set +x
 set -euo pipefail
 umask 077
@@ -26,11 +26,11 @@ assert_clean() {
 
 down() {
   if [[ -f $STATE/runtime.env ]]; then
-    "${COMPOSE[@]}" --profile load down -v --remove-orphans || return 1
+    "${COMPOSE[@]}" --profile load --profile trace down -v --remove-orphans || return 1
     rm -f -- "$STATE/runtime.env"
   elif ! assert_clean; then
     docker compose --project-name "$PROJECT" --env-file /dev/null -f "$OBS/compose-obs.yml" \
-      --profile load down -v --remove-orphans || return 1
+      --profile load --profile trace down -v --remove-orphans || return 1
   fi
   if [[ -f $STATE/mount-dir ]]; then
     local staged
@@ -42,7 +42,8 @@ down() {
   assert_clean
 }
 
-[[ $# == 1 && ( $1 == drill || $1 == down ) ]] || die 'usage: run-obs.sh <drill|down>'
+[[ $# == 1 && ( $1 == drill || $1 == trace || $1 == down ) ]] || die 'usage: run-obs.sh <drill|trace|down>'
+mode=$1
 for tool in docker flock; do
   command -v "$tool" >/dev/null || die "$tool is required"
 done
@@ -66,19 +67,22 @@ if [[ -f $STATE/runtime.env || -f $STATE/mount-dir ]] || ! assert_clean; then
   die 'run make obs-down before starting a new drill'
 fi
 cd "$ROOT"
-for name in MYSQL_ROOT LEDGER_DB SCF_DB RECONCILE_DB GATEWAY_DB USAGE_READER GRAFANA_ADMIN; do
+for name in MYSQL_ROOT LEDGER_DB SCF_DB RECONCILE_DB GATEWAY_DB RISK_DB USAGE_READER GRAFANA_ADMIN; do
   random=$(openssl rand -hex 24)
   printf 'OBS_%s_PASSWORD=%s\n' "$name" "$random" >> "$STATE/runtime.env"
 done
 unset random
+printf 'OBS_JWT_SECRET=%s\n' "$(openssl rand -base64 32)" >> "$STATE/runtime.env"
 # Values in this private file supply the Compose containers; shell variables must not override them.
 unset OBS_MYSQL_ROOT_PASSWORD OBS_LEDGER_DB_PASSWORD OBS_SCF_DB_PASSWORD OBS_RECONCILE_DB_PASSWORD
+unset OBS_RISK_DB_PASSWORD OBS_JWT_SECRET
 unset OBS_GATEWAY_DB_PASSWORD OBS_USAGE_READER_PASSWORD OBS_GRAFANA_ADMIN_PASSWORD OBS_MOUNT_ROOT
 
 cleanup() {
   local status=$?
   if [[ ${KEEP:-0} == 1 && $status == 0 ]]; then
-    printf 'Grafana is available at http://127.0.0.1:55017. Clean up with make obs-down.\n'
+    printf 'Jaeger is available at http://127.0.0.1:55018. Clean up with make obs-down.\n'
+    [[ $mode == trace ]] || printf 'Grafana is available at http://127.0.0.1:55017.\n'
   else
     down || { printf 'Cleanup failed. Retry make obs-down.\n' >&2; exit 1; }
   fi
@@ -89,8 +93,11 @@ trap 'exit 143' TERM
 
 results=$OBS/results/$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$results"
+services=(ledger scf-core reconcile llm-gateway risk-agent)
+[[ $mode == drill ]] || services=(gateway-edge risk-agent llm-gateway)
 if [[ ${SKIP_BUILD:-0} != 1 ]]; then
-  "${MVN:-./mvnw}" -B -ntp -DskipTests -pl services/ledger,services/scf-core,services/reconcile,services/llm-gateway \
+  modules=$(printf ',services/%s' "${services[@]}")
+  "${MVN:-./mvnw}" -B -ntp -DskipTests -pl "${modules#,}" \
     -am package > "$results/build.log" 2>&1 || die "build failed; see $results/build.log"
 fi
 # A rootless daemon may not be able to traverse a private checkout. Stage only the
@@ -101,7 +108,7 @@ printf 'OBS_MOUNT_ROOT=%s\n' "$mount_root" >> "$STATE/runtime.env"
 chmod 755 "$mount_root"
 (
   umask 022
-  for service in ledger scf-core reconcile llm-gateway; do
+  for service in "${services[@]}"; do
     jar=services/$service/target/$service-0.1.0-SNAPSHOT.jar
     [[ -f $jar ]] || die "missing jar for $service"
     install -Dm 0644 "$jar" "$mount_root/$jar"
@@ -114,6 +121,12 @@ chmod 755 "$mount_root"
   done
 )
 
+if [[ $mode == trace ]]; then
+  # shellcheck source=tools/observability/trace.sh
+  . "$OBS/trace.sh"
+  exit 0
+fi
+
 "${COMPOSE[@]}" up -d --pull missing --wait --wait-timeout 180
 health() {
   local port
@@ -123,7 +136,7 @@ health() {
   "${HTTP[@]}" "$WIREMOCK/__admin/mappings" >/dev/null || return 1
   "${HTTP[@]}" http://127.0.0.1:55017/api/health | jq -e '.database == "ok"' >/dev/null || return 1
   "${HTTP[@]}" -G "$PROM/api/v1/query" --data-urlencode 'query=up{job="trustscf"}' |
-    jq -e '.status == "success" and (.data.result | length == 4 and all(.[]; .value[1] == "1"))' >/dev/null
+    jq -e '.status == "success" and (.data.result | length == 5 and all(.[]; .value[1] == "1"))' >/dev/null
 }
 deadline=$((SECONDS + 120))
 until health 2>/dev/null; do

@@ -48,6 +48,7 @@ Answer: a message view (`messageId`, `status`, `attempts`, `nextAttemptAt`, `las
 | 409 `LEDGER.HASH_CONFLICT` | the key is anchored with another hash; a new version needs a new key |
 | 409 `LEDGER.STATE_MISMATCH` | compare-and-set failed: the chain is not in state `from` |
 | 409 `LEDGER.REQUEST_ID_CONFLICT` | the request id was used for another transition |
+| 409 `LEDGER.MESSAGE_DISCARDED` | an operator discarded this message; stop retrying |
 | 422 `LEDGER.ILLEGAL_TRANSITION` | `from -> to` is not in the state machine (nothing is stored) |
 
 A repeated request returns the stored message (`duplicate: true`) and never reaches the chain
@@ -62,16 +63,27 @@ again; a request the chain rejected answers with the same error every time.
 
 503 `LEDGER.CHAIN_UNAVAILABLE` while the chain is down.
 
-### Internal: operators and other services only
+### Failed messages: operators
+
+Through gateway-edge, for callers whose JWT carries the `OPERATOR` role (403 otherwise). Steps to follow:
+[failed-messages.md](../../docs/observability/failed-messages.md); reasons: [ADR-0039](../../docs/adr/0039-failed-message-operations.md).
+
+| Method and path | Use |
+|---|---|
+| `GET /api/ledger/ops/messages?status=FAILED&status=DEAD&afterId=0&limit=50` | what waits for a person (these are the defaults) |
+| `GET /api/ledger/ops/messages/{id}` | one message, its last error and every operator action |
+| `POST /api/ledger/ops/messages/{id}/replay` | queue it again with a fresh attempt budget and try once. `DEAD` always; `FAILED` only after `STATE_MISMATCH` and while no later state change of the key was sent or waits; `PENDING` is a no-op; otherwise 409 `LEDGER.MESSAGE_NOT_REPLAYABLE` |
+| `POST /api/ledger/ops/messages/{id}/discard` | give up a `FAILED` or `DEAD` message for good: `{"reason"}`. Again on a discarded one is a no-op; otherwise 409 `LEDGER.MESSAGE_NOT_DISCARDABLE` |
+
+### Internal: other services only
 
 Under `/api/ledger/internal/`, which gateway-edge denies to every external caller (403,
-ADR-0010). Operators reach them inside the network, on dev-aws through an SSH tunnel.
+ADR-0010).
 
 | Method and path | Use |
 |---|---|
 | `GET /api/ledger/internal/messages/{id}` | where one write stands |
-| `GET /api/ledger/internal/messages?status=DEAD&limit=50` | dead letters (any status works) |
-| `POST /api/ledger/internal/messages/{id}/replay` | put a `DEAD` message back with a fresh attempt budget; `PENDING` is a no-op, other states 409 `LEDGER.MESSAGE_NOT_REPLAYABLE` |
+| `GET /api/ledger/internal/messages?status=DEAD&limit=50` | messages in one status |
 
 ## Message lifecycle
 
@@ -83,16 +95,18 @@ ADR-0010). Operators reach them inside the network, on dev-aws through an SSH tu
    │   claim: attempts+1, lease        ▲
    │             │                     │
    │   receipt ──┴─► SUCCEEDED         │
-   │   contract rule says no ─► FAILED (final)
+   │   contract rule says no ─► FAILED ┤ (STATE_MISMATCH only)
    │   chain down / unexpected:        │
    │     attempts < max → backoff, PENDING
    │     attempts = max ──────────► DEAD
+
+   FAILED or DEAD ── discard (operator) ─► DISCARDED (final)
 ```
 
 State changes of one business key reach the chain in the order they were accepted: a state
 change is not sent while an earlier one of the same key is `PENDING` or `DEAD` (the contract
 applies them as compare-and-set, so a successor sent first would fail for good). A `DEAD`
-predecessor therefore holds its successors until it is replayed. Anchors are independent.
+predecessor therefore holds its successors until it is replayed or discarded. Anchors are independent.
 
 Business keys, request ids and hashes are compared case-sensitively (the table uses `utf8mb4_bin`),
 like the contract: `DOC-A` and `doc-a` are two keys.

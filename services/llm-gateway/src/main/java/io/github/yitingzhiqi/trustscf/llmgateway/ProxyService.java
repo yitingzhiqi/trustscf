@@ -5,6 +5,8 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -13,6 +15,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.ObjIntConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,12 +37,14 @@ final class ProxyService {
     private static final Logger upstreamLog = LoggerFactory.getLogger(UpstreamMetrics.class);
 
     private final GatewayProperties properties;
+    private final ProviderKeys keys;
     private final HttpClient transport;
     private final RestClient client;
     private final int responseLimit;
     private final ChatRoutes routes;
     private final CircuitBreakerRegistry breakers;
     private final UpstreamMetrics metrics;
+    private final Tracer tracer;
     private final String retryAfter;
 
     @Autowired(required = false)
@@ -49,7 +54,14 @@ final class ProxyService {
 
     @Autowired(required = false)
     ProxyService(GatewayProperties properties, MeterRegistry meters) {
+        this(properties, meters, Tracer.NOOP);
+    }
+
+    @Autowired(required = false)
+    ProxyService(GatewayProperties properties, MeterRegistry meters, Tracer tracer) {
         this.properties = properties;
+        this.keys = new ProviderKeys(properties);
+        this.tracer = tracer;
         this.routes = new ChatRoutes(properties);
         this.metrics = new UpstreamMetrics(meters, routes);
         var settings = properties.circuitBreaker();
@@ -95,6 +107,17 @@ final class ProxyService {
     }
 
     Result route(String endpoint, String caller, ModelTarget requested, ObjectNode body, JsonMapper json) {
+        return route(endpoint, caller, requested, body, json, null, (target, attempts) -> { });
+    }
+
+    /**
+     * With a {@code stream}, the vendor's chunks go to the caller while the attempt is still running, and the reply
+     * holds the completion they add up to. Once the first chunk is out there is no falling back.
+     *
+     * @param answering called with the target and the attempts so far, right before the first chunk goes out
+     */
+    Result route(String endpoint, String caller, ModelTarget requested, ObjectNode body, JsonMapper json,
+            ChatStream stream, ObjIntConsumer<ModelTarget> answering) {
         var targets = routes.targets(endpoint, caller, requested).iterator();
         var reasons = new ArrayList<String>();
         Attempt lastSent = null;
@@ -104,9 +127,15 @@ final class ProxyService {
         ModelTarget target = targets.next();
         while (true) {
             long started = System.nanoTime();
-            Attempt current = attempt(endpoint, target, requested, body, json);
+            if (stream != null) {
+                ModelTarget candidate = target;
+                int attempt = attempts + 1;
+                stream.beforeStart(() -> answering.accept(candidate, attempt));
+            }
+            Attempt current = traced(endpoint, target, requested, body, json, stream);
             long elapsed = System.nanoTime() - started;
-            ModelTarget fallback = current.fallbackReason() != null && targets.hasNext() ? targets.next() : null;
+            boolean mayFallBack = current.fallbackReason() != null && (stream == null || !stream.started());
+            ModelTarget fallback = mayFallBack && targets.hasNext() ? targets.next() : null;
             if (current.sent() || isCircuitOpen(current)) {
                 recordAttempt(caller, endpoint, current, fallback, ++routeAttempt, elapsed);
             }
@@ -133,16 +162,21 @@ final class ProxyService {
         return attempt.error() != null && "circuit_open".equals(attempt.error().code());
     }
 
-    private void recordAttempt(String caller, String endpoint, Attempt attempt, ModelTarget fallback,
-            int attemptNumber, long elapsed) {
-        ModelTarget target = attempt.target();
-        String endpointName = switch (endpoint) {
+    /** The bounded name metrics, logs and spans use for the vendor API of this attempt. */
+    private String endpointName(String endpoint, ModelTarget target) {
+        return switch (endpoint) {
             case ChatRoutes.CHAT -> target.provider().equals("openai")
                     && GatewayProperties.RESPONSES.equals(properties.openai().chatApi()) ? "responses" : "chat";
             case "/embeddings" -> "embeddings";
             case "/reranks" -> "rerank";
             default -> "other";
         };
+    }
+
+    private void recordAttempt(String caller, String endpoint, Attempt attempt, ModelTarget fallback,
+            int attemptNumber, long elapsed) {
+        ModelTarget target = attempt.target();
+        String endpointName = endpointName(endpoint, target);
         var outcome = UpstreamMetrics.Outcome.of(attempt);
         metrics.record(target.provider(), endpointName, outcome, elapsed);
         if (outcome != UpstreamMetrics.Outcome.SUCCESS) {
@@ -161,15 +195,52 @@ final class ProxyService {
         }
     }
 
+    /**
+     * One span per attempt, so a trace shows which vendor failed and which one answered. Spans rather than an
+     * observation: {@link UpstreamMetrics} already counts and times attempts. The vendor does not get a
+     * {@code traceparent}; prompts and answers never go into a span (ADR-0038).
+     */
+    private Attempt traced(String endpoint, ModelTarget target, ModelTarget requested, ObjectNode body,
+            JsonMapper json, ChatStream stream) {
+        Span span = tracer.spanBuilder().name("upstream " + target.provider()).kind(Span.Kind.CLIENT)
+                .tag("gen_ai.provider.name", target.provider())
+                .tag("gen_ai.request.model", target.model())
+                .tag("llm.gateway.endpoint", endpointName(endpoint, target))
+                .start();
+        try {
+            Attempt attempt = attempt(endpoint, target, requested, body, json, stream);
+            span.tag("llm.gateway.outcome", attempt.sent() || isCircuitOpen(attempt)
+                    ? UpstreamMetrics.Outcome.of(attempt).tag() : attempt.error().code());
+            if (attempt.reply() != null) {
+                span.tag("http.response.status_code", attempt.reply().status());
+            }
+            if (attempt.error() != null || attempt.reply().status() >= 400) {
+                span.error(new UpstreamAttemptFailed());
+            }
+            return attempt;
+        } finally {
+            span.end();
+        }
+    }
+
+    /** Marks a span as failed; the tags say why. */
+    private static final class UpstreamAttemptFailed extends RuntimeException {
+        UpstreamAttemptFailed() {
+            super(null, null, false, false);
+        }
+    }
+
     private Attempt attempt(String endpoint, ModelTarget target, ModelTarget requested, ObjectNode body,
-            JsonMapper json) {
+            JsonMapper json, ChatStream stream) {
         GatewayProperties.Provider upstream = switch (target.provider()) {
             case ModelTarget.QWEN -> properties.qwen();
             case ModelTarget.DEEPSEEK -> properties.deepseek();
             case ModelTarget.OPENAI -> properties.openai();
             default -> throw new IllegalArgumentException("Unsupported provider");
         };
-        if (!StringUtils.hasText(upstream.apiKey())) {
+        // Read once, so one attempt never mixes two keys.
+        String key = keys.current(target.provider());
+        if (!StringUtils.hasText(key)) {
             var error = new GatewayError(503, "server_error", "provider_unavailable", "Provider key is not configured");
             return new Attempt(target, null, error, error.code(), false);
         }
@@ -187,9 +258,17 @@ final class ProxyService {
         Attempt result;
         try {
             ObjectNode rewritten = ChatRoutes.rewrite(body, requested, target);
+            if (stream != null) {
+                if (adapt) {
+                    // The Responses API has a stream format of its own; its answer is fetched whole (ADR-0046).
+                    ChatStream.askForWholeAnswer(rewritten);
+                } else {
+                    ChatStream.askForUsage(rewritten);
+                }
+            }
             byte[] request = json.writeValueAsBytes(adapt ? OpenAiResponsesAdapter.toResponsesRequest(rewritten) : rewritten);
             sent = true;
-            Reply reply = forward(upstream, adapt ? "/responses" : endpoint, request);
+            Reply reply = forward(upstream, key, adapt ? "/responses" : endpoint, request, stream);
             String reason = null;
             if (reply.status() == 429) {
                 reason = "upstream_429";
@@ -228,19 +307,25 @@ final class ProxyService {
         return result;
     }
 
-    private Reply forward(GatewayProperties.Provider upstream, String endpoint, byte[] body) {
+    private Reply forward(GatewayProperties.Provider upstream, String key, String endpoint, byte[] body,
+            ChatStream stream) {
         String baseUrl = endpoint.equals("/reranks") ? upstream.rerankBaseUrl() : upstream.baseUrl();
         URI uri = UriComponentsBuilder.fromUriString(baseUrl).pathSegment(endpoint.substring(1).split("/"))
                 .build(true).toUri();
         try {
             return client.post().uri(uri)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .headers(headers -> headers.setBearerAuth(upstream.apiKey()))
+                    .headers(headers -> headers.setBearerAuth(key))
                     .body(body)
                     .exchange((request, response) -> {
                         int status = response.getStatusCode().value();
                         // Close the stream here so the request factory does not drain an oversized body.
                         try (var upstreamBody = response.getBody()) {
+                            if (stream != null && status == 200 && MediaType.TEXT_EVENT_STREAM
+                                    .isCompatibleWith(response.getHeaders().getContentType())) {
+                                return new Reply(status, MediaType.APPLICATION_JSON_VALUE, null,
+                                        stream.relay(upstreamBody, responseLimit));
+                            }
                             byte[] responseBody = upstreamBody.readNBytes(responseLimit + 1);
                             if (responseBody.length > responseLimit) {
                                 throw new GatewayError(502, "server_error", "upstream_body_too_large",

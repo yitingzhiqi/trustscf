@@ -13,6 +13,15 @@ public interface RunAuditStore {
 
     Optional<AuditRun> findOwned(String runId, String requestedBy);
 
+    /** Any run, whoever asked for it: for the audit sweep, not for callers. */
+    Optional<AuditRun> find(String runId);
+
+    /** Run ids of every status in id order, starting after {@code after} ({@code ""} for the first page). */
+    List<String> runIdsAfter(String after, int limit);
+
+    /** Run ids that a proposal refers to but that are not stored. Runs are never deleted by this service. */
+    List<String> missingProposalRuns();
+
     boolean reclaim(AuditRun run, Instant now, Instant leaseUntil);
 
     boolean complete(AuditRun run);

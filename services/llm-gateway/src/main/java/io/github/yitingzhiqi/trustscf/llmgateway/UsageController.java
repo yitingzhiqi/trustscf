@@ -1,5 +1,10 @@
 package io.github.yitingzhiqi.trustscf.llmgateway;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -16,6 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "Usage", description = "Tokens and cost")
 @RestController
 final class UsageController {
 
@@ -27,9 +33,21 @@ final class UsageController {
         this.store = store;
     }
 
+    @Operation(summary = "Get usage and cost per day",
+            description = "Callers see their own usage; administrators see everyone's. At most 31 days, both ends "
+                    + "included.")
+    @ApiResponse(responseCode = "200", description = "Usage per day, caller and model")
+    @ApiResponse(responseCode = "400", description = "Missing, malformed or too long date range")
+    @ApiResponse(responseCode = "401", description = "`X-Caller-Id` is missing or malformed")
+    @ApiResponse(responseCode = "403", description = "Another caller's usage was requested")
+    @ApiResponse(responseCode = "404", description = "Billing is disabled")
     @GetMapping("/v1/usage")
-    UsageResponse usage(HttpServletRequest request, @RequestParam(name = "from", required = false) String start,
+    UsageResponse usage(HttpServletRequest request,
+            @Parameter(required = true, description = "First day, UTC", example = "2026-12-01")
+            @RequestParam(name = "from", required = false) String start,
+            @Parameter(required = true, description = "Last day, UTC", example = "2026-12-07")
             @RequestParam(name = "to", required = false) String end,
+            @Parameter(description = "Only this caller; administrators may name any")
             @RequestParam(name = "callerId", required = false) String filter) {
         if (!settings.enabled()) {
             throw new GatewayError(404, "invalid_request_error", "billing_disabled", "Usage billing is disabled");
@@ -48,7 +66,12 @@ final class UsageController {
             throw invalidRange();
         }
         String callerFilter = admin ? filter : caller;
-        List<UsageStore.Summary> groups = store.orElseThrow().summarize(from, to, callerFilter);
+        return report(store.orElseThrow(), from, to, callerFilter);
+    }
+
+    /** @param callerFilter one caller, or null for everyone */
+    static UsageResponse report(UsageStore store, LocalDate from, LocalDate to, String callerFilter) {
+        List<UsageStore.Summary> groups = store.summarize(from, to, callerFilter);
         Map<String, Amounts> totals = new TreeMap<>();
         for (var group : groups) {
             if (group.currency() != null) {
@@ -99,6 +122,7 @@ final class UsageController {
     record UsageResponse(LocalDate from, LocalDate to, String callerId, List<Item> items, List<Total> totals) {
     }
 
+    @Schema(name = "UsageItem")
     record Item(LocalDate date, String callerId, String provider, String model, String currency,
             long requests, long cacheHits, long failures, BigInteger promptTokens, BigInteger completionTokens,
             BigInteger totalTokens, String cost, String savedCost, long priceMissingRequests, long usageMissingRequests) {
@@ -110,6 +134,7 @@ final class UsageController {
         }
     }
 
+    @Schema(name = "UsageTotal")
     record Total(String currency, long requests, String cost, String savedCost) {
     }
 

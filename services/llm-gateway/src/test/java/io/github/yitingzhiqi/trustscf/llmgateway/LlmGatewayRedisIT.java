@@ -140,9 +140,9 @@ class LlmGatewayRedisIT {
         }
     }
 
-    private HttpResponse<String> send(HttpClient client, String caller, boolean stream) throws Exception {
-        String model = caller.equals("rpm-caller") ? "qwen/rpm" : "qwen/test";
-        var body = Map.of("model", model, "stream", stream,
+    private HttpResponse<String> send(HttpClient client, String caller, boolean invalid) throws Exception {
+        String model = invalid ? "claude/test" : caller.equals("rpm-caller") ? "qwen/rpm" : "qwen/test";
+        var body = Map.of("model", model, "stream", false,
                 "messages", List.of(Map.of("role", "user", "content", PROMPT)));
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/chat/completions"))
                 .header("Content-Type", "application/json").header("X-Caller-Id", caller)

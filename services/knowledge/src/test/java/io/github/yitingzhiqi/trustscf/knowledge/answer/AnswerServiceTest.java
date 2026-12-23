@@ -52,6 +52,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -480,6 +481,89 @@ class AnswerServiceTest {
         assertThat(r.warnings()).extracting(AnswerResult.Warning::type).containsExactly(WarningType.UNKNOWN_CITATION);
     }
 
+    // ---- streaming (T622) -----------------------------------------------------------------------
+
+    @Test
+    void piecesAddUpToTheFinalAnswerWhereverTheModelCutsIt() {
+        found(true, PAY, TEMP, LIMIT);
+        String raw = " 付款期限为 30 日 [3, 1]。\n依据【9】见合同[1][2]，数组 a[0 除外 NO 😀。\n";
+        for (int size = 1; size <= raw.length(); size++) {
+            model.reply(raw);
+            model.pieceSize = size;
+            List<String> pieces = new ArrayList<>();
+
+            AnswerResult r = service.answer("q", SearchFilter.NONE, pieces::add);
+
+            assertThat(r.answered()).isTrue();
+            assertThat(String.join("", pieces)).as("pieces of %d", size).isEqualTo(r.answer());
+            assertThat(pieces).noneMatch(p -> Character.isHighSurrogate(p.charAt(p.length() - 1)));
+            assertThat(r).isEqualTo(service.answer("q", SearchFilter.NONE));
+        }
+    }
+
+    @Test
+    void nothingIsShownBeforeTheFirstValidCitation() {
+        found(true, PAY);
+        model.pieceSize = 1;
+        model.reply("期限为 30 日[9]，见合同[1]。");
+        List<String> pieces = new ArrayList<>();
+        service.answer("q", SearchFilter.NONE, pieces::add);
+        assertThat(pieces).startsWith("期限为 30 日，见合同[1]");
+
+        pieces.clear();
+        model.reply("期限为 30 日[9]，没有依据。");
+        AnswerResult r = service.answer("q", SearchFilter.NONE, pieces::add);
+        assertThat(r.refusalReason()).isEqualTo(RefusalReason.NO_CITATION);
+        assertThat(pieces).isEmpty();
+    }
+
+    @Test
+    void aRefusalIsNeverShownAsText() {
+        found(true, PAY);
+        model.pieceSize = 1;
+        List<String> pieces = new ArrayList<>();
+        model.reply(AnswerPrompt.NO_ANSWER);
+        assertThat(service.answer("q", SearchFilter.NONE, pieces::add).answered()).isFalse();
+        assertThat(pieces).isEmpty();
+
+        // A refusal after a cited sentence: the reader has the sentence, and the result takes it back.
+        model.reply("单价见合同[1]。" + AnswerPrompt.NO_ANSWER + "补充");
+        AnswerResult r = service.answer("q", SearchFilter.NONE, pieces::add);
+        assertThat(r.refusalReason()).isEqualTo(RefusalReason.MODEL_DECLINED);
+        assertThat(String.join("", pieces)).isEqualTo("单价见合同[1]。");
+    }
+
+    @Test
+    void withoutEvidenceTheModelIsNotAskedToStream() {
+        found(true);
+        List<String> pieces = new ArrayList<>();
+        assertThat(service.answer("q", SearchFilter.NONE, pieces::add).refusalReason()).isEqualTo(RefusalReason.NO_EVIDENCE);
+        assertThat(pieces).isEmpty();
+        assertThat(model.calls).isZero();
+    }
+
+    @Test
+    void aStreamThatBreaksOffIsUnavailable() {
+        found(true, PAY);
+        model.pieceSize = 1;
+        model.reply("单价见合同[1]。");
+        model.failAfterText = true;
+        List<String> pieces = new ArrayList<>();
+        assertThatThrownBy(() -> service.answer("q", SearchFilter.NONE, pieces::add))
+                .isInstanceOf(AnswerUnavailableException.class);
+        assertThat(pieces).isNotEmpty();
+    }
+
+    @Test
+    void theReadersFailureEndsTheAnswer() {
+        found(true, PAY);
+        model.reply("单价见合同[1]。");
+        IllegalStateException gone = new IllegalStateException("gone");
+        assertThatThrownBy(() -> service.answer("q", SearchFilter.NONE, piece -> {
+            throw gone;
+        })).isSameAs(gone);
+    }
+
     // ---- failures -------------------------------------------------------------------------------
 
     @Test
@@ -528,6 +612,8 @@ class AnswerServiceTest {
         private ModelClientException.Kind failure;
         private ChatRequest last;
         private int calls;
+        private int pieceSize = Integer.MAX_VALUE;
+        private boolean failAfterText;
         private final List<ChatRequest> requests = new ArrayList<>();
 
         void reply(String answer) {
@@ -552,6 +638,21 @@ class AnswerServiceTest {
                 throw new ModelClientException(failure, ModelProvider.QWEN, 503, "simulated", null);
             }
             return new ChatResult(text, ModelProvider.QWEN, "scripted", finish, TokenUsage.NONE, Duration.ZERO);
+        }
+
+        @Override
+        public ChatResult chatStream(ChatRequest request, Consumer<String> onText) {
+            ChatResult result = chat(request);
+            for (int i = 0; i < text.length();) {
+                int end = (int) Math.min(text.length(), (long) i + pieceSize);
+                onText.accept(text.substring(i, end));
+                i = end;
+            }
+            if (failAfterText) {
+                throw new ModelClientException(ModelClientException.Kind.UNAVAILABLE, ModelProvider.QWEN, 0,
+                        "simulated", null);
+            }
+            return result;
         }
 
         @Override

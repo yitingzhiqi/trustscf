@@ -24,7 +24,11 @@ curl -s "localhost:8080/api/risk-agent/runs/$run_id/verification" \
 
 - 运行详情只开放给发起的资金方，含融资评估的运行。详情状态为 `RUNNING`、`COMPLETED` 或 `FAILED`。每次工具调用显示轮次、工具名、落库的前 4000 字符参数、`argumentsTruncated`、是否失败、结果的 SHA-256、长度和耗时。需要查看结果原文时向数据所属服务查询。
 - 完成的运行有 `summarySha256`。后台从 `PENDING` 异步向 ledger 提交摘要哈希，受理后为 `SUBMITTED`，永久拒绝为 `REJECTED`。
-- 核验为 `MATCH`、`MISMATCH` 或 `NOT_ANCHORED`。只有重算摘要等于库里的摘要且链上为 `MATCH` 时，`intact` 才为 `true`。未完成的运行返回 409 `RISK_AGENT.RUN_NOT_COMPLETED`，ledger 不可用返回 503 `RISK_AGENT.LEDGER_UNAVAILABLE`。
+- 核验为 `MATCH`、`MISMATCH` 或 `NOT_ANCHORED`。只有重算摘要等于库里的摘要且链上为 `MATCH` 时，`intact` 才为 `true`。未截断的工具参数也会重新计算哈希。未完成的运行返回 409 `RISK_AGENT.RUN_NOT_COMPLETED`，ledger 不可用返回 503 `RISK_AGENT.LEDGER_UNAVAILABLE`。
+
+### 定时批量核验（T618）
+
+每个实例每小时把库里全部运行与链上比对一次，结果写入 `ra_audit_report`、`ra_audit_finding`，并输出指标和日志。有问题时触发告警 `AgentAuditProblem`。带 `OPERATOR` 角色可查报告：`GET /api/risk-agent/ops/audit-reports` 与 `/{id}`。问题含义和处理步骤见 [Agent 审计核验](../../docs/observability/agent-audit.md)，设计理由见 [ADR-0042](../../docs/adr/0042-agent-audit-sweep.md)。
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
@@ -41,6 +45,8 @@ curl -s "localhost:8080/api/risk-agent/runs/$run_id/verification" \
 | `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | 空（必填） | 库 `trustscf_risk_agent`、账号 `trustscf_risk_agent`（T303），Flyway 建表 |
 | `trustscf.risk-agent.review.proposal-ttl` | 30m | 建议多久内可确认；过期须重新评估 |
 | `trustscf.risk-agent.audit.run-lease` / `anchor-interval` | 5m / 5s | 问答运行租约和独立上链线程的轮询间隔 |
+| `TRUSTSCF_RISK_AGENT_AUDIT_SWEEP_INTERVAL` / `_INITIAL_DELAY` | 1h / 1m | 两次批量核验的间隔、启动后多久做第一次。告警按 3 小时没有完整核验触发，间隔调大时要一起改规则 |
+| `trustscf.risk-agent.audit-sweep.anchor-grace` | 15m | 完成多久后仍没上链才算问题 |
 
 ### 拦截编造的回答（T612）
 

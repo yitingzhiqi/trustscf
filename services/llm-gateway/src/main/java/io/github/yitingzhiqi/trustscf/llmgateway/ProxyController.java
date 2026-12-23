@@ -1,5 +1,12 @@
 package io.github.yitingzhiqi.trustscf.llmgateway;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -21,6 +28,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+@Tag(name = "Models", description = "`model` is always `<provider>/<model>`, for example `qwen/qwen-plus`")
 @RestController
 final class ProxyController {
 
@@ -53,16 +61,88 @@ final class ProxyController {
         }
     }
 
+    @Operation(summary = "Create a chat completion",
+            description = "OpenAI Chat Completions format; fields not listed are passed on. Falls back to another "
+                    + "vendor on 429, 5xx, timeout or an open circuit. With `stream: true` the answer comes as "
+                    + "`text/event-stream` in the OpenAI chunk format, ended by `[DONE]`; if the vendor fails after "
+                    + "the first chunk, the last event is an `error` object instead.")
+    @RequestBody(required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = OpenAiShapes.Chat.class)))
+    @ApiResponse(responseCode = "200", description = "The completion, as the vendor sent it",
+            headers = {
+                @Header(name = SERVED_MODEL, description = "The model that answered, `<provider>/<model>`",
+                        schema = @Schema(type = "string")),
+                @Header(name = ATTEMPTS, description = "Vendor calls made; 0 on a cache hit",
+                        schema = @Schema(type = "integer")),
+                @Header(name = CACHE, description = "hit, miss, skip, bypass, disabled or unavailable",
+                        schema = @Schema(type = "string"))},
+            content = {
+                @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                        schema = @Schema(implementation = OpenAiShapes.Completion.class)),
+                @Content(mediaType = MediaType.TEXT_EVENT_STREAM_VALUE, schema = @Schema(type = "string"))})
+    @ApiResponse(responseCode = "400",
+            description = "Not a JSON object, or unknown provider or model format")
+    @ApiResponse(responseCode = "401", description = "`X-Caller-Id` is missing or malformed")
+    @ApiResponse(responseCode = "413", description = "The request body is too large")
+    @ApiResponse(responseCode = "429",
+            description = "The caller used up its requests per minute or tokens per day; see `Retry-After`")
+    @ApiResponse(responseCode = "502", description = "The vendor connection failed, or its answer was unusable")
+    @ApiResponse(responseCode = "503", description = "No vendor available: key missing or circuit open")
+    @ApiResponse(responseCode = "504", description = "The vendor timed out")
     @PostMapping("/v1/chat/completions")
     void chat(HttpServletRequest request, HttpServletResponse response) throws IOException {
         handle(ChatRoutes.CHAT, request, response);
     }
 
+    @Operation(summary = "Create embeddings", description = "Qwen only.")
+    @RequestBody(required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = OpenAiShapes.Embeddings.class)))
+    @ApiResponse(responseCode = "200", description = "The embeddings",
+            headers = {
+                @Header(name = SERVED_MODEL, description = "The model that answered, `<provider>/<model>`",
+                        schema = @Schema(type = "string")),
+                @Header(name = ATTEMPTS, description = "Vendor calls made; 0 on a cache hit",
+                        schema = @Schema(type = "integer")),
+                @Header(name = CACHE, description = "hit, miss, skip, bypass, disabled or unavailable",
+                        schema = @Schema(type = "string"))},
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = OpenAiShapes.EmbeddingsReply.class)))
+    @ApiResponse(responseCode = "400",
+            description = "Not a JSON object, unknown provider or model format, or streaming requested")
+    @ApiResponse(responseCode = "401", description = "`X-Caller-Id` is missing or malformed")
+    @ApiResponse(responseCode = "413", description = "The request body is too large")
+    @ApiResponse(responseCode = "429",
+            description = "The caller used up its requests per minute or tokens per day; see `Retry-After`")
+    @ApiResponse(responseCode = "502", description = "The vendor connection failed, or its answer was unusable")
+    @ApiResponse(responseCode = "503", description = "No vendor available: key missing or circuit open")
+    @ApiResponse(responseCode = "504", description = "The vendor timed out")
     @PostMapping("/v1/embeddings")
     void embeddings(HttpServletRequest request, HttpServletResponse response) throws IOException {
         handle("/embeddings", request, response);
     }
 
+    @Operation(summary = "Rerank documents", description = "Qwen only.")
+    @RequestBody(required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = OpenAiShapes.Rerank.class)))
+    @ApiResponse(responseCode = "200", description = "The ranking",
+            headers = {
+                @Header(name = SERVED_MODEL, description = "The model that answered, `<provider>/<model>`",
+                        schema = @Schema(type = "string")),
+                @Header(name = ATTEMPTS, description = "Vendor calls made; 0 on a cache hit",
+                        schema = @Schema(type = "integer")),
+                @Header(name = CACHE, description = "hit, miss, skip, bypass, disabled or unavailable",
+                        schema = @Schema(type = "string"))},
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = OpenAiShapes.RerankReply.class)))
+    @ApiResponse(responseCode = "400",
+            description = "Not a JSON object, unknown provider or model format, or streaming requested")
+    @ApiResponse(responseCode = "401", description = "`X-Caller-Id` is missing or malformed")
+    @ApiResponse(responseCode = "413", description = "The request body is too large")
+    @ApiResponse(responseCode = "429",
+            description = "The caller used up its requests per minute or tokens per day; see `Retry-After`")
+    @ApiResponse(responseCode = "502", description = "The vendor connection failed, or its answer was unusable")
+    @ApiResponse(responseCode = "503", description = "No vendor available: key missing or circuit open")
+    @ApiResponse(responseCode = "504", description = "The vendor timed out")
     @PostMapping("/v1/reranks")
     void rerank(HttpServletRequest request, HttpServletResponse response) throws IOException {
         handle("/reranks", request, response);
@@ -81,6 +161,7 @@ final class ProxyController {
         boolean usageMissing = false;
         ProxyService.Result result = null;
         ModelTarget served = null;
+        ChatStream stream = null;
         Map<String, Integer> redactions = Map.of();
         response.setIntHeader(ATTEMPTS, 0);
         try {
@@ -90,8 +171,9 @@ final class ProxyController {
             validateRoute(endpoint, route);
             provider = route.provider();
             model = route.model();
-            if (body.path("stream").isBoolean() && body.path("stream").booleanValue()) {
-                throw GatewayError.invalid("stream_unsupported", "Streaming is not supported");
+            boolean streaming = ChatStream.requested(body);
+            if (streaming && !ChatRoutes.CHAT.equals(endpoint)) {
+                throw GatewayError.invalid("stream_unsupported", "Only chat completions can be streamed");
             }
             var decision = rateLimits.check(caller);
             rateLimit = decision.status();
@@ -109,6 +191,9 @@ final class ProxyController {
             var cached = caches.lookup(endpoint, caller, body, redaction.cacheSegment(),
                     Collections.list(request.getHeaders(HttpHeaders.CACHE_CONTROL)));
             cacheStatus = cached.status();
+            if (streaming) {
+                stream = new ChatStream(json, response, body, redaction);
+            }
             if (cached.entry() != null) {
                 var entry = cached.entry();
                 served = ModelTarget.parse(entry.servedModel());
@@ -117,11 +202,19 @@ final class ProxyController {
                 usageMissing = usageTokens(usage) == null;
                 response.setHeader(SERVED_MODEL, entry.servedModel());
                 response.setHeader(CACHE, cacheStatus);
-                writeReply(response, status, entry.contentType(), null,
-                        redaction.restoreReply(response, status, entry.body()));
+                if (stream != null) {
+                    stream.replay(entry.body());
+                } else {
+                    writeReply(response, status, entry.contentType(), null,
+                            redaction.restoreReply(response, status, entry.body()));
+                }
                 return;
             }
-            result = proxy.route(endpoint, caller, route, redaction.body(), json);
+            result = proxy.route(endpoint, caller, route, redaction.body(), json, stream, (target, attempts) -> {
+                response.setIntHeader(ATTEMPTS, attempts);
+                response.setHeader(SERVED_MODEL, target.qualifiedName());
+                response.setHeader(CACHE, cached.status());
+            });
             var outcome = result.outcome();
             if (outcome.error() != null && outcome.error().status() / 100 == 5) {
                 redaction.setReplyHeader(response);
@@ -141,23 +234,37 @@ final class ProxyController {
                 usageMissing = tokens == null;
                 chargedTokens = rateLimits.charge(decision, usageMissing ? 0 : tokens);
             }
+            if (stream != null && status / 100 == 2) {
+                if (!stream.started()) {
+                    // A vendor API without a stream of its own answered with a whole completion.
+                    stream.replay(reply.body());
+                }
+                if (stream.lossless()) {
+                    cacheStatus = caches.store(endpoint, cached, result);
+                }
+                return;
+            }
             cacheStatus = caches.store(endpoint, cached, result);
             response.setHeader(CACHE, cacheStatus.equals("too_large") ? "miss" : cacheStatus);
             writeReply(response, status, reply.contentType(), reply.retryAfter(),
                     redaction.restoreReply(response, status, reply.body()));
         } catch (GatewayError error) {
             status = error.status();
+            if (stream != null && stream.started()) {
+                stream.fail(error);
+                usageMissing = true;
+                return;
+            }
             response.setStatus(status);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             if (error.retryAfter() != null) {
                 response.setHeader(HttpHeaders.RETRY_AFTER, error.retryAfter());
             }
-            json.writeValue(response.getOutputStream(), Map.of("error",
-                    Map.of("message", error.getMessage(), "type", error.type(), "code", error.code())));
+            json.writeValue(response.getOutputStream(), ChatStream.errorBody(error));
         } finally {
             long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             var row = billing.prepare(caller, endpoint, provider, model, served, status, usage, cacheStatus,
-                    result, latencyMs);
+                    result, latencyMs, stream != null && stream.started() && status / 100 != 2);
             LoggingEventBuilder event = log.atInfo().addKeyValue("callerId", caller)
                     .addKeyValue("endpoint", "/v1" + endpoint).addKeyValue("provider", provider)
                     .addKeyValue("model", model).addKeyValue("status", status)
@@ -170,6 +277,10 @@ final class ProxyController {
                     .addKeyValue("redactions", redactions)
                     .addKeyValue("chargedTokens", chargedTokens);
             billing.logFields(event, row);
+            if (stream != null) {
+                event.addKeyValue("stream", true).addKeyValue("firstChunkMs", stream.firstChunkMs())
+                        .addKeyValue("callerGone", stream.callerGone());
+            }
             event.addKeyValue("usageMissing", usageMissing).addKeyValue("latencyMs", latencyMs);
             token(event, usage, "prompt_tokens", "promptTokens");
             token(event, usage, "completion_tokens", "completionTokens");

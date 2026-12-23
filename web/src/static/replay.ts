@@ -7,7 +7,11 @@
  * the funder's decision, the operator's confirmation) move a cursor along it; a read answers with the last
  * recorded answer before the next such command, so every page shows the story as far as the visitor has taken
  * it. Who asks matters: the buyer trying to ship gets the 403 that was recorded for the buyer.
+ *
+ * The operator is not in the recording: the admin page (T621) works on made-up sample data, see admin.ts.
  */
+
+import { createStaticAdmin, OPERATOR_LOGIN } from './admin'
 
 export type Persona = 'BUYER' | 'SUPPLIER' | 'FUNDER'
 
@@ -39,6 +43,9 @@ export interface Fixtures {
 export const NOT_RECORDED_CODE = 'STATIC_DEMO_NOT_RECORDED'
 
 const STATIC_TOKEN_PREFIX = 'static-demo-'
+const OPERATOR = 'OPERATOR'
+/** Services that check the caller's role on every record. */
+const STORY_ONLY = [/^\/api\/scf\//, /^\/api\/risk-agent\//]
 /** Long enough for a visit; the static token opens nothing anyway. */
 const SESSION_SECONDS = 8 * 3600
 
@@ -116,13 +123,46 @@ export interface StaticBackend {
 /** Where the cursor survives a reload of the tab, next to the story state the financing page keeps. */
 export const CURSOR_KEY = 'trustscf.static-demo-cursor'
 
+/** The page asks for the answer as a stream (T622); the recording holds the finished answer under ANSWER_PATH. */
+const ANSWER_PATH = '/api/knowledge/answer'
+const ANSWER_STREAM_PATH = `${ANSWER_PATH}/stream`
+const PIECE_LENGTH = 3
+
+/** Plays a recorded answer back in small pieces, in knowledge's event format. The pace is made up, the text is not. */
+async function streamed(recorded: Response, pieceDelay: number, signal: AbortSignal | null | undefined): Promise<Response> {
+  if (!recorded.ok) return recorded
+  const answer = JSON.parse(await recorded.text()) as { answered: boolean, answer: string }
+  const events: string[] = []
+  const text = answer.answered ? [...answer.answer] : []
+  for (let i = 0; i < text.length; i += PIECE_LENGTH) {
+    events.push(`event: delta\ndata: ${JSON.stringify({ text: text.slice(i, i + PIECE_LENGTH).join('') })}\n\n`)
+  }
+  events.push(`event: result\ndata: ${JSON.stringify(answer)}\n\n`)
+  const encoder = new TextEncoder()
+  let next = 0
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      await new Promise((resolve) => setTimeout(resolve, pieceDelay))
+      if (signal?.aborted) {
+        controller.error(new DOMException('The question was dropped', 'AbortError'))
+        return
+      }
+      controller.enqueue(encoder.encode(events[next++]!))
+      if (next === events.length) controller.close()
+    },
+  })
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+}
+
 export function createStaticBackend(
   fixtures: Fixtures,
   now: () => number = Date.now,
   storage: Pick<Storage, 'getItem' | 'setItem'> | null = null,
+  pieceDelay = 40,
 ): StaticBackend {
   const timeline = [...fixtures.exchanges].sort((a, b) => a.seq - b.seq)
   const saved = Number(storage?.getItem(CURSOR_KEY) ?? Number.NaN)
+  const admin = createStaticAdmin(now)
   let cursor = Number.isInteger(saved) ? saved : -1
 
   function moveTo(seq: number): void {
@@ -152,8 +192,8 @@ export function createStaticBackend(
     } catch {
       persona = undefined
     }
-    const known = fixtures.personas[persona as Persona]
-    if (!known) return problem(400, '静态演示只有买方、供应商、资金方三个角色')
+    const known = persona === OPERATOR ? OPERATOR_LOGIN : fixtures.personas[persona as Persona]
+    if (!known) return problem(400, '静态演示只有买方、供应商、资金方和运维四个角色')
     return new Response(JSON.stringify({
       accessToken: STATIC_TOKEN_PREFIX + persona,
       tokenType: 'Bearer',
@@ -163,12 +203,12 @@ export function createStaticBackend(
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }
 
-  function personaOf(headers: Headers): Persona | null {
+  function personaOf(headers: Headers): Persona | typeof OPERATOR | null {
     const value = headers.get('Authorization') ?? ''
     const token = value.replace(/^Bearer\s+/i, '')
     if (!token.startsWith(STATIC_TOKEN_PREFIX)) return null
-    const persona = token.slice(STATIC_TOKEN_PREFIX.length) as Persona
-    return persona in fixtures.personas ? persona : null
+    const persona = token.slice(STATIC_TOKEN_PREFIX.length) as Persona | typeof OPERATOR
+    return persona === OPERATOR || persona in fixtures.personas ? persona : null
   }
 
   function read(method: string, path: string, persona: Persona | null, body: string | null): Response {
@@ -261,6 +301,15 @@ export function createStaticBackend(
     if (path === '/auth/demo/token' && method === 'POST') return login(body)
     const persona = personaOf(new Headers(init?.headers))
     if (persona === null) return problem(401, '请先登录')
+    if (admin.handles(url.pathname)) return admin.respond(method, url, persona, body)
+    const operator = persona === OPERATOR
+    // The real services refuse an operator the parties' records and the agent; the rest answers any login.
+    if (operator && STORY_ONLY.some((pattern) => pattern.test(path))) return problem(403, '运维角色不能查看或操作业务单据')
+    const reader = operator ? null : persona
+    if (path === ANSWER_STREAM_PATH && method === 'POST') {
+      return streamed(read(method, ANSWER_PATH, reader, body), pieceDelay, init?.signal)
+    }
+    if (operator) return read(method, path, reader, body)
     return isAdvancing({ method, path })
       ? command(method, path, persona, body)
       : read(method, path, persona, body)

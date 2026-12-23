@@ -11,7 +11,7 @@
 
 调用方用 `<provider>/<模型名>` 指定上游，例如 `qwen/qwen-plus`。网关在第一个斜线处分隔，按不区分大小写的厂商名选择地址，把 `model` 写回裸模型名。其余 JSON 字段完整透传。使用 JSON 树可以保留各家的扩展字段与工具 Schema，无需为了每次厂商协议扩展修改网关 DTO。上游的状态码、正文与 `Content-Type` 透传，429 同时透传 `Retry-After`。
 
-`ModelClient` 由 `trustscf.ai.gateway.enabled` 切换到网关。各厂商的请求参数仍由 `common-ai` 装配。工具每轮作为普通对话请求发给网关，业务服务按 ADR-0008 在本地执行工具。T401 只支持非流式请求，且没有 Anthropic Messages 适配，因此 `stream: true` 与 `claude/...` 当前返回 400。
+`ModelClient` 由 `trustscf.ai.gateway.enabled` 切换到网关。各厂商的请求参数仍由 `common-ai` 装配。工具每轮作为普通对话请求发给网关，业务服务按 ADR-0008 在本地执行工具。T401 只支持非流式请求，且没有 Anthropic Messages 适配，因此 `stream: true` 与 `claude/...` 当前返回 400。（T622 起对话支持 `stream: true`，见 [ADR-0046](0046-streaming-answers.md)。）
 
 ## 信任边界与后续挂点
 

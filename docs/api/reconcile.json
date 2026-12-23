@@ -1,0 +1,724 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "Reconcile: four-party reconciliation",
+    "description" : "Compares the documents that buyer, seller, logistics company and financier hold about one shipment batch,\nreports every difference, and uses the chain to tell which document was altered.\n\nWrites need no `Idempotency-Key`: a document version and a run are identified by their content.",
+    "version" : "0.1.0"
+  },
+  "servers" : [ {
+    "url" : "http://localhost:8080",
+    "description" : "gateway-edge"
+  } ],
+  "security" : [ {
+    "bearerAuth" : [ ]
+  } ],
+  "tags" : [ {
+    "name" : "Reconciliation",
+    "description" : "Documents, runs and arbitration"
+  } ],
+  "paths" : {
+    "/api/reconcile/batches/{batchNo}/documents" : {
+      "get" : {
+        "tags" : [ "Reconciliation" ],
+        "summary" : "List the stored documents of a batch",
+        "operationId" : "listStoredDocumentsOfBatch",
+        "parameters" : [ {
+          "name" : "batchNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "All versions",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/DocumentView"
+                  }
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Malformed batch number",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Reconciliation" ],
+        "summary" : "Submit documents of a batch",
+        "description" : "Changing a document stores a new version next to the old one.",
+        "operationId" : "submitDocumentsOfBatch",
+        "parameters" : [ {
+          "name" : "batchNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SubmitBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "Every version was already stored",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/DocumentView"
+                  }
+                }
+              }
+            }
+          },
+          "201" : {
+            "description" : "At least one new version was stored",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/DocumentView"
+                  }
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "A document is invalid",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reconcile/batches/{batchNo}/documents/{docType}/{docNo}/arbitration" : {
+      "get" : {
+        "tags" : [ "Reconciliation" ],
+        "summary" : "Check all versions of one document against the chain",
+        "description" : "Read-only.",
+        "operationId" : "checkAllVersionsOfOneDocumentAgainstChain",
+        "parameters" : [ {
+          "name" : "batchNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "docType",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "ORDER", "RECEIPT", "INVOICE", "PAYMENT" ]
+          }
+        }, {
+          "name" : "docNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The verdict per version",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArbitrationView"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such document",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The ledger could not be asked; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reconcile/batches/{batchNo}/runs" : {
+      "post" : {
+        "tags" : [ "Reconciliation" ],
+        "summary" : "Reconcile a batch",
+        "operationId" : "reconcileBatch",
+        "parameters" : [ {
+          "name" : "batchNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The documents have not changed since an earlier run: that run",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RunView"
+                }
+              }
+            }
+          },
+          "201" : {
+            "description" : "A new run",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RunView"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No documents for this batch",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reconcile/batches/{batchNo}/runs/latest" : {
+      "get" : {
+        "tags" : [ "Reconciliation" ],
+        "summary" : "Get the latest run of a batch",
+        "operationId" : "getLatestRunOfBatch",
+        "parameters" : [ {
+          "name" : "batchNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The run with its discrepancies",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RunView"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "This batch was never reconciled",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reconcile/discrepancies/{discrepancyId}/arbitration" : {
+      "get" : {
+        "tags" : [ "Reconciliation" ],
+        "summary" : "Check the documents of a discrepancy against the chain",
+        "description" : "Read-only. Shows which side still holds the anchored original.",
+        "operationId" : "checkDocumentsOfDiscrepancyAgainstChain",
+        "parameters" : [ {
+          "name" : "discrepancyId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The verdict per document",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArbitrationView"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such discrepancy",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503" : {
+            "description" : "The ledger could not be asked; retry later",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reconcile/runs/{runId}" : {
+      "get" : {
+        "tags" : [ "Reconciliation" ],
+        "summary" : "Get a run",
+        "operationId" : "getRun",
+        "parameters" : [ {
+          "name" : "runId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The run with its discrepancies",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RunView"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "No such run",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Any other error",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "ArbitrationView" : {
+        "type" : "object",
+        "properties" : {
+          "verdict" : {
+            "type" : "string",
+            "enum" : [ "TAMPERED", "AUTHENTIC", "UNDECIDABLE" ]
+          },
+          "documents" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CheckedView"
+            }
+          }
+        }
+      },
+      "CheckedView" : {
+        "type" : "object",
+        "properties" : {
+          "document" : {
+            "$ref" : "#/components/schemas/DocumentRef"
+          },
+          "businessKey" : {
+            "type" : "string"
+          },
+          "recomputedHash" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "MATCH", "MISMATCH", "NOT_ANCHORED" ]
+          },
+          "onChainHash" : {
+            "type" : "string"
+          }
+        }
+      },
+      "DiscrepancyView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "seq" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "type" : {
+            "type" : "string",
+            "enum" : [ "MISSING_RECEIPT", "MISSING_INVOICE", "MISSING_PAYMENT", "RECEIPT_QUANTITY_MISMATCH", "INVOICE_QUANTITY_MISMATCH", "INVOICE_AMOUNT_MISMATCH", "PAYMENT_AMOUNT_MISMATCH", "DUPLICATE_INVOICE", "DUPLICATE_PAYMENT", "CURRENCY_MISMATCH", "CONFLICTING_VERSIONS", "ORPHAN_DOCUMENT" ]
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "invoiceNo" : {
+            "type" : "string"
+          },
+          "quantityDiff" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "amountDiff" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "documents" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DocumentRef"
+            }
+          }
+        }
+      },
+      "DocumentBody" : {
+        "type" : "object",
+        "properties" : {
+          "docType" : {
+            "type" : "string",
+            "enum" : [ "ORDER", "RECEIPT", "INVOICE", "PAYMENT" ]
+          },
+          "docNo" : {
+            "type" : "string"
+          },
+          "sourceParty" : {
+            "type" : "string",
+            "enum" : [ "BUYER", "SELLER", "LOGISTICS", "FINANCIER" ]
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "invoiceNo" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "amount" : {
+            "type" : "number"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "issuedOn" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        },
+        "required" : [ "docNo", "docType", "sourceParty" ]
+      },
+      "DocumentRef" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "docType" : {
+            "type" : "string",
+            "enum" : [ "ORDER", "RECEIPT", "INVOICE", "PAYMENT" ]
+          },
+          "docNo" : {
+            "type" : "string"
+          },
+          "sourceParty" : {
+            "type" : "string",
+            "enum" : [ "BUYER", "SELLER", "LOGISTICS", "FINANCIER" ]
+          },
+          "contentHash" : {
+            "type" : "string"
+          }
+        }
+      },
+      "DocumentView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "batchNo" : {
+            "type" : "string"
+          },
+          "docType" : {
+            "type" : "string",
+            "enum" : [ "ORDER", "RECEIPT", "INVOICE", "PAYMENT" ]
+          },
+          "docNo" : {
+            "type" : "string"
+          },
+          "sourceParty" : {
+            "type" : "string",
+            "enum" : [ "BUYER", "SELLER", "LOGISTICS", "FINANCIER" ]
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "invoiceNo" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "amount" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "issuedOn" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "businessKey" : {
+            "type" : "string"
+          },
+          "contentHash" : {
+            "type" : "string"
+          },
+          "created" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "Problem" : {
+        "type" : "object",
+        "description" : "RFC 9457 problem. Branch on `code`, not on `detail`.",
+        "properties" : {
+          "type" : {
+            "type" : "string",
+            "description" : "urn:trustscf:error: plus the code"
+          },
+          "title" : {
+            "type" : "string",
+            "description" : "Name of the HTTP status"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "detail" : {
+            "type" : "string"
+          },
+          "instance" : {
+            "type" : "string",
+            "description" : "Request path"
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "Stable, for example COMMON.FORBIDDEN"
+          },
+          "requestId" : {
+            "type" : "string",
+            "description" : "Quote this when reporting a problem"
+          },
+          "errors" : {
+            "type" : "array",
+            "description" : "Rejected fields, on validation errors only",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "field" : {
+                  "type" : "string"
+                },
+                "message" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "RunView" : {
+        "type" : "object",
+        "properties" : {
+          "runId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "batchNo" : {
+            "type" : "string"
+          },
+          "inputFingerprint" : {
+            "type" : "string"
+          },
+          "documentCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "discrepancyCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "replayed" : {
+            "type" : "boolean"
+          },
+          "discrepancies" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiscrepancyView"
+            }
+          }
+        }
+      },
+      "SubmitBody" : {
+        "type" : "object",
+        "properties" : {
+          "documents" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DocumentBody"
+            },
+            "maxItems" : 500,
+            "minItems" : 0
+          }
+        },
+        "required" : [ "documents" ]
+      }
+    },
+    "securitySchemes" : {
+      "bearerAuth" : {
+        "type" : "http",
+        "description" : "JWT checked by gateway-edge. The roles claim (BUYER, SUPPLIER, FUNDER, RISK_AGENT) decides what the caller may do.",
+        "scheme" : "bearer",
+        "bearerFormat" : "JWT"
+      }
+    }
+  }
+}

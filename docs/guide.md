@@ -407,6 +407,7 @@ docker image rm "${DEMO_IMAGE:?先选择一个演示镜像标签}"
 - dev-aws 的 Compose 主开发依赖按组启停。base、data、search 对应 `make up-base`、`make up-data`、`make up-search`。代理在授权的远程主机上经 `sudo trustscf-deps` 使用白名单入口，search 常驻于 dev-kamatera。[环境与权限](environments.md#5-账号与权限)
 - Jenkins 的配置与流水线核对见[CI 手册](ci-jenkins.md)。
 - 可观测故障演练使用 `make obs-drill`。[T502 演练](observability/drill-T502.md)
+- 跨服务请求的调用链使用 `make trace-demo`。[调用链追踪](observability/tracing.md)
 - 压测环境、启动和结果口径见[压测工具](../tools/perf/README.md)。
 - Helm/k3s 部署见 [Kubernetes 部署](k8s-deploy.md)，已在云端临时 k3s 和交付主机 dev-kamatera 上验收；交付主机上的 k3s 默认停止，需要时再启动。
 

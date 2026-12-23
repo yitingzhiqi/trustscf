@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
-import { apiKey, type ApiClient, type RequestOptions } from '../src/api/client'
+import { apiKey, type ApiClient, type RequestOptions, type StreamOptions } from '../src/api/client'
 import type { Answer } from '../src/api/knowledge'
 import { ApiError } from '../src/api/problem'
 import type { ReconDocument, ReconRun } from '../src/api/reconcile'
@@ -18,7 +18,14 @@ function fakeApi(handler: Handler) {
     if (result instanceof ApiError) throw result
     return result
   })
-  return { api: { request, login: vi.fn() } as unknown as ApiClient, request }
+  /** The handler's answer as knowledge streams it: some text, then the whole result. */
+  const stream = vi.fn(async (path: string, { body, onEvent }: StreamOptions) => {
+    const result = await handler(path, { body })
+    if (result instanceof ApiError) throw result
+    onEvent({ name: 'delta', data: '{"text":"草稿"}' })
+    onEvent({ name: 'result', data: JSON.stringify(result) })
+  })
+  return { api: { request, stream, login: vi.fn() } as unknown as ApiClient, request, stream }
 }
 
 async function mountPage(component: object, api: ApiClient) {
@@ -211,11 +218,13 @@ describe('KnowledgeView', () => {
   beforeEach(() => sessionStorage.clear())
 
   it('answers with clickable citations, one column per source', async () => {
-    const { api, request } = fakeApi((path) => (path === '/api/knowledge/answer' ? answered : undefined))
+    const { api, stream } = fakeApi((path) => (path === '/api/knowledge/answer/stream' ? answered : undefined))
     const wrapper = await mountPage(KnowledgeView, api)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(request).toHaveBeenCalledWith('/api/knowledge/answer', expect.objectContaining({ method: 'POST' }))
+    expect(stream).toHaveBeenCalledWith('/api/knowledge/answer/stream',
+      expect.objectContaining({ body: { question: EXAMPLE_B1, docType: undefined } }))
+    expect(wrapper.find('[data-test="draft"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="answer"]').text()).toContain('75790')
     expect(wrapper.find('[data-test="cite-1"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-test="source"]')).toHaveLength(2)
@@ -223,9 +232,79 @@ describe('KnowledgeView', () => {
     expect(wrapper.text()).toContain('未上链')
   })
 
+  /** A stream the test drives by hand. */
+  function manualApi() {
+    const calls: { options: StreamOptions, end: () => void, fail: (e: unknown) => void }[] = []
+    const stream = vi.fn((_path: string, options: StreamOptions) => new Promise<void>((resolve, reject) => {
+      calls.push({ options, end: resolve, fail: reject })
+    }))
+    const text = (i: number, piece: string) =>
+      calls[i]!.options.onEvent({ name: 'delta', data: JSON.stringify({ text: piece }) })
+    return { api: { request: vi.fn(), stream, login: vi.fn() } as unknown as ApiClient, calls, text }
+  }
+
+  it('shows the answer while it is written, then replaces it by the checked one', async () => {
+    const { api, calls, text } = manualApi()
+    const wrapper = await mountPage(KnowledgeView, api)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.find('[data-test="draft"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="progress"]').text()).toContain('等模型')
+    text(0, '单价 ')
+    await flushPromises()
+    expect(wrapper.get('[data-test="draft"]').text()).toBe('单价')
+    text(0, '75790 元[1]')
+    await flushPromises()
+    expect(wrapper.get('[data-test="draft"]').text()).toBe('单价 75790 元[1]')
+    expect(wrapper.find('[data-test="answer"]').exists()).toBe(false)
+
+    calls[0]!.options.onEvent({ name: 'result', data: JSON.stringify(answered) })
+    calls[0]!.end()
+    await flushPromises()
+    expect(wrapper.find('[data-test="draft"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="cite-1"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('takes the text back when the answer breaks off or ends as a refusal', async () => {
+    const { api, calls, text } = manualApi()
+    const wrapper = await mountPage(KnowledgeView, api)
+    await wrapper.get('form').trigger('submit')
+    text(0, '单价[1]')
+    calls[0]!.fail(new ApiError({ status: 503, title: 'Service Unavailable', code: 'KNOWLEDGE.ANSWER_UNAVAILABLE' }))
+    await flushPromises()
+    expect(wrapper.get('[data-test="problem"]').text()).toContain('KNOWLEDGE.ANSWER_UNAVAILABLE')
+    expect(wrapper.text()).not.toContain('单价[1]')
+
+    await wrapper.get('form').trigger('submit')
+    text(1, '单价[1]')
+    const refused: Answer = { ...answered, answered: false, answer: '无法回答', refusalReason: 'MODEL_DECLINED', citations: [] }
+    calls[1]!.options.onEvent({ name: 'result', data: JSON.stringify(refused) })
+    calls[1]!.end()
+    await flushPromises()
+    expect(wrapper.get('[data-test="refusal"]').text()).toContain('无法回答')
+    expect(wrapper.text()).not.toContain('单价[1]')
+    wrapper.unmount()
+  })
+
+  it('ignores an earlier question and closes its connection, also when the page is left', async () => {
+    const { api, calls, text } = manualApi()
+    const wrapper = await mountPage(KnowledgeView, api)
+    await wrapper.get('form').trigger('submit')
+    await wrapper.get('form').trigger('submit')
+    expect(calls[0]!.options.signal!.aborted).toBe(true)
+    text(0, '旧的')
+    text(1, '新的')
+    calls[0]!.fail(new Error('aborted'))
+    await flushPromises()
+    expect(wrapper.get('[data-test="draft"]').text()).toBe('新的')
+    expect(wrapper.find('[data-test="problem"]').exists()).toBe(false)
+    wrapper.unmount()
+    expect(calls[1]!.options.signal!.aborted).toBe(true)
+  })
+
   it('opens the original with the cited passage marked and verifies it against the chain', async () => {
     const { api, request } = fakeApi((path) => {
-      if (path === '/api/knowledge/answer') return answered
+      if (path === '/api/knowledge/answer/stream') return answered
       if (path.endsWith('/content')) return ORIGINAL
       if (path.endsWith('/verification')) {
         return { docId: 'contract-purchase-0001', version: 2, anchorKey: 'DOC:contract-purchase-0001:v2', status: 'MISMATCH', recordedHash: 'h1', storedHash: 'x', onChainHash: 'h1' }
@@ -266,7 +345,7 @@ describe('KnowledgeView', () => {
 
   it('runs the search debug only when the panel is opened', async () => {
     const { api, request } = fakeApi((path) => {
-      if (path === '/api/knowledge/answer') return answered
+      if (path === '/api/knowledge/answer/stream') return answered
       if (path === '/api/knowledge/search') {
         return {
           hits: [{ rank: 1, chunkId: 'c1', docId: 'contract-purchase-0001', version: 2, title: '冷链水果采购合同', section: '第二条', text: '单价', rrfScore: 0.0325, rerankScore: 0.91, documentScore: 0.8, vectorRank: 1, keywordRank: 2 }],
@@ -292,7 +371,7 @@ describe('KnowledgeView', () => {
   it('never shows a late verification under another document', async () => {
     let finish!: (v: unknown) => void
     const { api } = fakeApi((path) => {
-      if (path === '/api/knowledge/answer') return answered
+      if (path === '/api/knowledge/answer/stream') return answered
       if (path.endsWith('/content')) return ORIGINAL
       if (path === '/api/knowledge/documents/contract-purchase-0001/versions/2/verification') {
         return new Promise((resolve) => { finish = resolve })
@@ -316,7 +395,7 @@ describe('KnowledgeView', () => {
 
   it('explains the answer shown: the debug search uses the scope the question was asked with', async () => {
     const { api, request } = fakeApi((path) => {
-      if (path === '/api/knowledge/answer') return answered
+      if (path === '/api/knowledge/answer/stream') return answered
       if (path === '/api/knowledge/search') return { hits: [], reranked: false, degraded: [], staleDropped: 0, debug: null }
       return undefined
     })
@@ -336,7 +415,7 @@ describe('KnowledgeView', () => {
     let finishSearch!: (v: unknown) => void
     let searches = 0
     const { api } = fakeApi((path) => {
-      if (path === '/api/knowledge/answer') return answered
+      if (path === '/api/knowledge/answer/stream') return answered
       if (path === '/api/knowledge/search') {
         searches++
         if (searches === 1) return new Promise((resolve) => { finishSearch = resolve })

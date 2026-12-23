@@ -44,13 +44,14 @@ READINGS=${READINGS:-90}          # one per second per device: spans at least on
 COMPOSE=(docker compose -f "$DEMO/compose-p3.yml")
 
 PORT_LEDGER=38080 PORT_SCF=38081 PORT_RECONCILE=38082 PORT_INGEST=38083 PORT_KNOWLEDGE=38084 PORT_AGENT=38085
+PORT_LLM_GATEWAY=38087 # web demo only
 LEDGER_URL=http://127.0.0.1:$PORT_LEDGER
 SECRET_VARS=(DEMO_MYSQL_ROOT_PASSWORD DEMO_MYSQL_LEDGER_PASSWORD DEMO_MYSQL_SCF_CORE_PASSWORD
              DEMO_MYSQL_RECONCILE_PASSWORD DEMO_MYSQL_KNOWLEDGE_PASSWORD DEMO_MYSQL_RISK_AGENT_PASSWORD
              DEMO_S3_ACCESS_KEY DEMO_S3_SECRET_KEY DEMO_CLICKHOUSE_PASSWORD DEMO_CLICKHOUSE_IOT_QUERY_PASSWORD
              DEMO_ELASTIC_PASSWORD DEMO_MILVUS_ROOT_PASSWORD)
 # The web demo's own secrets: the operator token scf-core checks for the payout confirmation, the gateway's JWT key.
-[[ "$WEB_DEMO" != 1 ]] || SECRET_VARS+=(DEMO_SCF_OPERATOR_TOKEN DEMO_GATEWAY_JWT_SECRET)
+[[ "$WEB_DEMO" != 1 ]] || SECRET_VARS+=(DEMO_SCF_OPERATOR_TOKEN DEMO_GATEWAY_JWT_SECRET DEMO_MYSQL_LLM_GATEWAY_PASSWORD)
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
@@ -127,7 +128,7 @@ trap cleanup EXIT
 if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
   say "0. Build (services on JDK 25, Flink job on JDK 21)"
   modules=services/ledger,services/scf-core,services/reconcile,services/iot-ingest,services/knowledge,services/risk-agent,tools/device-sim,tools/doc-datagen,tools/demo
-  [[ "$WEB_DEMO" != 1 ]] || modules+=,services/gateway-edge,tools/recon-datagen
+  [[ "$WEB_DEMO" != 1 ]] || modules+=,services/gateway-edge,services/llm-gateway,tools/recon-datagen
   "$MVN" -B -ntp -q install -DskipTests -pl "$modules" -am
   JAVA_HOME=$JAVA21_HOME "$MVN" -B -ntp -q -f "$ROOT/flink-jobs/pom.xml" package -DskipTests
   JAVA_HOME=$JAVA21_HOME "$MVN" -B -ntp -q -f "$ROOT/flink-jobs/pom.xml" dependency:build-classpath \
@@ -215,12 +216,23 @@ start_service iot-ingest $PORT_INGEST TRUSTSCF_ENV=$IOT_ENV SPRING_KAFKA_BOOTSTR
   TRUSTSCF_IOT_MQTT_HOST=127.0.0.1 TRUSTSCF_IOT_MQTT_PORT=31883 \
   TRUSTSCF_IOT_QUERY_CLICKHOUSE_URL=http://127.0.0.1:38123 TRUSTSCF_IOT_QUERY_CLICKHOUSE_PASSWORD="$DEMO_CLICKHOUSE_IOT_QUERY_PASSWORD" \
   "${INGEST_EXTRA[@]}"
+KNOWLEDGE_EXTRA=()
+if [[ "$WEB_DEMO" == 1 ]]; then
+  # The admin page (T621) shows usage and cache hits, so knowledge calls the models through llm-gateway here.
+  # The import sends its embedding batches faster than the default 60 requests a minute.
+  # shellcheck disable=SC2046
+  start_service llm-gateway $PORT_LLM_GATEWAY $(mysql_env trustscf_llm_gateway "$DEMO_MYSQL_LLM_GATEWAY_PASSWORD") \
+    TRUSTSCF_LLM_GATEWAY_BILLING_SPOOL_DIRECTORY="$WORK/usage-spool" TRUSTSCF_LLM_GATEWAY_RATE_LIMIT_RPM=600
+  wait_ready llm-gateway $PORT_LLM_GATEWAY
+  KNOWLEDGE_EXTRA=(TRUSTSCF_AI_GATEWAY_ENABLED=true TRUSTSCF_AI_GATEWAY_URL=http://127.0.0.1:$PORT_LLM_GATEWAY)
+fi
 # shellcheck disable=SC2046
 start_service knowledge $PORT_KNOWLEDGE $(mysql_env trustscf_knowledge "$DEMO_MYSQL_KNOWLEDGE_PASSWORD") \
   TRUSTSCF_ENV=demo TRUSTSCF_KNOWLEDGE_LEDGER_BASE_URL=$LEDGER_URL \
   S3_ENDPOINT=http://127.0.0.1:38333 S3_ACCESS_KEY="$DEMO_S3_ACCESS_KEY" S3_SECRET_KEY="$DEMO_S3_SECRET_KEY" \
   MILVUS_URL=http://127.0.0.1:39530 MILVUS_TOKEN="root:$DEMO_MILVUS_ROOT_PASSWORD" \
-  ELASTICSEARCH_URL=http://127.0.0.1:39200 ELASTIC_PASSWORD="$DEMO_ELASTIC_PASSWORD"
+  ELASTICSEARCH_URL=http://127.0.0.1:39200 ELASTIC_PASSWORD="$DEMO_ELASTIC_PASSWORD" \
+  "${KNOWLEDGE_EXTRA[@]}"
 wait_ready ledger $PORT_LEDGER
 wait_ready iot-ingest $PORT_INGEST
 wait_ready knowledge $PORT_KNOWLEDGE

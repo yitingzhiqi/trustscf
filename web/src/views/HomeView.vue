@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { STORY_PAGES } from '../router'
+import { ADMIN_PAGE, STORY_PAGES } from '../router'
 import { useSessionStore } from '../stores/session'
 
 const session = useSessionStore()
@@ -42,6 +42,10 @@ async function logout() {
           >
             {{ page.title }}
           </el-menu-item>
+          <el-divider class="divider" />
+          <el-menu-item :index="ADMIN_PAGE.path">
+            {{ ADMIN_PAGE.title }}
+          </el-menu-item>
         </el-menu>
       </el-aside>
       <el-main>
@@ -56,5 +60,6 @@ async function logout() {
 .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #ebeef5; }
 .brand { font-weight: 600; font-size: 18px; }
 .who { display: flex; align-items: center; gap: 12px; }
+.divider { margin: 8px 0; }
 .caller { color: #606266; }
 </style>

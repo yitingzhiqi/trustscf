@@ -1,6 +1,7 @@
 package io.github.yitingzhiqi.trustscf.llmgateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -9,6 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.tracing.test.simple.SimpleSpan;
+import io.micrometer.tracing.test.simple.SimpleTracer;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.time.Clock;
@@ -336,7 +340,7 @@ class ProxyRoutingTest {
                     .andExpect(header().string(ATTEMPTS, "2"));
             assertThat(upstream.requests()).extracting(req -> req.body().path("model").asString())
                     .containsExactly("a", "A");
-            for (String invalid : List.of("{", "{}", body("qwen/a").put("stream", true).toString(),
+            for (String invalid : List.of("{", "{}", body("claude/a").toString(),
                     " ".repeat(2049))) {
                 send(mvc, CHAT, invalid, "risk-agent").andExpect(status().is4xxClientError())
                         .andExpect(header().string(ATTEMPTS, "0")).andExpect(header().doesNotExist(SERVED));
@@ -367,6 +371,35 @@ class ProxyRoutingTest {
         try (var socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             return "http://127.0.0.1:" + socket.getLocalPort();
         }
+    }
+
+    @Test
+    void everyAttemptIsASpanAndTheVendorNeverSeesTheTrace() throws Exception {
+        var tracer = new SimpleTracer();
+        try (var primary = new FakeUpstream(req -> FakeUpstream.Reply.json(503, "{\"error\":\"vendor detail\"}"));
+                var backup = new FakeUpstream(req -> FakeUpstream.Reply.json(200, "{}"))) {
+            var properties = new GatewayProperties(Duration.ofSeconds(1), Duration.ofMillis(500),
+                    DataSize.ofKilobytes(2), DataSize.ofKilobytes(1), provider(primary, ""), provider(backup, ""),
+                    provider(backup, ""), true, List.of(rule("*", null, "deepseek/backup")), QUICK_BREAKER);
+            var proxy = new ProxyService(properties, new SimpleMeterRegistry(), tracer);
+            for (int i = 0; i < 3; i++) {
+                proxy.route(ChatRoutes.CHAT, "risk-agent", new ModelTarget("qwen", "a"), body("qwen/a"),
+                        FakeUpstream.JSON);
+            }
+            assertThat(primary.requests()).hasSize(2).allMatch(req -> req.traceparent() == null);
+            assertThat(backup.requests()).hasSize(3).allMatch(req -> req.traceparent() == null);
+        }
+        assertThat(tracer.getSpans()).extracting(SimpleSpan::getName, span -> span.getTags().get("llm.gateway.outcome"),
+                span -> span.getError() != null).containsExactly(
+                        tuple("upstream qwen", "http_5xx", true), tuple("upstream deepseek", "success", false),
+                        tuple("upstream qwen", "http_5xx", true), tuple("upstream deepseek", "success", false),
+                        // The breaker is open now: no request, still a visible step.
+                        tuple("upstream qwen", "circuit_open", true), tuple("upstream deepseek", "success", false));
+        assertThat(tracer.getSpans()).allSatisfy(span -> assertThat(span.getTags().toString())
+                .doesNotContain(PROMPT, KEY, "vendor detail"));
+        assertThat(tracer.getSpans().getLast().getTags()).containsEntry("gen_ai.provider.name", "deepseek")
+                .containsEntry("gen_ai.request.model", "backup").containsEntry("llm.gateway.endpoint", "chat")
+                .containsEntry("http.response.status_code", "200");
     }
 
     private static MockMvc mvc(GatewayProperties.Provider qwen, GatewayProperties.Provider deepseek,

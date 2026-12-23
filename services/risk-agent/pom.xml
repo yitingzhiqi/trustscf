@@ -19,6 +19,11 @@
       <groupId>io.github.yitingzhiqi.trustscf</groupId>
       <artifactId>common-web</artifactId>
     </dependency>
+    <!-- Traces: gateway-edge, risk-agent, llm-gateway (T614, ADR-0038). -->
+    <dependency>
+      <groupId>io.github.yitingzhiqi.trustscf</groupId>
+      <artifactId>common-tracing</artifactId>
+    </dependency>
     <!-- The model and the tool loop go through ModelClient only (AGENTS.md section 7, ADR-0014, ADR-0008). -->
     <dependency>
       <groupId>io.github.yitingzhiqi.trustscf</groupId>
@@ -48,6 +53,11 @@
       <scope>runtime</scope>
     </dependency>
 
+    <dependency>
+      <groupId>io.github.yitingzhiqi.trustscf</groupId>
+      <artifactId>common-apidoc</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>

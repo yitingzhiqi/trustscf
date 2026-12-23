@@ -37,6 +37,7 @@ public final class FakeLedger implements AutoCloseable {
     private final List<ReceivedAnchor> anchors = new ArrayList<>();
     private final AtomicInteger calls = new AtomicInteger();
     private volatile boolean down;
+    private volatile String rejection;
 
     public FakeLedger() {
         try {
@@ -57,6 +58,11 @@ public final class FakeLedger implements AutoCloseable {
         this.down = down;
     }
 
+    /** Answers every write with 409 and this error code; null accepts again. */
+    public void setRejection(String errorCode) {
+        this.rejection = errorCode;
+    }
+
     public int calls() {
         return calls.get();
     }
@@ -75,6 +81,7 @@ public final class FakeLedger implements AutoCloseable {
         anchors.clear();
         calls.set(0);
         down = false;
+        rejection = null;
     }
 
     private void handle(HttpExchange exchange, boolean anchor) throws IOException {
@@ -82,6 +89,11 @@ public final class FakeLedger implements AutoCloseable {
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         if (down) {
             respond(exchange, 503, "{\"status\":503,\"code\":\"COMMON.DEPENDENCY_UNAVAILABLE\"}");
+            return;
+        }
+        String rejected = rejection;
+        if (rejected != null) {
+            respond(exchange, 409, "{\"status\":409,\"code\":\"" + rejected + "\"}");
             return;
         }
         Map<String, String> fields = new HashMap<>();

@@ -11,6 +11,9 @@ x-database: &database
   TRUSTSCF_ENV: obs
   SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "10"
 
+x-tracing: &tracing
+  MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+
 services:
   mysql:
     image: ${IMAGE_PREFIX:-}mysql:8.4.13
@@ -21,6 +24,7 @@ services:
       OBS_SCF_DB_PASSWORD: ${OBS_SCF_DB_PASSWORD:-}
       OBS_RECONCILE_DB_PASSWORD: ${OBS_RECONCILE_DB_PASSWORD:-}
       OBS_GATEWAY_DB_PASSWORD: ${OBS_GATEWAY_DB_PASSWORD:-}
+      OBS_RISK_DB_PASSWORD: ${OBS_RISK_DB_PASSWORD:-}
       OBS_USAGE_READER_PASSWORD: ${OBS_USAGE_READER_PASSWORD:-}
     command: ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF"]
     volumes:
@@ -115,7 +119,7 @@ services:
   llm-gateway:
     <<: *java
     environment:
-      <<: *database
+      <<: [*database, *tracing]
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/obs_gateway?allowPublicKeyRetrieval=true&sslMode=DISABLED
       SPRING_DATASOURCE_USERNAME: obs_gateway
       SPRING_DATASOURCE_PASSWORD: ${OBS_GATEWAY_DB_PASSWORD:-}
@@ -147,6 +151,54 @@ services:
     ports: ["127.0.0.1:55015:8080"]
     volumes:
       - ${OBS_MOUNT_ROOT:-../..}/tools/observability/wiremock/mappings:/home/wiremock/mappings:ro
+
+  # Part of the Agent call chain of make trace-demo (T614). The drill starts it for its audit metrics (T618).
+  risk-agent:
+    <<: *java
+    environment:
+      <<: [*database, *tracing]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/obs_risk?allowPublicKeyRetrieval=true&sslMode=DISABLED
+      SPRING_DATASOURCE_USERNAME: obs_risk
+      SPRING_DATASOURCE_PASSWORD: ${OBS_RISK_DB_PASSWORD:-}
+      TRUSTSCF_AI_GATEWAY_ENABLED: "true"
+      TRUSTSCF_AI_GATEWAY_URL: http://llm-gateway:8080
+      TRUSTSCF_RISK_AGENT_AUDIT_SWEEP_INITIAL_DELAY: 10s
+      TRUSTSCF_RISK_AGENT_AUDIT_SWEEP_INTERVAL: 30s
+      # Stand-ins for the services the agent reads from: they answer, but send no spans.
+      TRUSTSCF_RISK_AGENT_SCF_CORE_BASE_URL: http://wiremock:8080/scf
+      TRUSTSCF_RISK_AGENT_LEDGER_BASE_URL: http://wiremock:8080/ledger
+      TRUSTSCF_RISK_AGENT_RECONCILE_BASE_URL: http://wiremock:8080/reconcile
+      TRUSTSCF_RISK_AGENT_KNOWLEDGE_BASE_URL: http://wiremock:8080/knowledge
+      TRUSTSCF_RISK_AGENT_IOT_INGEST_BASE_URL: http://wiremock:8080/iot-ingest
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/services/risk-agent/target/risk-agent-0.1.0-SNAPSHOT.jar:/app/service.jar:ro
+    depends_on:
+      mysql: {condition: service_healthy}
+      wiremock: {condition: service_started}
+
+  # Only make trace-demo starts it.
+  gateway-edge:
+    <<: *java
+    profiles: [trace]
+    environment:
+      <<: *tracing
+      SERVER_PORT: "8080"
+      SPRING_DATA_REDIS_HOST: redis
+      GATEWAY_JWT_SECRET: ${OBS_JWT_SECRET:-}
+      # Hands out every role: acceptable only because the port below is loopback and the stack is thrown away.
+      GATEWAY_DEMO_LOGIN_ENABLED: "true"
+      RISK_AGENT_URI: http://risk-agent:8080
+    ports: ["127.0.0.1:55019:8080"]
+    volumes:
+      - ${OBS_MOUNT_ROOT:-../..}/services/gateway-edge/target/gateway-edge-0.1.0-SNAPSHOT.jar:/app/service.jar:ro
+    depends_on:
+      redis: {condition: service_healthy}
+
+  # Traces in memory only: they disappear with the container.
+  jaeger:
+    image: ${IMAGE_PREFIX:-}jaegertracing/jaeger:2.23.0
+    mem_limit: 384m
+    ports: ["127.0.0.1:55018:16686"]
 
   prometheus:
     image: ${IMAGE_PREFIX:-}prom/prometheus:v3.17.0

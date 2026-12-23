@@ -28,7 +28,8 @@ class BillingConfigurationTest {
         "prices[0].model=qwen/*, prices[0].model must use a supported provider",
         "prices[0].input-per-million=-1, prices[0].input-per-million must be non-negative",
         "prices[0].currency=cny, prices[0].currency must be three uppercase letters",
-        "queue-capacity=0, queue-capacity must be positive"
+        "queue-capacity=0, queue-capacity must be positive",
+        "spool.max-size=0B, spool.max-size must be positive"
     })
     void rejectsInvalidBillingConfiguration(String property, String cause) {
         var prefix = "trustscf.llm-gateway.billing.";
@@ -40,7 +41,8 @@ class BillingConfigurationTest {
                 prefix + "prices[1].currency=CNY", prefix + "prices[1].input-per-million=1",
                 prefix + "prices[1].output-per-million=1",
                 prefix + (property.startsWith("prices[1].model") ? property : "prices[1].model=qwen/other"),
-                prefix + (property.startsWith("queue-capacity") ? property : "queue-capacity=1"))
+                prefix + (property.startsWith("queue-capacity") ? property : "queue-capacity=1"),
+                prefix + (property.startsWith("spool.") ? property : "spool.max-size=1MB"))
                 .run(context -> assertThat(context.getStartupFailure())
                         .hasRootCauseInstanceOf(IllegalArgumentException.class)
                         .hasStackTraceContaining("billing." + cause));
@@ -56,7 +58,8 @@ class BillingConfigurationTest {
                         "spring.datasource.driver-class-name=example.UnavailableDriver")
                 .run(context -> {
                     assertThat(context).hasNotFailed().doesNotHaveBean(DataSource.class).doesNotHaveBean(Flyway.class)
-                            .doesNotHaveBean(UsageWriter.class).doesNotHaveBean(UsageStore.class);
+                            .doesNotHaveBean(UsageWriter.class).doesNotHaveBean(UsageSpool.class)
+                            .doesNotHaveBean(UsageStore.class);
                     MockMvcBuilders.webAppContextSetup(context.getSourceApplicationContext()).build()
                             .perform(get("/v1/usage"))
                             .andExpect(status().isNotFound())
@@ -71,7 +74,7 @@ class BillingConfigurationTest {
                 .withPropertyValues("trustscf.llm-gateway.billing.enabled=true")
                 .run(context -> {
                     var settings = context.getBean(BillingSettings.class);
-                    var billing = new BillingUsage(settings, null, Runnable::run, Clock.systemUTC());
+                    var billing = new BillingUsage(settings, row -> { }, Clock.systemUTC());
                     var served = ModelTarget.parse("deepseek/deepseek-flash");
                     var usage = JsonMapper.builder().build().readTree("""
                             {"prompt_tokens":1000000,"completion_tokens":1000000}

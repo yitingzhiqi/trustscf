@@ -37,10 +37,12 @@ public record LedgerMessage(
         PENDING,
         /** On chain. {@code applied == false} means the chain already held this fact (idempotent replay). */
         SUCCEEDED,
-        /** Rejected by the chain's rules (hash conflict, state mismatch, ...). Final; never retried. */
+        /** Rejected by the chain's rules (hash conflict, state mismatch, ...). Never retried on its own. */
         FAILED,
-        /** Gave up after the last attempt. Final until an operator replays it. */
-        DEAD
+        /** Gave up after the last attempt. Stays so until an operator replays or discards it. */
+        DEAD,
+        /** An operator gave it up (T615, ADR-0039). Final; no longer holds back later state changes. */
+        DISCARDED
     }
 
     /** A message that has never been claimed or replayed (lease generation 0). */

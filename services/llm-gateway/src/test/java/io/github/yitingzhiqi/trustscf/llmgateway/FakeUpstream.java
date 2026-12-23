@@ -19,7 +19,7 @@ final class FakeUpstream implements AutoCloseable {
 
     static final JsonMapper JSON = JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
 
-    record Request(String path, String authorization, String callerId, JsonNode body) {
+    record Request(String path, String authorization, String callerId, String traceparent, JsonNode body) {
     }
 
     record Reply(int status, String contentType, String retryAfter, String body, int delayMillis) {
@@ -47,7 +47,7 @@ final class FakeUpstream implements AutoCloseable {
         try (exchange) {
             var headers = exchange.getRequestHeaders();
             Request request = new Request(exchange.getRequestURI().getPath(), headers.getFirst("Authorization"),
-                    headers.getFirst("X-Caller-Id"), JSON.readTree(exchange.getRequestBody()));
+                    headers.getFirst("X-Caller-Id"), headers.getFirst("traceparent"), JSON.readTree(exchange.getRequestBody()));
             requests.add(request);
             Reply reply = script.apply(request);
             exchange.getResponseHeaders().set("Content-Type", reply.contentType());

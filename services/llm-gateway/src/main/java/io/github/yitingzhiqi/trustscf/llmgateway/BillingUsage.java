@@ -12,8 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.spi.LoggingEventBuilder;
@@ -25,15 +24,13 @@ final class BillingUsage {
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(8);
 
     private final BillingSettings settings;
-    private final UsageStore store;
-    private final Executor writer;
+    private final Consumer<UsageRecord> writer;
     private final Clock clock;
     private final Map<ModelTarget, BillingSettings.Price> prices = new HashMap<>();
     private final Map<ModelTarget, Instant> warnings = new LinkedHashMap<>();
 
-    BillingUsage(BillingSettings settings, UsageStore store, Executor writer, Clock clock) {
+    BillingUsage(BillingSettings settings, Consumer<UsageRecord> writer, Clock clock) {
         this.settings = settings;
-        this.store = store;
         this.writer = writer;
         this.clock = clock;
         for (var price : settings.prices()) {
@@ -42,11 +39,18 @@ final class BillingUsage {
     }
 
     static BillingUsage disabled() {
-        return new BillingUsage(new BillingSettings(false, 1, Set.of(), null), null, null, Clock.systemUTC());
+        return new BillingUsage(new BillingSettings(false, 1, null, Set.of(), null), null, Clock.systemUTC());
     }
 
     UsageRecord prepare(String caller, String endpoint, String provider, String model, ModelTarget served,
             int status, JsonNode usage, String cache, ProxyService.Result result, long latencyMs) {
+        return prepare(caller, endpoint, provider, model, served, status, usage, cache, result, latencyMs, false);
+    }
+
+    /** @param interrupted a stream broke off: the vendor charges for what it wrote, but never said how much */
+    UsageRecord prepare(String caller, String endpoint, String provider, String model, ModelTarget served,
+            int status, JsonNode usage, String cache, ProxyService.Result result, long latencyMs,
+            boolean interrupted) {
         // The proxy sets the requested target after validating the caller, body, and model.
         // Streaming validation and local throttling can still reject before a cache hit or routing result.
         if (!settings.enabled() || provider == null
@@ -58,7 +62,8 @@ final class BillingUsage {
             served = null;
         }
         boolean success = status / 100 == 2;
-        var tokens = success ? UsageRecord.Tokens.parse(usage) : UsageRecord.Tokens.ZERO;
+        var tokens = success ? UsageRecord.Tokens.parse(usage)
+                : interrupted ? UsageRecord.Tokens.MISSING : UsageRecord.Tokens.ZERO;
         boolean usageMissing = tokens == UsageRecord.Tokens.MISSING;
         var price = prices.get(served);
         boolean priceMissing = success && served != null && price == null;
@@ -68,7 +73,7 @@ final class BillingUsage {
         }
         boolean hit = cache.equals("hit");
         BigDecimal estimated = price == null || usageMissing || !success ? null : cost(tokens, price);
-        BigDecimal cost = !success || hit ? ZERO : estimated;
+        BigDecimal cost = interrupted ? null : !success || hit ? ZERO : estimated;
         LocalDateTime created = LocalDateTime.ofInstant(now.truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
         return new UsageRecord(UUID.randomUUID().toString(), created, created.toLocalDate(), caller,
                 ChatRoutes.CHAT.equals(endpoint) ? "chat" : endpoint.substring(1),
@@ -86,21 +91,8 @@ final class BillingUsage {
     }
 
     void record(UsageRecord row) {
-        if (row == null) {
-            return;
-        }
-        try {
-            writer.execute(() -> {
-                try {
-                    store.insert(row);
-                } catch (RuntimeException error) {
-                    log.atWarn().addKeyValue("event", "usage_record_failed")
-                            .addKeyValue("exception", error.getClass().getSimpleName())
-                            .log("LLM gateway usage write failed");
-                }
-            });
-        } catch (RejectedExecutionException error) {
-            log.atWarn().addKeyValue("event", "usage_dropped").log("LLM gateway usage writer rejected record");
+        if (row != null) {
+            writer.accept(row);
         }
     }
 

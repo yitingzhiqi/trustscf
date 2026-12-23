@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourced by the MySQL image while its private initialization server is running.
 set +x
-for schema in ledger scf reconcile gateway; do
+for schema in ledger scf reconcile gateway risk; do
   variable=OBS_${schema^^}_DB_PASSWORD
   password=${!variable}
   if [[ ! $password =~ ^[a-f0-9]{48}$ ]]; then

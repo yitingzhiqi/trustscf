@@ -3,6 +3,7 @@ package io.github.yitingzhiqi.trustscf.common.ai;
 import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,6 +55,45 @@ public final class DefaultModelClient implements ModelClient {
                 provider, r.model(), timed.latency().toMillis(), r.usage().inputTokens(), r.usage().outputTokens(),
                 r.finishReason());
         return new ChatResult(r.text(), r.provider(), r.model(), r.finishReason(), r.usage(), timed.latency());
+    }
+
+    @Override
+    public ChatResult chatStream(ChatRequest request, Consumer<String> onText) {
+        ModelProvider provider = request.provider() != null ? request.provider() : defaultChatProvider;
+        ChatBackend backend = chat.get(provider);
+        if (backend == null) {
+            throw notConfigured(provider);
+        }
+        int maxTokens = request.maxTokens() != null ? request.maxTokens() : defaultMaxTokens;
+        long start = System.nanoTime();
+        long[] firstText = {-1};
+        Timed<ChatResult> timed = timed(provider, () -> backend.stream(request, maxTokens, text -> {
+            if (firstText[0] < 0) {
+                firstText[0] = Duration.ofNanos(System.nanoTime() - start).toMillis();
+            }
+            try {
+                onText.accept(text);
+            } catch (RuntimeException e) {
+                throw new ListenerFailure(e);
+            }
+        }));
+        ChatResult r = timed.value();
+        log.info("model chat-stream provider={} model={} firstTextMs={} latencyMs={} inputTokens={} outputTokens={} "
+                + "finish={}", provider, r.model(), firstText[0], timed.latency().toMillis(), r.usage().inputTokens(),
+                r.usage().outputTokens(), r.finishReason());
+        return new ChatResult(r.text(), r.provider(), r.model(), r.finishReason(), r.usage(), timed.latency());
+    }
+
+    /** Tells an exception of the caller's own listener from a failure of the model. */
+    private static final class ListenerFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private final RuntimeException original;
+
+        ListenerFailure(RuntimeException original) {
+            super(original);
+            this.original = original;
+        }
     }
 
     @Override
@@ -110,6 +150,10 @@ public final class DefaultModelClient implements ModelClient {
         try {
             T value = call.get();
             return new Timed<>(value, Duration.ofNanos(System.nanoTime() - start));
+        } catch (ListenerFailure e) {
+            log.info("model stream stopped by the caller provider={} latencyMs={}", provider,
+                    Duration.ofNanos(System.nanoTime() - start).toMillis());
+            throw e.original;
         } catch (RuntimeException e) {
             ModelClientException translated = ErrorTranslator.translate(provider, e);
             log.warn("model call failed provider={} kind={} status={} latencyMs={}", provider, translated.kind(),

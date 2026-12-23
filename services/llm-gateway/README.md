@@ -17,6 +17,26 @@ preserves upstream status, body, and Content-Type, with Retry-After included for
 Successful OpenAI Responses calls return a converted JSON body. Tool execution stays
 in the calling service.
 
+## Streaming
+
+Chat accepts `stream: true` and answers with OpenAI-style chunks as the vendor writes them
+([ADR-0046](../../docs/adr/0046-streaming-answers.md)). Other endpoints reject it.
+
+- Nothing is sent before the vendor's first chunk, so failures up to then fall back or
+  return an HTTP error as usual. A later failure ends the stream with
+  `data: {"error":{...}}` and no `data: [DONE]`, without fallback.
+- The gateway always asks the vendor for usage. It bills and charges the quota from the
+  last chunk and passes usage on only with `stream_options.include_usage`. If the stream
+  breaks off, the usage row has status 502, a null cost and `usageMissing`.
+- When the caller disconnects, the gateway still reads the answer to its end, so that it
+  is billed and cached correctly.
+- A placeholder split over several chunks is held back until it can be restored.
+- Streamed and whole answers share cache entries. A hit is replayed as chunks.
+- Answers through the OpenAI Responses API arrive in one piece.
+- `read-timeout` and `max-response-body` limit the whole stream.
+
+The request log adds `stream`, `firstChunkMs` and `callerGone`.
+
 ## Configuration
 
 Run `make dev-run S=llm-gateway` from the repository root with JDK 25. The service needs no
@@ -31,6 +51,7 @@ database or Redis. Set the vendor keys in its environment before calling an upst
 | `deepseek.api-key` | `TRUSTSCF_DEEPSEEK_API_KEY` | Empty |
 | `openai.base-url` | `TRUSTSCF_LLM_GATEWAY_OPENAI_BASE_URL` | `https://api.openai.com/v1` |
 | `openai.api-key` | `TRUSTSCF_OPENAI_API_KEY` | Empty |
+| `key-directory` | `TRUSTSCF_LLM_GATEWAY_KEY_DIRECTORY` | Empty, keys come from the variables above only |
 | `openai.chat-api` | `TRUSTSCF_LLM_GATEWAY_OPENAI_CHAT_API` | `responses` |
 | `connect-timeout` | `TRUSTSCF_LLM_GATEWAY_CONNECT_TIMEOUT` | 5 s |
 | `read-timeout` | `TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT` | 120 s<br>`read-timeout` 是每次尝试从发出请求到读完响应体的总时限（JDK HttpClient + Spring TimeoutHandler）；若上游已返回响应头、在响应体阶段超时，网关返回 502 `upstream_io` 而不是 504。 |
@@ -42,6 +63,19 @@ database or Redis. Set the vendor keys in its environment before calling an upst
 | `circuit-breaker.failure-rate-threshold` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD` | 50% |
 | `circuit-breaker.wait-duration-in-open-state` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_WAIT_DURATION_IN_OPEN_STATE` | 30 s |
 | `circuit-breaker.permitted-number-of-calls-in-half-open-state` | `TRUSTSCF_LLM_GATEWAY_CIRCUIT_BREAKER_PERMITTED_NUMBER_OF_CALLS_IN_HALF_OPEN_STATE` | 3 calls |
+
+### Vendor key files
+
+With `key-directory` set, the gateway looks there for files named `TRUSTSCF_DASHSCOPE_API_KEY`,
+`TRUSTSCF_DEEPSEEK_API_KEY` and `TRUSTSCF_OPENAI_API_KEY`. A file takes precedence over the variable of the
+same name and is read again on every upstream attempt, so replacing it rotates the key without a restart. A
+vendor without a file, or with an empty one, uses its variable. Once a file has been used, a missing, empty or
+malformed file is ignored and the last good key stays in use. A directory that does not exist, or a malformed
+file at startup, fails startup.
+
+The log records `provider_key_loaded` with the first 8 hex digits of the key's SHA-256, and
+`provider_key_ignored` with a `reason`. The steps are in [key-rotation.md](../../docs/key-rotation.md) and the
+reasoning is in [ADR-0043](../../docs/adr/0043-model-key-rotation.md). `make demo-key-rotation` shows it.
 
 On a service already using `ModelClient`, set `TRUSTSCF_AI_GATEWAY_ENABLED=true` and
 `TRUSTSCF_AI_GATEWAY_URL=http://llm-gateway:8080` (the root URL). Set
@@ -97,7 +131,7 @@ function tools together with `reasoning_effort` on `gpt-5.5`.
 | `reasoning_effort`, `max_completion_tokens` or `max_tokens` | `reasoning.effort` and `max_output_tokens` |
 | `response_format` | `text.format` for JSON object or schema |
 | `temperature`, `top_p`, `user` | Passed through |
-| `stream:false`, `n:1`, `store` | Dropped. Each request sets `store:false`. |
+| `stream`, `stream_options`, `n:1`, `store` | Dropped. A streamed request is fetched whole and sent on in one piece. Each request sets `store:false`. |
 | `choices[0]` and `usage` | Built from Responses output items, finish status, and token counts |
 
 Unsupported request parameters, roles, parts, and tool types produce HTTP 400
@@ -187,7 +221,7 @@ alongside the separate charge warning.
 `X-Gateway-Attempts` counts upstream attempts, including failed connections. A target
 skipped for a missing key or open circuit adds zero. `X-Gateway-Served-Model` identifies
 the target that determines the result, in `provider/model` form. Rejected requests
-such as invalid JSON, an invalid caller, an unsupported stream or a request exceeding
+such as invalid JSON, an invalid caller, a stream on an endpoint without one, or a request exceeding
 the body limit carry attempts `0` and omit the served-model header.
 
 The request INFO log includes the original `provider` and `model`, final
@@ -203,7 +237,7 @@ The gateway's own errors use `{"error":{"message":"...","type":"...","code":"...
 | 401 | `invalid_caller_id` | Missing or invalid `X-Caller-Id` |
 | 400 | `invalid_json`, `invalid_model` | Body is not a JSON object or model is missing or malformed |
 | 400 | `unknown_provider`, `provider_unsupported` | Unknown provider, unsupported endpoint for that provider, or Claude |
-| 400 | `stream_unsupported` | `stream: true` |
+| 400 | `stream_unsupported` | `stream: true` on embeddings or reranks |
 | 413 | `body_too_large` | Request body exceeds the limit |
 | 429 | `rate_limited` | Caller's request limit for this minute is exceeded |
 | 429 | `quota_exceeded` | Caller's token quota for this UTC day is exhausted |
@@ -224,7 +258,7 @@ Keys have the form `<key-prefix>:cache:<chat|embeddings|reranks>:<caller-id>:<sh
 The digest covers `v1\n` followed by compact JSON from the client request, before
 routing rewrites the model. Object keys are sorted recursively and arrays keep their
 order. Strings are compared after decoding escapes. Numbers use plain decimal
-notation with trailing zeros removed. Redis stores only the hash and caller
+notation with trailing zeros removed. `stream` and `stream_options` are left out. Redis stores only the hash and caller
 namespace in the key. The value contains the status, content type, served model,
 base64 response bytes and creation time.
 
@@ -257,24 +291,34 @@ independently of caller rate limiting.
 
 ## 脱敏
 
-Before routing `/v1/chat/completions`, the gateway replaces supported personal
-identifiers in message strings, text parts and string-valued tool-call arguments.
-Tool definitions, message metadata and other fields retain their original values.
+Before routing `/v1/chat/completions`, the gateway replaces supported identifiers in:
+
+- message `content` (string, `text` and `refusal` parts), `reasoning_content` and `refusal`
+- tool-call `arguments`, including the older `function_call`
+- the top-level `user`, and every string in `tools` and `response_format` except `name`
+
+Names, ids, image parts and other fields such as `metadata` keep their original values.
 Embeddings and reranks continue to use the original text.
 
 | Type | Detection |
 |---|---|
-| `PHONE` | Mainland China mobile number, optionally prefixed by `+86` or `86` with an optional space or hyphen |
-| `ID_CARD` | 18-character Chinese resident ID with a valid birth date and GB 11643 check digit |
-| `BANK_CARD` | 16–19 consecutive digits passing Luhn validation |
+| `PHONE` | Mainland China mobile number, also as `139 0000 0001` or `139-0000-0001`, optionally prefixed by `+86`, `0086` or `86` |
+| `ID_CARD` | 18-character Chinese resident ID, also grouped 6-8-4, with a valid birth date and GB 11643 check digit |
+| `CREDIT_CODE` | 18-character unified social credit code with a valid GB 32100 check character, in either case |
+| `BANK_CARD` | 16–19 digits passing Luhn validation; when written in groups of four, it must start with 3–6 |
 | `EMAIL` | Common `local@domain.tld` format |
 
-Matches have ASCII alphanumeric boundaries. Overlaps are resolved in the order
-`ID_CARD`, `BANK_CARD`, `PHONE`, `EMAIL`. A distinct value receives a stable
+Matches have ASCII alphanumeric boundaries; a JSON escape such as `\n` in serialized text
+also counts as a boundary. Digits after `0.` are treated as a fraction and stay. In
+tool-call arguments, an identifier sent as a bare JSON number becomes a quoted
+placeholder so that the arguments still parse, and it comes back as a string if the model
+repeats it. Decimal and negative numbers there stay.
+
+Overlaps are resolved in the order `ID_CARD`, `CREDIT_CODE`, `BANK_CARD`, `PHONE`,
+`EMAIL`. A distinct spelling receives a stable
 placeholder such as `[PHONE_1]` within the request. Literal placeholders already
 present in the request reserve their numbers. The gateway restores only issued
-placeholders, in successful chat message content, text parts, tool-call arguments
-and `reasoning_content`. Non-2xx upstream replies keep their original bodies.
+placeholders, in the same message fields of a successful reply. Non-2xx upstream replies keep their original bodies.
 An invalid JSON success body is returned as received with a
 `redaction_restore_failed` warning.
 
@@ -286,14 +330,16 @@ after `cache`. The mapping exists only in memory for the current request.
 The cache hashes the original request and stores the redacted upstream response.
 The chat key segment is `chat-r<fingerprint>` for an enabled type set and `chat`
 with redaction disabled. Existing `chat` entries expire according to their TTL.
-See [ADR-0027](../../docs/adr/0027-llm-gateway-redaction.md) for the fingerprint.
+See [ADR-0027](../../docs/adr/0027-llm-gateway-redaction.md) for the fingerprint and
+[ADR-0044](../../docs/adr/0044-redaction-coverage.md) for the coverage and known gaps.
 
 | Environment variable | Default |
 |---|---|
 | `TRUSTSCF_LLM_GATEWAY_REDACTION_ENABLED` | `true` |
-| `TRUSTSCF_LLM_GATEWAY_REDACTION_TYPES` | `PHONE,ID_CARD,BANK_CARD,EMAIL` |
+| `TRUSTSCF_LLM_GATEWAY_REDACTION_TYPES` | `PHONE,ID_CARD,CREDIT_CODE,BANK_CARD,EMAIL` |
 
-Use a comma-separated list of enabled types. Unknown type names fail startup.
+Use a comma-separated list of enabled types. An environment that already sets the list
+must add `CREDIT_CODE` itself. Unknown type names fail startup.
 When redaction is disabled, chat uses the original bodies and omits the
 redaction header, and the log counts are empty.
 
@@ -307,13 +353,21 @@ prices and uses the UTC date at request completion. Non-2xx requests have zero
 tokens and zero cost. Cache hits retain usage and record zero cost, with the
 estimated upstream amount in `saved_cost`. Unknown estimates stay null.
 The proxy logs `cost`, `currency`, and `priceMissing` after `chargedTokens`.
-The asynchronous writer logs `usage_record_failed` for failed inserts and
-`usage_dropped` when its bounded queue rejects a record.
+
+Rows are written by one background thread. When MySQL fails or the queue is
+full, rows go to a spool on local disk and are written later, also after a
+restart ([ADR-0040](../../docs/adr/0040-usage-spool.md)). Until then
+`/v1/usage` does not include them. The writer logs `usage_record_failed` for
+each failed attempt, `usage_store_recovered` when writes work again, and
+`usage_dropped` with a `reason` for a row that is lost. The metrics are in the
+[metric catalog](../../docs/observability/metrics.md).
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
 | `TRUSTSCF_LLM_GATEWAY_BILLING_ENABLED` | `true` | Enable MySQL, migrations, recording, and the usage endpoint |
-| `TRUSTSCF_LLM_GATEWAY_BILLING_QUEUE_CAPACITY` | `10000` | Pending writes |
+| `TRUSTSCF_LLM_GATEWAY_BILLING_QUEUE_CAPACITY` | `10000` | Pending writes in memory |
+| `TRUSTSCF_LLM_GATEWAY_BILLING_SPOOL_DIRECTORY` | `<java.io.tmpdir>/trustscf-llm-gateway-usage` | Spool directory; use a persistent path outside temporary environments |
+| `TRUSTSCF_LLM_GATEWAY_BILLING_SPOOL_MAX_SIZE` | `32MB` | Spool limit, roughly 70,000 rows |
 | `TRUSTSCF_LLM_GATEWAY_BILLING_ADMIN_CALLERS` | empty | Comma-separated caller IDs with cross-caller access |
 | `SPRING_DATASOURCE_URL` | supplied by deployment | JDBC URL for `trustscf_llm_gateway` |
 | `SPRING_DATASOURCE_USERNAME` / `SPRING_DATASOURCE_PASSWORD` | supplied by deployment | Dedicated `trustscf_llm_gateway` account |
@@ -321,6 +375,10 @@ The asynchronous writer logs `usage_record_failed` for failed inserts and
 Set `MYSQL_LLM_GATEWAY_PASSWORD` in the MySQL deployment to provision that
 account. The gateway reads its login through the datasource variables above.
 Flyway initializes the schema when billing is enabled.
+
+Each gateway needs its own spool directory. A second gateway that points to a
+directory in use fails to start, so set it when running two on one host. Spool
+files hold the same columns as the table and no prompts or answers.
 
 Configure the exact model prices under `trustscf.llm-gateway.billing.prices`:
 
@@ -349,6 +407,15 @@ strings. An amount is null when none of the rows in that group has a known
 value. Items include `priceMissingRequests` and `usageMissingRequests`.
 With billing disabled the endpoint returns 404 `billing_disabled`, and the
 gateway does not connect to MySQL.
+
+### Operator reports
+
+`GET /api/llm-gateway/ops/usage` and `GET /api/llm-gateway/ops/cache` (`from`, `to`, same 31-day
+limit) serve the admin page (T621, [ADR-0045](../../docs/adr/0045-admin-page.md)). They are the only
+paths gateway-edge forwards here, GET only. The caller needs the `OPERATOR` role in `X-Caller-Roles`;
+`admin-callers` does not apply. Errors use the platform's problem format, not the OpenAI shape.
+The cache report groups by caller, endpoint and requested model. Its hit rate is
+`hits / (hits + misses)`, where `misses` includes answers too large to store.
 
 ## Observability
 

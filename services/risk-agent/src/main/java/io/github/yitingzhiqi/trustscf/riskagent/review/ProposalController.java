@@ -3,6 +3,10 @@ package io.github.yitingzhiqi.trustscf.riskagent.review;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.common.core.error.CommonErrorCode;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentErrorCode;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -33,6 +37,7 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>{@code POST /api/risk-agent/proposals/{id}/decision}: approve or reject; scf-core carries it out.</li>
  * </ul>
  */
+@Tag(name = "Reviews", description = "The agent proposes, a funder decides")
 @RestController
 @RequestMapping("/api/risk-agent")
 class ProposalController {
@@ -47,7 +52,9 @@ class ProposalController {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    record ReviewBody(@NotBlank @Pattern(regexp = ID) String receivableId,
+    record ReviewBody(@Schema(example = "2003027465821069313")
+            @NotBlank @Pattern(regexp = ID) String receivableId,
+            @Schema(example = "2003027466198556674")
             @NotBlank @Pattern(regexp = ID) String financingId) {
     }
 
@@ -58,7 +65,8 @@ class ProposalController {
     }
 
     record ProposalView(String id, String runId, String receivableId, String financingId, Proposal.Status status,
-            RiskAdvice.Recommendation recommendation, JsonNode advice, SnapshotView financingAtReview,
+            RiskAdvice.Recommendation recommendation,
+            @Schema(implementation = RiskAdvice.class) JsonNode advice, SnapshotView financingAtReview,
             Instant expiresAt, Proposal.Decision decision, String decidedBy, String decisionReason,
             Boolean overridesAdvice, String financingStatusAfterDecision, Instant createdAt, Instant decidedAt) {
 
@@ -78,6 +86,17 @@ class ProposalController {
         this.reviews = reviews;
     }
 
+    @Operation(summary = "Review a financing",
+            description = "Runs the agent, which can take tens of seconds. The proposal expires, and is void once "
+                    + "the financing changes.")
+    @ApiResponse(responseCode = "201", description = "A PENDING proposal")
+    @ApiResponse(responseCode = "200", description = "A repeat of an earlier request: the same proposal")
+    @ApiResponse(responseCode = "400", description = "Malformed ids or idempotency key")
+    @ApiResponse(responseCode = "403", description = "The caller is not a FUNDER")
+    @ApiResponse(responseCode = "404", description = "No such financing")
+    @ApiResponse(responseCode = "409",
+            description = "The financing is not waiting for approval, or the key was used for a different request")
+    @ApiResponse(responseCode = "503", description = "The model or scf-core cannot be reached; retry later")
     @PostMapping("/financing-reviews")
     ResponseEntity<ProposalView> review(@RequestHeader(name = Caller.ID_HEADER, required = false) String callerId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles,
@@ -92,12 +111,27 @@ class ProposalController {
                 .body(ProposalView.of(reviewed.proposal()));
     }
 
+    @Operation(summary = "Get a proposal")
+    @ApiResponse(responseCode = "200", description = "The proposal")
+    @ApiResponse(responseCode = "403", description = "The caller is not a FUNDER")
+    @ApiResponse(responseCode = "404", description = "No such proposal")
     @GetMapping("/proposals/{id}")
     ProposalView get(@RequestHeader(name = Caller.ID_HEADER, required = false) String callerId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles, @PathVariable String id) {
         return ProposalView.of(reviews.find(Caller.of(callerId, roles), proposalId(id)));
     }
 
+    @Operation(summary = "Decide on a proposal",
+            description = "The human confirmation: scf-core approves or rejects the financing in the funder's name. "
+                    + "A reason is required when the decision differs from the recommendation.")
+    @ApiResponse(responseCode = "200", description = "Decision carried out")
+    @ApiResponse(responseCode = "400", description = "A reason is missing")
+    @ApiResponse(responseCode = "403", description = "The caller is not a FUNDER")
+    @ApiResponse(responseCode = "404", description = "No such proposal")
+    @ApiResponse(responseCode = "409",
+            description = "Expired, already decided, being decided, or the financing changed since the review")
+    @ApiResponse(responseCode = "503",
+            description = "scf-core cannot be reached; send the same decision again later")
     @PostMapping("/proposals/{id}/decision")
     ProposalView decide(@RequestHeader(name = Caller.ID_HEADER, required = false) String callerId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles, @PathVariable String id,

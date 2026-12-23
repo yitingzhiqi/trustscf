@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { ApiClient } from '../src/api/client'
+import type { ApiClient, StreamOptions } from '../src/api/client'
 import { citationsBySource, knowledge, locate, splitAnswer, type Citation } from '../src/api/knowledge'
 
 function citation(number: number, docId: string, partial: Partial<Citation> = {}): Citation {
@@ -44,24 +44,45 @@ describe('locate', () => {
 describe('knowledge calls', () => {
   function fakeApi() {
     const request = vi.fn().mockResolvedValue({})
-    return { api: { request, login: vi.fn() } as unknown as ApiClient, request }
+    const stream = vi.fn<(path: string, options: StreamOptions) => Promise<void>>().mockResolvedValue(undefined)
+    return { api: { request, stream, login: vi.fn() } as unknown as ApiClient, request, stream }
   }
 
   it('posts trimmed questions and asks search for its debug output', async () => {
-    const { api, request } = fakeApi()
-    await knowledge.answer(api, '  单价？ ', 'CONTRACT')
+    const { api, request, stream } = fakeApi()
+    stream.mockImplementation(async (_path, { onEvent }) => {
+      onEvent({ name: 'delta', data: '{"text":"12 "}' })
+      onEvent({ name: 'delta', data: '{"text":"元[1]"}' })
+      onEvent({ name: 'result', data: '{"answered":true,"answer":"12 元[1]"}' })
+    })
+    const pieces: string[] = []
+    await expect(knowledge.answer(api, '  单价？ ', 'CONTRACT', (p) => pieces.push(p))).resolves
+      .toMatchObject({ answered: true, answer: '12 元[1]' })
+    expect(pieces).toEqual(['12 ', '元[1]'])
+    expect(stream).toHaveBeenCalledWith('/api/knowledge/answer/stream',
+      expect.objectContaining({ body: { question: '单价？', docType: 'CONTRACT' } }))
     await knowledge.searchDebug(api, '单价？')
     expect(request.mock.calls).toEqual([
-      ['/api/knowledge/answer', { method: 'POST', body: { question: '单价？', docType: 'CONTRACT' } }],
       ['/api/knowledge/search', { method: 'POST', body: { query: '单价？', topK: 8, docType: undefined, debug: true } }],
     ])
   })
 
-  it('refuses empty or overlong questions before calling', () => {
-    const { api, request } = fakeApi()
-    expect(() => knowledge.answer(api, '   ')).toThrow()
-    expect(() => knowledge.answer(api, 'x'.repeat(501))).toThrow()
+  it('never takes a stream without a result for an answer', async () => {
+    const { api, stream } = fakeApi()
+    stream.mockImplementation(async (_path, { onEvent }) => onEvent({ name: 'delta', data: '{"text":"12"}' }))
+    await expect(knowledge.answer(api, '单价？', undefined, () => {})).rejects.toThrow('连接中断')
+    stream.mockImplementation(async (_path, { onEvent }) =>
+      onEvent({ name: 'error', data: '{"status":503,"title":"Service Unavailable","code":"KNOWLEDGE.ANSWER_UNAVAILABLE"}' }))
+    await expect(knowledge.answer(api, '单价？', undefined, () => {})).rejects
+      .toMatchObject({ problem: { status: 503, code: 'KNOWLEDGE.ANSWER_UNAVAILABLE' } })
+  })
+
+  it('refuses empty or overlong questions before calling', async () => {
+    const { api, request, stream } = fakeApi()
+    await expect(knowledge.answer(api, '   ', undefined, () => {})).rejects.toThrow()
+    await expect(knowledge.answer(api, 'x'.repeat(501), undefined, () => {})).rejects.toThrow()
     expect(request).not.toHaveBeenCalled()
+    expect(stream).not.toHaveBeenCalled()
   })
 
   it('reads originals as text from validated document versions', async () => {

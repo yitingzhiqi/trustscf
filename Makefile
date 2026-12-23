@@ -27,6 +27,18 @@ coverage: ## Same checks as make verify, plus the unit test coverage report in t
 coverage-badge: ## Print the coverage table and draw the badge from the last make coverage run
 	tools/coverage/coverage-summary.sh $(COVERAGE_DIR)/jacoco.csv tools/coverage/target/badge/coverage.svg
 
+# T613, ADR-0037: docs/api/<service>.json comes from the controllers through one unit test per service.
+# `make verify` runs the same tests in compare mode, so a changed endpoint without this step fails the build.
+API_DOC_SERVICES := scf-core ledger reconcile knowledge risk-agent iot-ingest llm-gateway
+comma := ,
+empty :=
+space := $(empty) $(empty)
+
+.PHONY: api-docs
+api-docs: ## Regenerate the OpenAPI documents in docs/api from the controllers (no containers)
+	$(MVN) $(MVN_FLAGS) -q test -pl $(subst $(space),$(comma),$(addprefix services/,$(API_DOC_SERVICES))) -am \
+	  -Dtest=OpenApiDocsTest -Dsurefire.failIfNoSpecifiedTests=false -Dapidoc.update=true
+
 # Start one service with throwaway dependencies (Testcontainers) for debugging. Cloud session or
 # remote host only, never a laptop (AGENTS.md 5.1). See docs/cloud-debugging.md.
 S ?= demo-service
@@ -86,11 +98,19 @@ demo-p4: ## Run the P4 gateway demo with throwaway dependencies (KEEP=1 leaves i
 demo-p4-down: ## Stop what KEEP=1 make demo-p4 left running and delete its containers and volumes
 	tools/demo/run-p4-demo.sh down
 
+# T619: a stand-in vendor and made-up keys, one gateway process, no containers and no real model call.
+.PHONY: demo-key-rotation
+demo-key-rotation: ## Rotate a vendor key under load without restarting the gateway (fake vendor; see docs/key-rotation.md)
+	MVN=$(MVN) tools/demo/run-key-rotation-demo.sh
+
 # T502 observability drill with synthetic upstreams. Use a temporary cloud session or remote host.
-.PHONY: obs-drill obs-down
+.PHONY: obs-drill trace-demo obs-down
 
 obs-drill: ## Run the gateway upstream failure drill and remove the observability stack
 	MVN=$(MVN) tools/observability/run-obs.sh drill
+
+trace-demo: ## Trace one Agent request through gateway-edge, risk-agent and llm-gateway into Jaeger (T614)
+	MVN=$(MVN) tools/observability/run-obs.sh trace
 
 obs-down: ## Remove observability containers, volumes and network after KEEP=1
 	tools/observability/run-obs.sh down
@@ -192,6 +212,21 @@ ai-probe: ## Time DashScope/Anthropic reachability and tiny model calls, e.g. AR
 # Rules only by default; --judge openai also grades with another vendor's model (TRUSTSCF_OPENAI_API_KEY).
 rag-eval: ## Evaluate knowledge question answering, e.g. ARGS="--manifest target/doc-datagen/manifest.json --judge openai" (see tools/rag-eval/README.md)
 	java -jar tools/rag-eval/target/rag-eval-0.1.0-SNAPSHOT.jar $(ARGS)
+
+# Search index of knowledge (T617, ADR-0041): build one with the current rules next to the running one, switch, roll back.
+# KNOWLEDGE_URL (default http://localhost:8083) and, through the gateway, TRUSTSCF_OPERATOR_TOKEN. Embeds every document again.
+.PHONY: index-status index-rebuild index-rollback index-drop
+index-status: ## Show the knowledge search indexes, their settings and progress (see docs/knowledge/index-rebuild.md)
+	@tools/knowledge-index/index.sh status
+
+index-rebuild: ## Rebuild the knowledge search index with the current rules, then switch to it (ARGS="--no-switch" only builds; costs embedding tokens)
+	@tools/knowledge-index/index.sh rebuild $(ARGS)
+
+index-rollback: ## Switch searches back to the previous knowledge index
+	@tools/knowledge-index/index.sh rollback
+
+index-drop: ## Delete the standby knowledge index (the previous one, or an unfinished rebuild)
+	@tools/knowledge-index/index.sh drop
 
 # T306 live evaluation. Compile the reactor, then run only the opt-in Failsafe test.
 agent-eval: ## Run live risk-agent evaluation, e.g. ARGS="--models qwen,deepseek,openai --repeat 3"

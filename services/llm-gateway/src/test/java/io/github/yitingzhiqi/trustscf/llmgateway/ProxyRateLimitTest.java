@@ -142,7 +142,7 @@ class ProxyRateLimitTest {
         try (var gateway = gateway(true, request -> usage(200, 7), request -> usage(200, 7))) {
             send(gateway.mvc, CHAT, null, REQUEST).andExpect(status().isUnauthorized());
             send(gateway.mvc, CHAT, CALLER, " ".repeat(1025)).andExpect(status().isContentTooLarge());
-            send(gateway.mvc, CHAT, CALLER, """
+            send(gateway.mvc, RERANK, CALLER, """
                     {"model":"qwen/test","stream":true}
                     """).andExpect(status().isBadRequest());
             send(gateway.mvc, CHAT, CALLER, """

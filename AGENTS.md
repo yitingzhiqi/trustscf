@@ -40,7 +40,7 @@ TrustSCF：可信供应链金融智能平台。Java 微服务 + AI 应用（RAG�
 
 ```
 services/        各微服务（gateway-edge、iot-ingest、scf-core、reconcile、ledger、knowledge（T203 起）、risk-agent、llm-gateway）
-                 与公共模块 common-core / common-web / common-idempotency / common-ai（ModelClient，ADR-0014）、模板 demo-service（ADR-005）
+                 与公共模块 common-core / common-web / common-idempotency / common-ai（ModelClient，ADR-0014）/ common-apidoc（只在测试里生成 OpenAPI，ADR-0037）/ common-tracing（调用链，ADR-0038）、模板 demo-service（ADR-005）
 flink-jobs/      流处理作业（JDK 21）
 web/             浏览器演示页（Vue 3，独立 npm 构建，T601 起，ADR-0031）
 contracts/       Solidity 合约与合约接口说明
@@ -59,6 +59,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make help` | 列出所有目标 | 已落地（T003） |
 | `make verify` | 编译（`-Xlint:all -Werror`）、单元测试、enforcer 静态检查；不启动容器、不连远程依赖（每个任务提交前必须通过） | 已落地（T003） |
 | `make coverage` / `make coverage-badge` | 与 `make verify` 相同的检查加 JaCoCo，汇总 `services/` 的单元测试覆盖率（不含集成测试），报告在 `tools/coverage/target/site/jacoco-aggregate`；`coverage-badge` 用上次结果重新输出模块表和徽章。只报告不设门槛，见 ADR-0032 | T609 落地 |
+| `make api-docs` | 从各服务控制器重新生成 `docs/api/*.json`（OpenAPI，不起容器）；改了对外接口后运行并提交，否则 `make verify` 会失败，见 `docs/api/README.md` | T613 落地 |
 | `make test-integration` | 单元测试 + 集成测试（`*IT`，用 Testcontainers，在远程环境或 CI 运行，不在本机跑） | 已落地（T003） |
 | `make dev-run`（`S=<服务>`） | 安装该服务及公共模块后用 Testcontainers 临时依赖启动服务（`spring-boot:test-run`），只在云端会话或远程主机运行，见 `docs/cloud-debugging.md` | T101 落地 |
 | `make device-sim` | 运行设备模拟器（`ARGS="--devices 20 --interval 1s"`），向 EMQX 发签名的合成遥测，见 `tools/device-sim/README.md` | T103 落地 |
@@ -68,10 +69,12 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make demo-p2` / `make demo-p2-down` | P2 端到端演示：一次性起 MySQL、SeaweedFS、ES、Milvus 与 ledger、knowledge，导入合成合同与制度（哈希上链），演示带引用的问答、冲突并列作答、拒答、检索调试输出，再篡改一份原文验证答案不再采用它；结束即删（`KEEP=1` 保留，`demo-p2-down` 清理）；云端会话或约 3 GB 空闲的远程主机，需 `TRUSTSCF_DASHSCOPE_API_KEY`，`CHAIN=fisco` 走临时真链，见 `docs/demo/p2.md` | T208 落地 |
 | `make demo-p3` / `make demo-p3-down` | P3 端到端演示：一次性起 P1、P2 的全部依赖与六个服务（含 risk-agent），两批读数（一批超温）上链、导入合同制度与一份埋有注入指令的制度，Agent 评估三笔融资、资金方确认后才审批，演示越权与过期建议被拒、注入被识别、改过的运行记录核验失败；结束即删（`KEEP=1` 保留，`demo-p3-down` 清理）；云端会话或约 10 GB 空闲的远程主机，需 `JAVA21_HOME` 与 `TRUSTSCF_DASHSCOPE_API_KEY`，`CHAIN=fisco` 走临时真链，见 `docs/demo/p3.md` | T307 落地 |
 | `make demo-p4` / `make demo-p4-down` | P4 网关端到端演示：云端会话临时启动 Redis、MySQL 和网关，使用真实千问验证转发、降级、熔断、限流、缓存、脱敏、计费和 ModelClient 切换；JDK 25、Docker Compose、curl、jq、`TRUSTSCF_DASHSCOPE_API_KEY`，OpenAI Key 可选；见 `docs/demo/p4.md` | T408 落地 |
-| `make obs-drill` / `make obs-down` | T502 上游故障演练，使用假上游，跑完清理容器、卷和网络（`KEEP=1` 保留）。在云端临时会话或远程主机运行，约需 6 GB 内存，见 `docs/observability/drill-T502.md` | T502 落地 |
+| `make obs-drill` / `make obs-down` | T502 上游故障演练，使用假上游，跑完清理容器、卷和网络（`KEEP=1` 保留）。在云端临时会话或远程主机运行，约需 7 GB 内存，见 `docs/observability/drill-T502.md` | T502 落地 |
+| `make trace-demo` | 调用链演示：假上游，两次 Agent 请求穿过 gateway-edge、risk-agent、llm-gateway（第二次千问失败、降级到 DeepSeek），在 Jaeger 里核对；`KEEP=1` 保留并在 `127.0.0.1:55018` 查看，用 `make obs-down` 清理。云端临时会话或远程主机，约 3 GB 内存，见 `docs/observability/tracing.md` | T614 落地 |
+| `make demo-key-rotation` | 不停机更换模型 Key 演示：假上游、现场生成的假 Key、一个真实网关进程，持续请求下换 Key 并吊销旧 Key，要求全部 200、进程不重启；不需要 Docker 和真实 Key，见 `docs/key-rotation.md` | T619 落地 |
 | `make demo-env` / `make demo-env-check` / `make demo-env-verify-clean` | 串行运行、检查并清理 P1–P4 演示，生成报告。健康检查与清理核对可单独运行，见 `docs/demo/env.md` | T503 落地 |
 | `make web-build` | 演示前端（`web/`，Node 26）：`npm ci`、ESLint、vue-tsc 类型检查、Vitest 单测、`vite build` 产出 `web/dist`；不需要 JDK，也不在 `make verify` 里 | T601 落地 |
-| `make web-static` | 静态演示版网页（T607）：同 `web-build` 的检查后 `vite build --mode static` 产出 `web/dist-static`，回放录制的真实接口返回，不连后端、不调模型，任何静态托管都能打开；重新录制见 `docs/demo/web.md` | T607 落地 |
+| `make web-static` | 静态演示版网页（T607）：同 `web-build` 的检查后 `vite build --mode static` 产出 `web/dist-static`，回放录制的真实接口返回，不连后端、不调模型，任何静态托管都能打开；并把 `docs/api` 做成可浏览的接口文档页 `api-docs/`（T613）；重新录制见 `docs/demo/web.md` | T607 落地 |
 | `make web-dev` | 启动演示前端开发服务器（:5173），把 `/api`、`/auth` 代理到 `TRUSTSCF_GATEWAY_URL`（默认 `http://localhost:8080`）的 gateway-edge；登录要网关开 `GATEWAY_DEMO_LOGIN_ENABLED=true`，只在一次性环境开，见 `web/README.md` | T601 落地 |
 | `make demo-web` / `make demo-web-smoke` / `make demo-web-down` | 网页演示环境：一条命令起 demo-p3 的依赖与服务（不跑 P3 故事）、运维令牌、gateway-edge（演示登录，:38086）与构建好的网页（`vite preview`，`127.0.0.1:4173`），保留运行；`demo-web-smoke` 用 Playwright 在浏览器里走完整条故事（真实千问），`demo-web-down` 清理；不能与 demo-p3 同时开；云端会话或约 10 GB 空闲的远程主机，需 demo-p3 的全部条件加 Node 26，见 `docs/demo/web.md` | T605 落地 |
 | `make verify-flink` | Flink 作业（`flink-jobs/`，JDK 21，独立 Maven 构建）：编译、MiniCluster 单测、enforcer；`JAVA21_HOME` 指向 JDK 21；T007 spike 用 `FLINK_POM=spikes/flink-job/pom.xml` | 已落地（T007） |
@@ -89,6 +92,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make perf-baseline` | 在远程 Docker 主机跑 k6 基线压测，参数见 `tools/perf/README.md` | T012 落地 |
 | `make perf-pc2` / `make perf-pc2-down` | 按场景跑 PC-2 压测与清理（`S=s1\|s2\|s3\|s4\|all`），只在远程 Docker 主机或临时云端测试环境运行，见 `tools/perf/README.md` | T501 落地 |
 | `make rag-eval` | 文档问答评测（T207）：从 doc-datagen 的 `manifest.json` 出题（≥50 题），调 knowledge 的检索与问答，按规则判分；默认数据另加 30 道手写难题（`--set base\|hard\|all`）；加 `--judge openai` 才调另一家模型当裁判（`ARGS="--manifest target/doc-datagen/manifest.json --judge openai"`），见 `tools/rag-eval/README.md` | T207 落地 |
+| `make index-status` / `make index-rebuild` / `make index-rollback` / `make index-drop` | knowledge 检索索引的查看、按当前切片规则与设置重建并切换（`ARGS="--no-switch"` 只建不切）、回滚、删除备用索引；`KNOWLEDGE_URL` 默认 `http://localhost:8083`，经网关时设 `TRUSTSCF_OPERATOR_TOKEN`；重建会把全部文档重新向量化，需要 curl、jq，见 `docs/knowledge/index-rebuild.md` | T617 落地 |
 | `make agent-eval` | 风控 Agent 评测（T306）：用合成夹具跑融资、问答、权限边界与注入任务，默认用千问按规则判分，可比较模型并启用跨厂商裁判，见 `services/risk-agent/README.md` | T306 落地 |
 | `make ai-probe` | 测本机到百炼、Anthropic 的连通性与延迟，有 Key 时再测真实小调用（`ARGS="--rounds 5 --env-file .env"`），只需 bash 与 curl，见 `tools/ai-probe/README.md` | T201 落地 |
 
@@ -121,7 +125,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 - 链上数据：只存哈希、状态与关键事件，原文放对象存储（SeaweedFS，S3 API）。
 - 配置：来自环境变量与 Nacos，不写死；密钥只放 `.env`，仓库只提交 `.env.example`。
 - 日志：结构化日志；不得打印密钥、个人信息、含敏感内容的完整提示词。
-- 模型调用：业务代码通过 `ModelClient` 抽象调用（`services/common-ai`，ADR-0014），不直接依赖某家模型 SDK 或 Spring AI 类型（P4 切换到 llm-gateway）；唯一例外是声明 Agent 工具用的 `@Tool`、`@ToolParam` 注解，工具调用走 `ModelClient.chatWithTools`（ADR-0008）。模型 Key 只用 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY`、`TRUSTSCF_OPENAI_API_KEY`（T207 裁判与 T306 Agent 对比用）、`TRUSTSCF_DEEPSEEK_API_KEY`（T306 Agent 对比用）环境变量。
+- 模型调用：业务代码通过 `ModelClient` 抽象调用（`services/common-ai`，ADR-0014），不直接依赖某家模型 SDK 或 Spring AI 类型（P4 切换到 llm-gateway）；唯一例外是声明 Agent 工具用的 `@Tool`、`@ToolParam` 注解，工具调用走 `ModelClient.chatWithTools`（ADR-0008）。模型 Key 只用 `TRUSTSCF_DASHSCOPE_API_KEY`、`TRUSTSCF_ANTHROPIC_API_KEY`、`TRUSTSCF_OPENAI_API_KEY`（T207 裁判与 T306 Agent 对比用）、`TRUSTSCF_DEEPSEEK_API_KEY`（T306 Agent 对比用）环境变量；llm-gateway 另可从 `TRUSTSCF_LLM_GATEWAY_KEY_DIRECTORY` 下的同名文件读取，用于不停机换 Key（ADR-0043）。
 
 ## 8. 禁止事项
 

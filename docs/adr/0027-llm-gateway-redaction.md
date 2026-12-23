@@ -1,6 +1,6 @@
 # ADR-0027 LLM 网关出网前脱敏与回答还原
 
-- 状态：已决定
+- 状态：已决定；覆盖范围、识别规则与规则版本由 [ADR-0044](0044-redaction-coverage.md) 更新
 - 日期：2026-12-11
 - 关联任务：[T405](../tasks/T405.md)
 - 依据：[Issue #72](https://github.com/yitingzhiqi/trustscf/issues/72)、[规划者答复](https://github.com/yitingzhiqi/trustscf/issues/72#issuecomment-7639110120)

@@ -2,6 +2,8 @@ package io.github.yitingzhiqi.trustscf.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
@@ -41,6 +43,8 @@ class GatewayEdgeTest {
     static final StubUpstream RECONCILE = new StubUpstream("reconcile");
     static final StubUpstream LEDGER = new StubUpstream("ledger");
     static final StubUpstream IOT = new StubUpstream("iot-ingest");
+    static final EventStreamUpstream KNOWLEDGE = new EventStreamUpstream();
+    static final StubUpstream LLM = new StubUpstream("llm-gateway");
     /** Nothing listens here: the route's upstream is down. */
     static final String DOWN_UPSTREAM = deadAddress();
 
@@ -61,6 +65,8 @@ class GatewayEdgeTest {
         registry.add("trustscf.gateway.routes.reconcile.uri", RECONCILE::uri);
         registry.add("trustscf.gateway.routes.ledger.uri", LEDGER::uri);
         registry.add("trustscf.gateway.routes.iot-ingest.uri", IOT::uri);
+        registry.add("trustscf.gateway.routes.knowledge.uri", KNOWLEDGE::uri);
+        registry.add("trustscf.gateway.routes.llm-gateway.uri", LLM::uri);
         registry.add("trustscf.gateway.routes.down.path", () -> "/api/down/**");
         registry.add("trustscf.gateway.routes.down.uri", () -> DOWN_UPSTREAM);
         registry.add("trustscf.gateway.routes.nohost.path", () -> "/api/nohost/**");
@@ -81,6 +87,8 @@ class GatewayEdgeTest {
         RECONCILE.close();
         LEDGER.close();
         IOT.close();
+        KNOWLEDGE.close();
+        LLM.close();
     }
 
     @LocalServerPort
@@ -119,6 +127,38 @@ class GatewayEdgeTest {
         assertThat(client.sendAs(token, "PUT", "/api/iot/devices/DEV-000000/public-key").statusCode()).isEqualTo(404);
         assertThat(client.getAs(token, "/api/iot/devices/DEV-000000/public-key").statusCode()).isEqualTo(404);
         assertThat(IOT.hits()).isEqualTo(before);
+    }
+
+    @Test
+    void eventStreamsArePassedOnEventByEvent() throws Exception {
+        // T622: the upstream sends its second event only once the caller has read the first one, so a gateway that
+        // collected the response would never get here.
+        try (var body = client.streamAs(TestTokens.valid("partner-a"), "/api/knowledge/answer/stream").body();
+                var lines = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
+            assertThat(lines.readLine()).isEqualTo("data: first");
+            KNOWLEDGE.sendSecond();
+            assertThat(lines.readLine()).isEmpty();
+            assertThat(lines.readLine()).isEqualTo("data: second");
+        }
+    }
+
+    @Test
+    void llmGatewayRouteOnlyForwardsReadsOfTheOperatorReports() throws Exception {
+        // T621: the admin page reads usage; the model endpoints spend money and must stay internal.
+        var token = TestTokens.valid("partner-a");
+        assertThat(client.getAs(token, "/api/llm-gateway/ops/usage?from=2026-12-01&to=2026-12-02").body())
+                .contains("\"service\":\"llm-gateway\"", "\"caller\":\"partner-a\"",
+                        "\"path\":\"/api/llm-gateway/ops/usage?from=2026-12-01&to=2026-12-02\"");
+        var before = LLM.hits();
+        assertThat(client.sendAs(token, "POST", "/api/llm-gateway/ops/usage").statusCode()).isEqualTo(404);
+        for (var path : List.of("/api/llm-gateway/v1/usage", "/api/llm-gateway/ops/../../../v1/usage",
+                "/api/llm-gateway/ops/%2e%2e/%2e%2e/%2e%2e/v1/usage")) {
+            assertThat(client.getAs(token, path).statusCode()).as(path).isGreaterThanOrEqualTo(400);
+        }
+        for (var path : List.of("/v1/usage", "/v1/chat/completions")) {
+            assertThat(client.getAs(token, path).statusCode()).as(path).isEqualTo(403);
+        }
+        assertThat(LLM.hits()).isEqualTo(before);
     }
 
     @Test
@@ -179,6 +219,21 @@ class GatewayEdgeTest {
                 "X-Caller-Id", "someone-else", "X-Request-Id", "req-123", "Cookie", "session=abc").body();
         assertThat(body).contains("\"caller\":\"partner-a\"", "\"authorization\":\"\"", "\"cookie\":\"\"",
                 "\"requestId\":\"req-123\"");
+    }
+
+    @Test
+    void everyTraceStartsHereAndTheAccessLogNamesIt(CapturedOutput output) throws Exception {
+        var clientTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
+        var body = client.getAs(TestTokens.valid("partner-a"), "/api/scf/x", "X-Request-Id", "req-trace",
+                // Sampled flag 00: a client must not be able to switch tracing off either.
+                "traceparent", "00-" + clientTrace + "-00f067aa0ba902b7-00", "baggage", "forged=1").body();
+        assertThat(body).contains("\"baggage\":\"\"").doesNotContain(clientTrace);
+        var parent = java.util.regex.Pattern.compile("\"traceparent\":\"00-([0-9a-f]{32})-[0-9a-f]{16}-01\"")
+                .matcher(body);
+        assertThat(parent.find()).as(body).isTrue();
+        org.awaitility.Awaitility.await().untilAsserted(() -> assertThat(output.getOut().lines()
+                .filter(line -> line.contains("req-trace") && line.contains("\"access\"")))
+                .singleElement().asString().contains(parent.group(1)));
     }
 
     @Test

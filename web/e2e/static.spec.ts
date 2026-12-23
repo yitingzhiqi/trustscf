@@ -99,7 +99,11 @@ test('the static demo replays the whole story without a backend', async ({ page 
   await page.goto('./#/knowledge')
   await page.getByTestId('example-1').click()
   await page.getByTestId('ask').click()
+  // The recorded answer is played back piece by piece, as the backend streams it (T622).
+  await expect(page.getByTestId('draft')).toBeVisible()
+  await shot(page, 'knowledge-draft')
   await expect(page.getByTestId('answer')).toBeVisible()
+  await expect(page.getByTestId('draft')).toHaveCount(0)
   await shot(page, 'knowledge-answer')
   await page.getByTestId('question').fill('随便问一个没录过的问题')
   await page.getByTestId('ask').click()
@@ -112,6 +116,50 @@ test('the static demo replays the whole story without a backend', async ({ page 
   }
   await shot(page, 'overview-done')
 
+  // The admin page (T621) runs on made-up data and says so.
+  await page.getByTestId('logout').click()
+  await page.locator('[data-persona="OPERATOR"]').click()
+  await expect(page.getByTestId('sample-data')).toBeVisible()
+  await expect(page.getByTestId('usage-table')).toContainText('qwen/qwen-plus')
+  await expect(page.getByTestId('cache-total')).toContainText('命中率')
+  await shot(page, 'admin-usage')
+  await page.getByRole('tab', { name: '失败消息' }).click()
+  const messages = page.getByTestId('messages-table')
+  await expect(messages.getByTestId('replay')).toHaveCount(4)
+  await shot(page, 'admin-messages')
+  await messages.getByRole('row').filter({ hasText: 'CHAIN_UNAVAILABLE' }).getByTestId('replay').click()
+  await expect(messages.getByTestId('replay')).toHaveCount(3)
+
   // Every answer came from the recording: the browser never asked a server for /api or /auth.
   expect(backendCalls).toEqual([])
+})
+
+test('the API reference shows every service without sending requests', async ({ page }) => {
+  test.skip(!STATIC, 'set TRUSTSCF_E2E_STATIC=1 to run against web/dist-static')
+  const origin = new URL(test.info().project.use.baseURL!).origin
+  const elsewhere: string[] = []
+  page.on('request', (request) => {
+    if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== origin) elsewhere.push(request.url())
+  })
+
+  await page.goto('./api-docs/')
+  const select = page.locator('.topbar select')
+  const services = await select.locator('option').allTextContents()
+  expect(services).toHaveLength(7)
+  for (const service of services) {
+    await select.selectOption({ label: service })
+    await expect(page.locator('.info .link')).toHaveText(`specs/${service}.json`)
+    await expect(page.locator('.opblock').first()).toBeVisible()
+    await expect(page.locator('.errors-wrapper')).toHaveCount(0)
+  }
+
+  await select.selectOption({ label: 'scf-core' })
+  await page.locator('#operations-Orders-placeOrder .opblock-summary-control').click()
+  const operation = page.locator('#operations-Orders-placeOrder')
+  await expect(operation).toContainText('Idempotency-Key')
+  await expect(operation.locator('.responses-table')).toContainText('409')
+  await expect(operation.getByRole('button', { name: 'Try it out' })).toHaveCount(0)
+  await page.screenshot({ path: `${SHOTS}/T613-api-docs.png` })
+  // Everything is served from the same site: no CDN, no validator badge.
+  expect(elsewhere).toEqual([])
 })

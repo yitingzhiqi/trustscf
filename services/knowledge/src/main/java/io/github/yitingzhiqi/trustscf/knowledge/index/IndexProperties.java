@@ -11,18 +11,26 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param env environment prefix of the index and collection names ({@code TRUSTSCF_ENV}), so that development
  *            and CI can share one Elasticsearch and one Milvus without touching each other's data
+ * @param dropGrace how long the stores of a dropped generation stay after the request (ADR-0041); must be longer than
+ *                  a search uses the stores, which the store read timeouts and the vector timeout bound
  */
 @ConfigurationProperties("trustscf.knowledge.index")
 public record IndexProperties(@DefaultValue("dev") String env, @DefaultValue Chunking chunking,
         @DefaultValue Embedding embedding, @DefaultValue Milvus milvus, @DefaultValue Elasticsearch elasticsearch,
-        @DefaultValue Dispatch dispatch) {
+        @DefaultValue Dispatch dispatch, @DefaultValue("2m") Duration dropGrace) {
 
-    /** Elasticsearch index of the chunks: {@code <env>-trustscf-kn-chunks}. */
+    /**
+     * Elasticsearch index of the first generation: {@code <env>-trustscf-kn-chunks}. Later generations append
+     * {@code -g<n>} (ADR-0041).
+     */
     public String keywordIndexName() {
         return env + "-trustscf-kn-chunks";
     }
 
-    /** Milvus collection of the chunk vectors: {@code <env>_trustscf_kn_chunks_<dimensions>}. */
+    /**
+     * Milvus collection of the first generation: {@code <env>_trustscf_kn_chunks_<dimensions>}. Later generations
+     * append {@code _g<n>} (ADR-0041).
+     */
     public String vectorCollectionName() {
         return env.replace('-', '_') + "_trustscf_kn_chunks_" + embedding.dimensions();
     }
@@ -38,8 +46,8 @@ public record IndexProperties(@DefaultValue("dev") String env, @DefaultValue Chu
     }
 
     /**
-     * @param dimensions vector size requested from the embedding model; part of the collection name, so changing
-     *                   it builds a new collection instead of mixing vector sizes
+     * @param dimensions vector size requested from the embedding model. Like the chunk settings, a new value
+     *                   takes effect with the next index rebuild; the running index keeps its own (ADR-0041)
      * @param sliceSize chunks embedded and written per step; the lease is renewed after each step
      */
     public record Embedding(@DefaultValue("1024") int dimensions, @DefaultValue("20") int sliceSize) {

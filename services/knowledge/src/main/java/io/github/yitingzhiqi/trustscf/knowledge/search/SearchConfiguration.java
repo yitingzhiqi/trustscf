@@ -1,21 +1,25 @@
 package io.github.yitingzhiqi.trustscf.knowledge.search;
 
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClient;
-import io.github.yitingzhiqi.trustscf.knowledge.index.ElasticsearchChunkStore;
-import io.github.yitingzhiqi.trustscf.knowledge.index.IndexProperties;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGeneration;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexRepository;
-import io.github.yitingzhiqi.trustscf.knowledge.index.MilvusChunkStore;
+import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStores;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
 class SearchConfiguration {
 
-    /** Searches the same collection and index the indexer writes, with the same vector size. */
+    /** Searches the stores of the active generation, with the vector size they were built with (ADR-0041). */
     @Bean
-    HybridSearchService hybridSearchService(MilvusChunkStore milvus, ElasticsearchChunkStore elasticsearch,
-            IndexRepository index, ModelClient model, SearchProperties search, IndexProperties indexProperties) {
-        return new HybridSearchService(milvus, elasticsearch, index::indexedVersions, model, search,
-                indexProperties.embedding().dimensions());
+    HybridSearchService hybridSearchService(IndexGenerations generations, IndexStores stores, IndexRepository index,
+            ModelClient model, SearchProperties search) {
+        return new HybridSearchService(() -> {
+            IndexGeneration active = generations.active();
+            IndexStores.Pair pair = stores.of(active);
+            return new HybridSearchService.SearchIndex(active.id(), pair.milvus(), pair.elasticsearch(),
+                    docIds -> index.indexedVersions(active.id(), docIds), active.spec().dimensions());
+        }, model, search);
     }
 }

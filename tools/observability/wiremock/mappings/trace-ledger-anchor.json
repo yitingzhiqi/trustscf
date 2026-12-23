@@ -1,0 +1,8 @@
+{
+  "request": {"method": "POST", "urlPath": "/ledger/api/ledger/anchors"},
+  "response": {
+    "status": 202,
+    "headers": {"Content-Type": "application/json"},
+    "jsonBody": {"duplicate": false}
+  }
+}

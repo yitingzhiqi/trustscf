@@ -31,6 +31,11 @@ groups:
         for: 1m
         annotations:
           summary: "{{ $labels.application }} {{ $labels.outbox }} backlog exceeds 300 seconds"
+      - alert: OutboxMessagesFailed
+        expr: trustscf_outbox_failed > 0
+        for: 1m
+        annotations:
+          summary: "{{ $labels.application }} {{ $labels.outbox }} has {{ $value }} {{ $labels.status }} messages; see docs/observability/failed-messages.md"
       - alert: KafkaConsumerLag
         expr: kafka_consumer_fetch_manager_records_lag_max{application="reconcile"} > 1000
         for: 2m
@@ -43,3 +48,23 @@ groups:
         for: 1m
         annotations:
           summary: "{{ $labels.application }} {{ $labels.pool }} exceeds 80% utilization"
+      - alert: LlmUsageDropped
+        expr: sum by (application, reason) (increase(llm_gateway_usage_dropped_total[5m])) > 0
+        for: 0s
+        annotations:
+          summary: "{{ $labels.application }} lost usage records ({{ $labels.reason }})"
+      - alert: LlmUsageSpoolBacklog
+        expr: sum by (application) (llm_gateway_usage_spool_rows) > 0
+        for: 2m
+        annotations:
+          summary: "{{ $labels.application }} cannot write usage records to MySQL"
+      - alert: AgentAuditProblem
+        expr: max by (application, problem) (trustscf_agent_audit_problem_runs) > 0
+        for: 0s
+        annotations:
+          summary: "{{ $labels.application }} has {{ $value }} {{ $labels.problem }} agent audit records; see docs/observability/agent-audit.md"
+      - alert: AgentAuditSweepStale
+        expr: max by (application) (trustscf_agent_audit_age_seconds) > 10800
+        for: 1m
+        annotations:
+          summary: "{{ $labels.application }} has not completed an agent audit sweep for 3 hours"

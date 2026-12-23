@@ -9,6 +9,13 @@ spring:
       # Let the proxy enforce one body limit and JSON error shape for every request.
       enabled: false
   # SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD configure the billing database.
+  datasource:
+    hikari:
+      # A dead MySQL must fail quickly, so that usage rows move to the spool and retries can start.
+      connection-timeout: 5000
+      data-source-properties:
+        connectTimeout: 5000
+        socketTimeout: 30000
   flyway:
     locations: classpath:db/migration
 
@@ -32,6 +39,8 @@ trustscf:
     read-timeout: ${TRUSTSCF_LLM_GATEWAY_READ_TIMEOUT:120s}
     max-request-body: ${TRUSTSCF_LLM_GATEWAY_MAX_REQUEST_BODY:2MB}
     max-response-body: ${TRUSTSCF_LLM_GATEWAY_MAX_RESPONSE_BODY:16MB}
+    # Optional: files named like the *_API_KEY variables below, re-read on every upstream attempt (ADR-0043).
+    key-directory: ${TRUSTSCF_LLM_GATEWAY_KEY_DIRECTORY:}
     routes-enabled: ${TRUSTSCF_LLM_GATEWAY_ROUTES_ENABLED:true}
     routes:
       - model: qwen/*
@@ -56,10 +65,13 @@ trustscf:
       max-entry-size: ${TRUSTSCF_LLM_GATEWAY_CACHE_MAX_ENTRY_SIZE:1MB}
     redaction:
       enabled: ${TRUSTSCF_LLM_GATEWAY_REDACTION_ENABLED:true}
-      types: ${TRUSTSCF_LLM_GATEWAY_REDACTION_TYPES:PHONE,ID_CARD,BANK_CARD,EMAIL}
+      types: ${TRUSTSCF_LLM_GATEWAY_REDACTION_TYPES:PHONE,ID_CARD,CREDIT_CODE,BANK_CARD,EMAIL}
     billing:
       enabled: ${TRUSTSCF_LLM_GATEWAY_BILLING_ENABLED:true}
       queue-capacity: ${TRUSTSCF_LLM_GATEWAY_BILLING_QUEUE_CAPACITY:10000}
+      spool:
+        directory: ${TRUSTSCF_LLM_GATEWAY_BILLING_SPOOL_DIRECTORY:}
+        max-size: ${TRUSTSCF_LLM_GATEWAY_BILLING_SPOOL_MAX_SIZE:32MB}
       admin-callers: ${TRUSTSCF_LLM_GATEWAY_BILLING_ADMIN_CALLERS:}
       prices:
         # Alibaba Cloud Model Studio, mainland China, standard online rates (checked 2026-12-11).

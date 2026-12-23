@@ -37,6 +37,10 @@ trustscf:
         FUNDER:
           caller-id: FUNDER-0001
           roles: [FUNDER]
+        # Handles failed messages and reads usage reports on the admin page (T621, ADR-0045).
+        OPERATOR:
+          caller-id: OPERATOR-0001
+          roles: [OPERATOR]
     rate-limit:
       replenish-rate: ${GATEWAY_RATE_LIMIT_PER_SECOND:20}
       burst-capacity: ${GATEWAY_RATE_LIMIT_BURST:40}
@@ -66,6 +70,12 @@ trustscf:
       risk-agent:
         path: /api/risk-agent/**
         uri: ${RISK_AGENT_URI:http://risk-agent:8080}
+      # Usage reports for the admin page (T621, ADR-0045); llm-gateway checks the OPERATOR role itself. The model
+      # endpoints (/v1/**) stay internal: nothing outside may spend vendor tokens.
+      llm-gateway:
+        path: /api/llm-gateway/ops/**
+        uri: ${LLM_GATEWAY_URI:http://llm-gateway:8080}
+        methods: [GET]
 
 management:
   # Same conventions as common-web (ADR-005), which this reactive service cannot use directly.
@@ -80,6 +90,10 @@ management:
       probes:
         enabled: true
         add-additional-paths: true
+  observations:
+    enable:
+      # One span per security filter chain step would bury the route in every trace (T614).
+      spring.security: false
   health:
     # The rate limiter fails open when Redis is down (ADR-010), so Redis must not take the only
     # public entry point out of rotation. Redis is monitored on its own.

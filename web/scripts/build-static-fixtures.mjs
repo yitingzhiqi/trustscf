@@ -30,12 +30,25 @@ const ADVANCING = [/^\/api\/scf\//, /^\/api\/risk-agent\/financing-reviews$/, /^
 const advancing = (e) => Boolean(e.marker)
   || (e.method !== 'GET' && ADVANCING.some((p) => p.test(e.path.split('?')[0])))
 
+/**
+ * The page asks for answers as an event stream (T622). What is kept is the finished answer, as the endpoint without
+ * streaming returns it; src/static/replay.ts cuts it into pieces again. Null when the stream broke off.
+ */
+function finishedAnswer(line) {
+  if (line.path !== '/api/knowledge/answer/stream') return line
+  const path = '/api/knowledge/answer'
+  if (!(line.contentType ?? '').startsWith('text/event-stream')) return { ...line, path }
+  const result = /^event: ?result\r?\ndata: ?(.*)$/m.exec(line.body)
+  return result ? { ...line, path, contentType: 'application/json', body: result[1] } : null
+}
+
 const JWT = /eyJ[\w-]+\.[\w-]+\.[\w-]+/g
 const exchanges = []
 const seen = new Set()
 let segment = 0
-for (const line of lines) {
-  if (line.path?.startsWith('/auth/')) continue
+for (const recorded of lines) {
+  const line = finishedAnswer(recorded)
+  if (!line || line.path?.startsWith('/auth/')) continue
   if (line.marker) {
     exchanges.push({ seq: line.seq, persona: null, method: 'MARK', path: '', requestBody: null, status: 200,
       contentType: null, body: '', at: line.at, marker: line.marker })

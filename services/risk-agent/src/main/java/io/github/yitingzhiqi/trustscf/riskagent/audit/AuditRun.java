@@ -63,6 +63,13 @@ public record AuditRun(String runId, Kind kind, String requestedBy, String quest
 
         private static final int ARGUMENT_LIMIT = 4000;
 
+        /** Digests the stored arguments again; only a text cut at the limit has to rely on the stored digest. */
+        Step withRecomputedArguments() {
+            boolean tailLost = argumentsTruncated && arguments.codePointCount(0, arguments.length()) == ARGUMENT_LIMIT;
+            return tailLost ? this : new Step(seq, turn, callId, tool, arguments, argumentsTruncated,
+                    Digests.sha256(arguments), failed, resultSha256, resultChars, latencyMs, injectionSignals);
+        }
+
         private static Step from(int seq, ToolStep step) {
             String full = step.arguments();
             boolean truncated = full.codePointCount(0, full.length()) > ARGUMENT_LIMIT;

@@ -47,6 +47,13 @@ public final class FakeModelClient implements ModelClient {
         this.rerankFailureWhen = when;
     }
 
+    private volatile java.util.concurrent.CountDownLatch embedGate;
+
+    /** Makes embedding calls wait until the latch opens; {@code null} lets them through again. */
+    public void holdEmbeddings(java.util.concurrent.CountDownLatch gate) {
+        this.embedGate = gate;
+    }
+
     public int rerankCalls() {
         return rerankCalls.get();
     }
@@ -100,6 +107,31 @@ public final class FakeModelClient implements ModelClient {
         return new ChatResult(answer, ModelProvider.QWEN, "fake-chat", "stop", TokenUsage.NONE, Duration.ZERO);
     }
 
+    private volatile java.util.concurrent.CountDownLatch streamGate;
+
+    /** Makes a streamed answer wait after its text, before the call ends, until the latch opens. */
+    public void holdStream(java.util.concurrent.CountDownLatch gate) {
+        this.streamGate = gate;
+    }
+
+    /** The same answer as {@link #chat}, a few characters at a time. */
+    @Override
+    public ChatResult chatStream(ChatRequest request, java.util.function.Consumer<String> onText) {
+        ChatResult result = chat(request);
+        for (int i = 0; i < result.text().length(); i += 4) {
+            onText.accept(result.text().substring(i, Math.min(i + 4, result.text().length())));
+        }
+        java.util.concurrent.CountDownLatch gate = streamGate;
+        try {
+            if (gate != null && !gate.await(20, java.util.concurrent.TimeUnit.SECONDS)) {
+                throw new IllegalStateException("the test never opened the stream gate");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return result;
+    }
+
     private static final java.util.regex.Pattern QUESTION =
             java.util.regex.Pattern.compile("<问题>\\n(.*?)\\n</问题>", java.util.regex.Pattern.DOTALL);
     private static final java.util.regex.Pattern PASSAGE = java.util.regex.Pattern.compile(
@@ -115,6 +147,16 @@ public final class FakeModelClient implements ModelClient {
             throw new ModelClientException(kind, ModelProvider.QWEN, 0, "simulated", null);
         }
         embedCalls.incrementAndGet();
+        java.util.concurrent.CountDownLatch gate = embedGate;
+        if (gate != null) {
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ModelClientException(ModelClientException.Kind.UNAVAILABLE, ModelProvider.QWEN, 0,
+                        "interrupted", e);
+            }
+        }
         embeddedTexts.addAndGet(request.texts().size());
         int dims = request.dimensions() == null ? 1024 : request.dimensions();
         List<float[]> vectors = new ArrayList<>();

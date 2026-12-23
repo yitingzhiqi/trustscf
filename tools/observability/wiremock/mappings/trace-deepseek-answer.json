@@ -1,0 +1,27 @@
+{
+  "priority": 4,
+  "request": {
+    "method": "POST",
+    "urlPath": "/deepseek/chat/completions",
+    "bodyPatterns": [{"matchesJsonPath": "$.messages[?(@.role == 'tool')]"}]
+  },
+  "response": {
+    "status": 200,
+    "fixedDelayMilliseconds": 400,
+    "headers": {"Content-Type": "application/json"},
+    "jsonBody": {
+      "id": "trace-answer",
+      "object": "chat.completion",
+      "created": 1766361600,
+      "model": "obs-model",
+      "choices": [
+        {
+          "index": 0,
+          "message": {"role": "assistant", "content": "synthetic advice"},
+          "finish_reason": "stop"
+        }
+      ],
+      "usage": {"prompt_tokens": 120, "completion_tokens": 10, "total_tokens": 130}
+    }
+  }
+}
