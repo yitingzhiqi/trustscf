@@ -17,7 +17,7 @@ public final class ReviewEvaluation {
         return service.runFinancingReview(question, instructions, caller, provider).result();
     }
 
-    public static RiskAdvice parse(ToolChatResult trace) {
-        return AdviceParser.parse(trace);
+    public static RiskAdvice parse(ToolChatResult trace, long receivableId, long financingId) {
+        return AdviceParser.parse(trace, receivableId, financingId);
     }
 }

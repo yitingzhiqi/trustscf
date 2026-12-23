@@ -6,7 +6,9 @@ import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice.Downgrade;
 import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice.Evidence;
 import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice.Recommendation;
 import io.github.yitingzhiqi.trustscf.riskagent.review.RiskAdvice.RiskLevel;
+import io.github.yitingzhiqi.trustscf.riskagent.tool.LimitTools;
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -14,6 +16,7 @@ import java.util.Set;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -31,8 +34,13 @@ import tools.jackson.databind.json.JsonMapper;
  *       {@code MANUAL_REVIEW / UNVERIFIED_EVIDENCE}: a person must not be nudged by facts the model made up.</li>
  * </ul>
  *
- * Numbers compare by value ({@code 98000} cites {@code 98000.00}). The check proves that the value came out of that tool, not that it came out of that exact field; it is a
- * cheap guard against invented facts, not a proof of correct reasoning.
+ * Numbers compare by value ({@code 98000} cites {@code 98000.00}). Quoted text compares with the decoded result,
+ * ignoring only how it is laid out: white space, line breaks, Markdown emphasis, {@code [n]} marks and quotation mark
+ * style; an ellipsis may leave words out within one passage (T612). Changed wording still fails. The check proves
+ * that the value came out of that tool, not that it came out of that exact field; it is a cheap guard against
+ * invented facts, not a proof of correct reasoning.
+ *
+ * <p>Last, {@link HardLimits} overrule the model, and only towards more caution.
  */
 final class AdviceParser {
 
@@ -48,7 +56,44 @@ final class AdviceParser {
     private static final Pattern NUMBER_IN_TEXT =
             Pattern.compile("(?<![A-Za-z0-9_.-])-?[0-9]{1,30}(\\.[0-9]{1,30})?(?![A-Za-z0-9_.-])");
 
+    private static final Pattern ELLIPSIS = Pattern.compile("…+|\\.{3,}");
+    private static final Pattern LAYOUT = Pattern.compile("\\s+|\\*\\*|\\[[0-9]{1,2}]|[\"'“”‘’「」]");
+    private static final Pattern CITATION_MARK = Pattern.compile("\\[[0-9]{1,2}]");
+    /** Shorter fragments around an ellipsis could be found in almost any text. */
+    private static final int MIN_QUOTED_PART = 6;
+
     private AdviceParser() {
+    }
+
+    /** The checked advice on one financing: the model's answer first, then the limits code can decide alone. */
+    static RiskAdvice parse(ToolChatResult run, long receivableId, long financingId) {
+        RiskAdvice advice = parse(run);
+        if (advice.summary() == null) {
+            return advice; // no readable advice: a person looks at the facts anyway
+        }
+        List<HardLimits.Breach> breaches = HardLimits.breaches(run.steps(), Long.toString(receivableId),
+                Long.toString(financingId));
+        if (advice.recommendation() != Recommendation.APPROVE) {
+            breaches = breaches.stream().filter(b -> b.outcome() == Recommendation.REJECT).toList();
+        }
+        if (breaches.isEmpty() || advice.recommendation() == Recommendation.REJECT) {
+            return advice;
+        }
+        List<String> reasons = new ArrayList<>();
+        List<Evidence> evidence = new ArrayList<>();
+        breaches.forEach(b -> {
+            reasons.add("系统规则：" + b.reason());
+            evidence.addAll(b.evidence());
+        });
+        String summary = String.join("；", reasons) + "。以下是模型的原结论：" + advice.summary();
+        reasons.addAll(advice.reasons());
+        // Unverified citations still need a person: the breach is shown to them, but the advice stays downgraded.
+        boolean reject = breaches.stream().anyMatch(b -> b.outcome() == Recommendation.REJECT)
+                && advice.evidence().stream().allMatch(Evidence::verified);
+        evidence.addAll(advice.evidence());
+        return new RiskAdvice(reject ? Recommendation.REJECT : Recommendation.MANUAL_REVIEW,
+                reject ? RiskLevel.HIGH : RiskLevel.MEDIUM, summary, reasons, evidence,
+                reject ? null : advice.downgrade());
     }
 
     static RiskAdvice parse(ToolChatResult run) {
@@ -153,12 +198,73 @@ final class AdviceParser {
             if (step.failed() || !step.tool().equals(tool) || !propertyNames(step.result()).contains(key)) {
                 continue;
             }
+            if (tool.equals(LimitTools.NAME) && !comparesReportedNumbers(steps, step)) {
+                continue;
+            }
             String result = step.result();
-            if (number != null ? containsNumber(result, number) : containsToken(result, value)) {
+            if (number != null ? containsNumber(result, number) : containsText(result, value)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether every number the model gave the comparison tool was returned by another tool of this run. Otherwise
+     * an invented number would come back as a tool result and count as a fact.
+     */
+    private static boolean comparesReportedNumbers(List<ToolStep> steps, ToolStep comparison) {
+        JsonNode result = ToolResults.data(comparison.result());
+        for (String name : List.of("value", "limit", "percentOf")) {
+            BigDecimal number = ToolResults.decimal(result.path(name));
+            if (number != null && steps.stream().noneMatch(s -> !s.failed() && !s.tool().equals(LimitTools.NAME)
+                    && reports(s, number))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether a tool result holds this number as data. For policies only their text counts: a small limit such as 3
+     * would otherwise be "found" in a citation's number or version.
+     */
+    static boolean reports(ToolStep step, BigDecimal number) {
+        if (!step.tool().equals("askPolicy")) {
+            return containsNumber(step.result(), number);
+        }
+        return ToolResults.strings(ToolResults.data(step.result())).stream()
+                .anyMatch(text -> containsNumber(CITATION_MARK.matcher(text).replaceAll(""), number));
+    }
+
+    /** Whether the result holds this text as written, or in one string value once both are laid out alike. */
+    private static boolean containsText(String result, String value) {
+        if (containsToken(result, value)) {
+            return true;
+        }
+        List<String> parts = Stream.of(ELLIPSIS.split(value)).map(AdviceParser::plain).filter(p -> !p.isEmpty())
+                .toList();
+        if (parts.isEmpty() || parts.size() > 1 && parts.stream().anyMatch(p -> p.length() < MIN_QUOTED_PART)) {
+            return false;
+        }
+        return ToolResults.strings(ToolResults.data(result)).stream().map(AdviceParser::plain)
+                .anyMatch(text -> containsInOrder(text, parts));
+    }
+
+    private static boolean containsInOrder(String text, List<String> parts) {
+        String rest = text;
+        for (String part : parts) {
+            if (!containsToken(rest, part)) {
+                return false;
+            }
+            rest = rest.substring(rest.indexOf(part) + part.length());
+        }
+        return true;
+    }
+
+    /** The words alone: compatibility forms unified (full-width digits, ％), layout and quotation marks dropped. */
+    private static String plain(String text) {
+        return LAYOUT.matcher(Normalizer.normalize(text, Normalizer.Form.NFKC)).replaceAll("");
     }
 
     /** Every property name anywhere in a JSON result; empty when the result is not JSON. */

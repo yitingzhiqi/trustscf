@@ -287,7 +287,7 @@ REVISE=0
 info "$(jq '.documents | length' "$WORK/docs/manifest.json") documents imported"
 
 # ---------------------------------------------------------------------------------------------- business
-say "5. Services: scf-core, reconcile, risk-agent (Qwen, nine read-only tools)"
+say "5. Services: scf-core, reconcile, risk-agent (Qwen, ten read-only tools)"
 # shellcheck disable=SC2046
 SCF_EXTRA=()
 # Only the web demo confirms payouts (the operator step of its financing page); demo-p3 leaves it disabled.

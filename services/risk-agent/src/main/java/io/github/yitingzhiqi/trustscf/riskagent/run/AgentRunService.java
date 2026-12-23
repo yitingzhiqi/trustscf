@@ -5,8 +5,10 @@ import io.github.yitingzhiqi.trustscf.common.ai.ChatRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClient;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
+import io.github.yitingzhiqi.trustscf.common.ai.TokenUsage;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolChatRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.ToolChatResult;
+import io.github.yitingzhiqi.trustscf.common.ai.ToolStep;
 import io.github.yitingzhiqi.trustscf.common.core.error.BusinessException;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentErrorCode;
 import io.github.yitingzhiqi.trustscf.riskagent.RiskAgentProperties;
@@ -16,6 +18,7 @@ import io.github.yitingzhiqi.trustscf.riskagent.tool.ToolRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -44,6 +47,15 @@ public class AgentRunService {
             5. 评估一笔融资时，通常依次查：应收与融资 → 订单（得到批次号）→ 批次温度与存证核验 → 对账差异 → 相关制度；
                与问题无关的工具不必调用，能一次发出的查询就一起发出。
             """;
+
+    /** Sent once when an answer claims data the run never got (T612); fixed text, nothing from the answer. */
+    static final String CORRECTION = """
+            你上一条回答引用了本次没有成功查询到的数据，不能采用。请先调用工具查询，再只依据工具返回的内容重新回答；
+            查不到就直接说查不到，不要写出任何没有查到的金额、状态或日期。""";
+
+    /** What the caller gets when the second answer is no better. */
+    static final String WITHHELD = "本次没有给出回答：模型的回答引用了没有成功查询到的数据，已被系统拦截。"
+            + "请换个问法重试，或直接在业务页面查询。";
 
     private static final Logger log = LoggerFactory.getLogger(AgentRunService.class);
 
@@ -123,6 +135,9 @@ public class AgentRunService {
             ToolChatResult result;
             try {
                 result = model.chatWithTools(new ToolChatRequest(chat, tools.tools(), properties.maxTurns()));
+                if (run.kind() == AuditRun.Kind.QUESTION) {
+                    result = grounded(run, chat, result);
+                }
             } catch (ModelClientException e) {
                 boolean recorded = audit.fail(run, e.kind().name(), now());
                 log.warn("risk agent run failed runId={} attempt={} recorded={} kind={} summarySha256={} anchorStatus={}",
@@ -141,6 +156,55 @@ public class AgentRunService {
         } finally {
             MDC.remove(MDC_KEY);
         }
+    }
+
+    /**
+     * A question's answer goes straight to a person, without the citation check of a financing review. If it claims
+     * data the run never got, the model gets one chance to look it up; after that the answer is withheld.
+     */
+    private ToolChatResult grounded(AuditRun run, ChatRequest chat, ToolChatResult first) {
+        List<String> claims = unsupported(chat, first);
+        if (claims.isEmpty()) {
+            return first;
+        }
+        log.warn("risk agent answer not grounded runId={} attempt=1 claims={} answerSha256={}", run.runId(), claims,
+                Digests.sha256(first.text()));
+        ChatRequest corrected = new ChatRequest(chat.provider(), chat.system(), List.of(chat.messages().getFirst(),
+                ChatMessage.assistant(first.text()), ChatMessage.user(CORRECTION)), chat.maxTokens(),
+                chat.temperature(), chat.seed());
+        ToolChatResult second = model.chatWithTools(new ToolChatRequest(corrected, tools.tools(),
+                properties.maxTurns()));
+        ToolChatResult both = join(first, second);
+        claims = unsupported(chat, both);
+        if (claims.isEmpty()) {
+            return both;
+        }
+        log.warn("risk agent answer withheld runId={} claims={} answerSha256={}", run.runId(), claims,
+                Digests.sha256(second.text()));
+        return withText(both, WITHHELD);
+    }
+
+    private List<String> unsupported(ChatRequest chat, ToolChatResult result) {
+        List<String> given = new ArrayList<>(List.of(chat.system(), chat.messages().getFirst().text()));
+        tools.offered().forEach(tool -> given.add(tool.description()));
+        return AnswerGrounding.unsupported(result.text(), result.steps(), tools.tools().names(), given);
+    }
+
+    /** Both attempts as one run, so the audit trail shows every tool call and all tokens. */
+    private static ToolChatResult join(ToolChatResult first, ToolChatResult second) {
+        List<ToolStep> steps = new ArrayList<>(first.steps());
+        second.steps().forEach(s -> steps.add(new ToolStep(first.modelTurns() + s.turn(), s.callId(), s.tool(),
+                s.arguments(), s.result(), s.failed(), s.latency())));
+        return new ToolChatResult(second.text(), second.outcome(), second.provider(), second.model(),
+                second.finishReason(), first.modelTurns() + second.modelTurns(), steps,
+                new TokenUsage(first.usage().inputTokens() + second.usage().inputTokens(),
+                        first.usage().outputTokens() + second.usage().outputTokens()),
+                first.latency().plus(second.latency()));
+    }
+
+    private static ToolChatResult withText(ToolChatResult r, String text) {
+        return new ToolChatResult(text, r.outcome(), r.provider(), r.model(), r.finishReason(), r.modelTurns(),
+                r.steps(), r.usage(), r.latency());
     }
 
     private Instant leaseFrom(Instant started) {
