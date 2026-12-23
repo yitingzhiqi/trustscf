@@ -29,7 +29,7 @@ interface UsageMapper extends UsageStore {
     @Select("""
             <script>
             SELECT usage_date, caller_id, served_provider, served_model, currency,
-                   COUNT(*), SUM(cache = 'hit'), SUM(status NOT BETWEEN 200 AND 299),
+                   COUNT(*), SUM(cache IN ('hit', 'semantic_hit')), SUM(status NOT BETWEEN 200 AND 299),
                    COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(total_tokens), 0),
                    SUM(cost), SUM(saved_cost), SUM(price_missing), SUM(usage_missing)
             FROM llm_usage_record
@@ -45,11 +45,11 @@ interface UsageMapper extends UsageStore {
     @Override
     @Select("""
             SELECT caller_id, endpoint, requested_provider, requested_model, COUNT(*),
-                   SUM(cache = 'hit'), SUM(cache IN ('miss', 'too_large')), SUM(cache = 'skip'),
+                   SUM(cache IN ('hit', 'semantic_hit')), SUM(cache = 'semantic_hit'), SUM(cache IN ('miss', 'too_large')), SUM(cache = 'skip'),
                    SUM(cache = 'bypass'), SUM(cache = 'unavailable'), SUM(cache = 'disabled'),
-                   COALESCE(SUM(CASE WHEN cache = 'hit' THEN total_tokens END), 0)
+                   COALESCE(SUM(CASE WHEN cache IN ('hit', 'semantic_hit') THEN total_tokens END), 0)
             FROM llm_usage_record
-            WHERE usage_date BETWEEN #{from} AND #{to}
+            WHERE usage_date BETWEEN #{from} AND #{to} AND cache <> 'semantic_check'
             GROUP BY caller_id, endpoint, requested_provider, requested_model
             ORDER BY caller_id, endpoint, requested_provider, requested_model
             """)

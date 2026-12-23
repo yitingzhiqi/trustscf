@@ -56,10 +56,20 @@ final class ResponseCaches {
         }
     }
 
+    /** The entry of a key found by other means; Redis failures are the caller's to handle. */
+    ResponseCache.Entry load(String key) {
+        return cache.lookup(key);
+    }
+
+    /** Answers of a stand-in are not kept, or they would outlast the outage. */
+    static boolean cacheable(Lookup lookup, ProxyService.Result result) {
+        return lookup.key() != null && result.outcome().reply().status() / 100 == 2 && result.attempts() == 1
+                && result.fallbackReasons().isEmpty();
+    }
+
     String store(String endpoint, Lookup lookup, ProxyService.Result result) {
         var reply = result.outcome().reply();
-        if (lookup.key() == null || reply.status() / 100 != 2 || result.attempts() != 1
-                || !result.fallbackReasons().isEmpty()) {
+        if (!cacheable(lookup, result)) {
             return lookup.status();
         }
         if (reply.body().length > settings.maxEntrySize().toBytes()) {

@@ -276,7 +276,7 @@ set `X-Gateway-Served-Model` from the entry and report `X-Gateway-Attempts: 0`. 
 counts towards the request rate limit and charges zero tokens. The request INFO log
 still includes token usage available in the stored response.
 
-`X-Gateway-Cache` and the INFO field `cache` report `hit`, `miss`, `skip`, `bypass`,
+`X-Gateway-Cache` and the INFO field `cache` report `hit`, `semantic_hit`, `miss`, `skip`, `bypass`,
 `disabled` or `unavailable`. Responses carry this header once cache handling
 begins, including upstream errors reported by the gateway (502, 503 or 504).
 Validation failures (400, 401 or 413) and rate-limit rejections (429) omit it.
@@ -296,6 +296,43 @@ while the current request still reports `unavailable`.
 Both TTLs must be positive. The entry size limit must be positive and at most
 `max-response-body`. The cache uses the existing Redis timeout and can be disabled
 independently of caller rate limiting.
+
+### Same question in other words
+
+Off by default ([ADR-0049](../../docs/adr/0049-semantic-cache.md)). For the callers in
+`TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_CALLERS`, a cacheable chat request that misses the exact
+cache may reuse the answer to an earlier question that asks the same thing:
+
+1. Everything except the question must be identical: model, parameters and all messages. The
+   question is what stands in `<问题>…</问题>` at the end of the last user message, or that whole
+   message without such a tag.
+2. The embedding model finds the closest earlier question in that context, at least
+   `MIN_SIMILARITY` alike (cosine) and with the same numbers, codes and Latin words.
+3. The judge model must answer that both ask exactly the same. Anything else is a miss.
+
+A hit reports `X-Gateway-Cache: semantic_hit`. The first question in a context adds no latency;
+later ones wait for one embedding and at most one judge call, each limited by `TIMEOUT`. Failures
+are misses. Both calls are billed to the caller as rows with `cache = semantic_check` and count
+towards its token quota. Requests with tools, redacted identifiers, a non-text question or one longer than
+`MAX_QUESTION_LENGTH` do not take part.
+
+Turn it on for callers whose prompt is fixed, such as an FAQ. Retrieval that orders passages by the
+question, as `knowledge` does, almost never repeats a context. Questions of listed callers are
+stored in Redis as plain text for the chat TTL, and are sent to both models.
+
+| Environment variable (`TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_…`) | Default |
+|---|---|
+| `CALLERS` | Empty: off |
+| `EMBEDDING_MODEL` (Qwen or OpenAI) | `qwen/text-embedding-v4` |
+| `JUDGE_MODEL` (Qwen or DeepSeek) | `deepseek/deepseek-flash` |
+| `MIN_SIMILARITY` | `0.8` |
+| `TIMEOUT` | `2s` |
+| `MAX_ENTRIES` per context | `200` |
+| `MAX_QUESTION_LENGTH` | `300` |
+| `QUESTION_TAG` | `问题` |
+
+Needs Redis 8 or later (vector sets). The log line `event=semantic_cache` gives `result` (`hit`,
+`different`, `no_candidate`, `new_context` or `unavailable`) and `similarity`, never the questions.
 
 ## 脱敏
 

@@ -67,6 +67,16 @@ trustscf:
       chat-ttl: ${TRUSTSCF_LLM_GATEWAY_CACHE_CHAT_TTL:24h}
       embedding-ttl: ${TRUSTSCF_LLM_GATEWAY_CACHE_EMBEDDING_TTL:7d}
       max-entry-size: ${TRUSTSCF_LLM_GATEWAY_CACHE_MAX_ENTRY_SIZE:1MB}
+      # Answers for the same question in other words, only for the callers named here; empty turns it off (ADR-0049).
+      semantic:
+        callers: ${TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_CALLERS:}
+        embedding-model: ${TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_EMBEDDING_MODEL:qwen/text-embedding-v4}
+        judge-model: ${TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_JUDGE_MODEL:deepseek/deepseek-flash}
+        min-similarity: ${TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_MIN_SIMILARITY:0.8}
+        timeout: ${TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_TIMEOUT:2s}
+        max-entries: ${TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_MAX_ENTRIES:200}
+        max-question-length: ${TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_MAX_QUESTION_LENGTH:300}
+        question-tag: ${TRUSTSCF_LLM_GATEWAY_CACHE_SEMANTIC_QUESTION_TAG:问题}
     redaction:
       enabled: ${TRUSTSCF_LLM_GATEWAY_REDACTION_ENABLED:true}
       types: ${TRUSTSCF_LLM_GATEWAY_REDACTION_TYPES:PHONE,ID_CARD,CREDIT_CODE,BANK_CARD,EMAIL}

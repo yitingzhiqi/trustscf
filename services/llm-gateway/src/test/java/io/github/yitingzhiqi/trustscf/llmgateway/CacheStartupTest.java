@@ -44,8 +44,31 @@ class CacheStartupTest {
         });
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "semantic.callers=bad id,semantic.callers",
+        "semantic.judge-model=openai/gpt,semantic.judge-model",
+        "semantic.min-similarity=0,semantic.min-similarity"
+    })
+    void invalidSemanticConfigurationFailsStartupWithPropertyPath(String property, String path) {
+        runner.withPropertyValues(PREFIX + "enabled=false", PREFIX + property).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(IllegalArgumentException.class)
+                    .hasStackTraceContaining(PREFIX + path);
+        });
+    }
+
+    @Test
+    void semanticCacheIsOffUntilACallerIsNamed() {
+        runner.withPropertyValues(PREFIX + "enabled=false").run(context ->
+                assertThat(context.getBean(SemanticSettings.class).callers()).isEmpty());
+        runner.withPropertyValues(PREFIX + "enabled=false", PREFIX + "semantic.callers=knowledge, risk-agent")
+                .run(context -> assertThat(context.getBean(SemanticSettings.class).callers())
+                        .containsExactlyInAnyOrder("knowledge", "risk-agent"));
+    }
+
     @Configuration(proxyBeanMethods = false)
-    @EnableConfigurationProperties({CacheSettings.class, GatewayProperties.class})
+    @EnableConfigurationProperties({CacheSettings.class, SemanticSettings.class, GatewayProperties.class})
     @Import({ResponseCaches.Wiring.class, RedisResponseCache.class})
     static class GatewayConfiguration {
     }

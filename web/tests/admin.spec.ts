@@ -17,7 +17,7 @@ const usageItem = (overrides: Partial<UsageItem> = {}): UsageItem => ({
   savedCost: '0.00380000', priceMissingRequests: 0, usageMissingRequests: 0, ...overrides,
 })
 const cacheItem = (overrides: Partial<CacheItem> = {}): CacheItem => ({
-  callerId: 'knowledge', endpoint: 'chat', provider: 'qwen', model: 'qwen-plus', requests: 12, hits: 3, misses: 6,
+  callerId: 'knowledge', endpoint: 'chat', provider: 'qwen', model: 'qwen-plus', requests: 12, hits: 3, semanticHits: 1, misses: 6,
   skipped: 2, bypassed: 1, unavailable: 0, disabled: 0, savedTokens: 3225, ...overrides,
 })
 const ledgerMessage = (messageId: number, overrides = {}) => ({
@@ -82,7 +82,7 @@ describe('admin helpers', () => {
   it('counts only looked-up requests in the hit rate', () => {
     expect(hitRate(cacheItem())).toBeCloseTo(1 / 3)
     expect(percent(hitRate(cacheItem({ hits: 0, misses: 0 })))).toBe('—')
-    expect(sumCache([cacheItem(), cacheItem({ hits: 1 })])).toMatchObject({ hits: 4, misses: 12, savedTokens: 6450 })
+    expect(sumCache([cacheItem(), cacheItem({ hits: 1 })])).toMatchObject({ hits: 4, semanticHits: 2, misses: 12, savedTokens: 6450 })
   })
 
   it('uses UTC days, both ends included', () => {

@@ -115,8 +115,8 @@ function cacheReport(from: string, to: string, today: number): CacheReport {
     const [provider, model] = split(s.requested)
     const key = [s.callerId, s.endpoint, s.requested].join(' ')
     const item = items.get(key) ?? {
-      callerId: s.callerId, endpoint: s.endpoint, provider, model, requests: 0, hits: 0, misses: 0, skipped: 0,
-      bypassed: 0, unavailable: 0, disabled: 0, savedTokens: 0,
+      callerId: s.callerId, endpoint: s.endpoint, provider, model, requests: 0, hits: 0, semanticHits: 0, misses: 0,
+      skipped: 0, bypassed: 0, unavailable: 0, disabled: 0, savedTokens: 0,
     }
     item.requests += s.hits + s.misses + s.skipped + s.bypassed
     item.hits += s.hits

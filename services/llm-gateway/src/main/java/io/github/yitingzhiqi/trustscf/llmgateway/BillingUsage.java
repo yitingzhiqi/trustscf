@@ -54,7 +54,7 @@ final class BillingUsage {
         // The proxy sets the requested target after validating the caller, body, and model.
         // Streaming validation and local throttling can still reject before a cache hit or routing result.
         if (!settings.enabled() || provider == null
-                || (result == null && !cache.equals("hit") && (status == 400 || status == 429))) {
+                || (result == null && !hit(cache) && (status == 400 || status == 429))) {
             return null;
         }
         int attempts = result == null ? 0 : result.attempts();
@@ -71,7 +71,7 @@ final class BillingUsage {
         if (priceMissing) {
             warnMissingPrice(served, now);
         }
-        boolean hit = cache.equals("hit");
+        boolean hit = hit(cache);
         BigDecimal estimated = price == null || usageMissing || !success ? null : cost(tokens, price);
         BigDecimal cost = interrupted ? null : !success || hit ? ZERO : estimated;
         LocalDateTime created = LocalDateTime.ofInstant(now.truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
@@ -80,6 +80,10 @@ final class BillingUsage {
                 new ModelTarget(provider, model), served, status, cache, attempts, tokens, usageMissing,
                 price == null ? null : price.currency(), price == null ? null : price.inputPerMillion(),
                 price == null ? null : price.outputPerMillion(), cost, hit ? estimated : null, priceMissing, latencyMs);
+    }
+
+    private static boolean hit(String cache) {
+        return cache.equals("hit") || cache.equals(SemanticCache.HIT);
     }
 
     void logFields(LoggingEventBuilder event, UsageRecord row) {

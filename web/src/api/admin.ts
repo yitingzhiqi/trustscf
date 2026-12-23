@@ -28,14 +28,17 @@ export interface UsageReport {
   totals: { currency: string, requests: number, cost: string | null, savedCost: string | null }[]
 }
 
-/** What the exact-match cache did with the requests of one caller, endpoint and requested model. */
+/** What the cache did with the requests of one caller, endpoint and requested model. */
 export interface CacheItem {
   callerId: string
   endpoint: string
   provider: string
   model: string
   requests: number
+  /** Semantic hits included. */
   hits: number
+  /** The same question in other words (T625, ADR-0049). */
+  semanticHits: number
   misses: number
   skipped: number
   bypassed: number
@@ -172,7 +175,7 @@ export function hitRate(item: Pick<CacheItem, 'hits' | 'misses'>): number | null
 }
 
 export function sumCache(items: readonly CacheItem[]): Omit<CacheItem, 'callerId' | 'endpoint' | 'provider' | 'model'> {
-  const total = { requests: 0, hits: 0, misses: 0, skipped: 0, bypassed: 0, unavailable: 0, disabled: 0, savedTokens: 0 }
+  const total = { requests: 0, hits: 0, semanticHits: 0, misses: 0, skipped: 0, bypassed: 0, unavailable: 0, disabled: 0, savedTokens: 0 }
   for (const item of items) {
     for (const key of Object.keys(total) as (keyof typeof total)[]) total[key] += item[key]
   }

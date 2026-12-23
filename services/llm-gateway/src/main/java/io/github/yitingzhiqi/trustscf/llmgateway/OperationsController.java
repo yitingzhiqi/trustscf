@@ -60,8 +60,9 @@ class OperationsController {
 
     @Operation(summary = "Get cache results per caller and model",
             description = "OPERATOR only. At most 31 days, both ends included. Models are the requested ones, "
-                    + "because a request that failed was served by none.")
-    @ApiResponse(responseCode = "200", description = "Requests by what the exact-match cache did with them")
+                    + "because a request that failed was served by none. The model calls semantic lookups make are not "
+                    + "requests and appear in the usage report only.")
+    @ApiResponse(responseCode = "200", description = "Requests by what the cache did with them")
     @ApiResponse(responseCode = "400", description = "Missing, malformed or too long date range")
     @ApiResponse(responseCode = "403", description = "The caller is not an operator")
     @ApiResponse(responseCode = "404", description = "Billing is disabled")
@@ -101,7 +102,8 @@ class OperationsController {
 
     /** The hit rate is {@code hits / (hits + misses)}: the other requests never had a chance to hit. */
     record CacheItem(String callerId, String endpoint, String provider, String model, long requests,
-            long hits,
+            @Schema(description = "Answered from the cache, semantic hits included") long hits,
+            @Schema(description = "Hits on the same question in other words") long semanticHits,
             @Schema(description = "Looked up and not found, answers too large to keep included") long misses,
             @Schema(description = "Not cacheable, for example a non-zero temperature") long skipped,
             @Schema(description = "The caller sent Cache-Control: no-cache or no-store") long bypassed,

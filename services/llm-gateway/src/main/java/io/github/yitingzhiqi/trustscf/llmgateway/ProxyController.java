@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.spi.LoggingEventBuilder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -48,10 +49,19 @@ final class ProxyController {
     private final ResponseCaches caches;
     private final PromptRedactor redactor;
     private final BillingUsage billing;
+    private final SemanticCache semantic;
 
     ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties,
             CallerRateLimits rateLimits, ResponseCaches caches, PromptRedactor redactor,
             Optional<BillingUsage> billing) {
+        this(proxy, json, properties, rateLimits, caches, redactor, billing, SemanticCache.disabled());
+    }
+
+    @Autowired
+    ProxyController(ProxyService proxy, JsonMapper json, GatewayProperties properties,
+            CallerRateLimits rateLimits, ResponseCaches caches, PromptRedactor redactor,
+            Optional<BillingUsage> billing, SemanticCache semantic) {
+        this.semantic = semantic;
         this.redactor = redactor;
         this.billing = billing.orElseGet(BillingUsage::disabled);
         this.caches = caches;
@@ -77,7 +87,8 @@ final class ProxyController {
                         schema = @Schema(type = "string")),
                 @Header(name = ATTEMPTS, description = "Vendor calls made; 0 on a cache hit",
                         schema = @Schema(type = "integer")),
-                @Header(name = CACHE, description = "hit, miss, skip, bypass, disabled or unavailable",
+                @Header(name = CACHE, description = "hit, semantic_hit (an answer to the same question in other words), miss, "
+                        + "skip, bypass, disabled or unavailable",
                         schema = @Schema(type = "string"))},
             content = {
                 @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
@@ -196,8 +207,12 @@ final class ProxyController {
             }
             var redaction = redactor.redact(endpoint, body);
             redactions = redaction.counts();
-            var cached = caches.lookup(endpoint, caller, body, redaction.cacheSegment(),
+            var exact = caches.lookup(endpoint, caller, body, redaction.cacheSegment(),
                     Collections.list(request.getHeaders(HttpHeaders.CACHE_CONTROL)));
+            var probe = semantic.probe(endpoint, caller, body, redaction, exact, decision);
+            var similar = probe == null ? null : semantic.find(probe);
+            var cached = similar == null ? exact
+                    : new ResponseCaches.Lookup(SemanticCache.HIT, exact.key(), similar);
             cacheStatus = cached.status();
             if (streaming) {
                 stream = new ChatStream(json, response, body, redaction);
@@ -248,11 +263,11 @@ final class ProxyController {
                     stream.replay(reply.body());
                 }
                 if (stream.lossless()) {
-                    cacheStatus = caches.store(endpoint, cached, result);
+                    cacheStatus = store(endpoint, cached, result, probe);
                 }
                 return;
             }
-            cacheStatus = caches.store(endpoint, cached, result);
+            cacheStatus = store(endpoint, cached, result, probe);
             response.setHeader(CACHE, cacheStatus.equals("too_large") ? "miss" : cacheStatus);
             writeReply(response, status, reply.contentType(), reply.retryAfter(),
                     redaction.restoreReply(response, status, reply.body()));
@@ -304,6 +319,15 @@ final class ProxyController {
             event.log("LLM gateway request");
             billing.record(row);
         }
+    }
+
+    private String store(String endpoint, ResponseCaches.Lookup lookup, ProxyService.Result result,
+            SemanticCache.Probe probe) {
+        String status = caches.store(endpoint, lookup, result);
+        if (probe != null && status.equals("miss") && ResponseCaches.cacheable(lookup, result)) {
+            semantic.remember(probe);
+        }
+        return status;
     }
 
     private static void writeReply(HttpServletResponse response, int status, String contentType, String retryAfter,
@@ -387,7 +411,7 @@ final class ProxyController {
         }
     }
 
-    private static Long usageTokens(JsonNode usage) {
+    static Long usageTokens(JsonNode usage) {
         if (usage == null) {
             return null;
         }
