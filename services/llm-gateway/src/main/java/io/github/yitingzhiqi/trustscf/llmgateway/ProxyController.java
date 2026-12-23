@@ -36,6 +36,8 @@ final class ProxyController {
     private static final String CALLER_HEADER = "X-Caller-Id";
     private static final String SERVED_MODEL = "X-Gateway-Served-Model";
     private static final String CACHE = "X-Gateway-Cache";
+    /** Understood by the OpenAI SDKs: "false" makes them report the error at once instead of retrying. */
+    private static final String SHOULD_RETRY = "X-Should-Retry";
     private static final String ATTEMPTS = "X-Gateway-Attempts";
     private static final Logger log = LoggerFactory.getLogger(ProxyController.class);
 
@@ -265,6 +267,11 @@ final class ProxyController {
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             if (error.retryAfter() != null) {
                 response.setHeader(HttpHeaders.RETRY_AFTER, error.retryAfter());
+            }
+            if (endpoint.equals(ChatRoutes.EMBEDDINGS) && "circuit_open".equals(error.code())) {
+                // OpenAI SDKs would sleep for Retry-After and hold the caller's search meanwhile. The caller has
+                // other vectors, BM25 or its own retry instead (ADR-0047).
+                response.setHeader(SHOULD_RETRY, "false");
             }
             json.writeValue(response.getOutputStream(), ChatStream.errorBody(error));
         } finally {

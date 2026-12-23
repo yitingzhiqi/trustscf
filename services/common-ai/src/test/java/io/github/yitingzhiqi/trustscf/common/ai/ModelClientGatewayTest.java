@@ -8,6 +8,7 @@ import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.transport.SenderContext;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -98,6 +99,26 @@ class ModelClientGatewayTest {
                     });
             assertThat(gateway.requests().stream().map(r -> r.body().path("model").asString()))
                     .containsExactly("openai/text-embedding-3-large", "qwen/qwen3-rerank");
+        }
+    }
+
+    @Test
+    void anOpenCircuitForEmbeddingsIsReportedAtOnceInsteadOfWaitingForRetryAfter() {
+        try (FakeProvider gateway = new FakeProvider()) {
+            gateway.then(new Reply(503, "{\"error\":{\"code\":\"circuit_open\",\"message\":\"open\"}}", 0,
+                    Map.of("Retry-After", "30", "X-Should-Retry", "false")));
+            runner.withPropertyValues("trustscf.ai.gateway.enabled=true", "trustscf.ai.max-retries=2",
+                    "trustscf.ai.gateway.base-url=" + gateway.url(""), "spring.application.name=knowledge")
+                    .run(ctx -> {
+                        ModelClient client = ctx.getBean(ModelClient.class);
+                        long start = System.nanoTime();
+                        assertThatThrownBy(() -> client.embed(new EmbeddingRequest(List.of("fixture"), 64)))
+                                .isInstanceOfSatisfying(ModelClientException.class, error ->
+                                        assertThat(error.kind()).isEqualTo(ModelClientException.Kind.UNAVAILABLE));
+                        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(
+                                Duration.ofSeconds(10));
+                    });
+            assertThat(gateway.requests()).hasSize(1);
         }
     }
 

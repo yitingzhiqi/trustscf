@@ -7,8 +7,8 @@ with `model` set to `<provider>/<model-name>`, such as `qwen/qwen-plus`, and an
 | POST endpoint | Providers | Upstream path |
 |---|---|---|
 | `/v1/chat/completions` | Qwen, DeepSeek, OpenAI | Qwen and DeepSeek use `/chat/completions`. OpenAI defaults to `/responses`. |
-| `/v1/embeddings` | Qwen | `/embeddings` |
-| `/v1/reranks` | Qwen | `/reranks` (on the Qwen rerank base URL) |
+| `/v1/embeddings` | Qwen, OpenAI | `/embeddings` |
+| `/v1/reranks` | Qwen; a chat model when Qwen fails | `/reranks` (on the Qwen rerank base URL) |
 
 The gateway strips the provider prefix and translates provider-specific fields when
 chat switches providers. It uses its own vendor key and drops the client's authorization
@@ -106,10 +106,18 @@ The default rule matches `qwen/*` for all callers and falls back to `deepseek/de
 Without a matching rule, the gateway only attempts the requested model. Set
 `TRUSTSCF_LLM_GATEWAY_ROUTES_ENABLED=false` to disable routing and fallback. Every
 provider and endpoint pair still has its own circuit breaker, such as `qwen:chat`
-or `qwen:embeddings`. Embeddings and reranks use the requested model.
+or `qwen:embeddings`. Embeddings always use the requested model.
+
+Reranks have their own fallback ([ADR-0047](../../docs/adr/0047-embedding-and-rerank-backup.md)): when Qwen fails or
+takes longer than `rerank.primary-timeout` (4s), the chat model in `TRUSTSCF_LLM_GATEWAY_RERANK_FALLBACK`
+(default `deepseek/deepseek-flash`, empty turns it off) scores every document and the answer is converted to a rerank
+reply. `X-Gateway-Served-Model` names the model; its scores order the documents but are not on Qwen's scale.
+Embeddings never fall back, because vectors of different models cannot be compared. While their circuit is open the
+503 carries `X-Should-Retry: false`, so that OpenAI SDKs do not sleep for `Retry-After`.
 
 For chat, the gateway moves to the next target on 429, 5xx, connection or read
-failure, timeout, open circuit, or a missing provider key. Other 4xx responses and
+failure, timeout, open circuit, a missing provider key, or a 4xx that says the account is in arrears
+(`Arrearage`). Other 4xx responses and
 oversized upstream bodies end the request. Each target receives at most one attempt.
 When exhausted, the last actual attempt determines the result. For cross-provider
 targets, including a rerouted primary, the gateway rebuilds from the original JSON and

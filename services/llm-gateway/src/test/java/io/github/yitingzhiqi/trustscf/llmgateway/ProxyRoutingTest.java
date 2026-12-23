@@ -206,6 +206,22 @@ class ProxyRoutingTest {
     }
 
     @Test
+    void anOpenEmbeddingCircuitTellsTheClientNotToWaitForIt() throws Exception {
+        try (var qwen = new FakeUpstream(req -> FakeUpstream.Reply.json(500, "{}"))) {
+            var mvc = mvc(provider(qwen, ""), provider(qwen, ""), provider(qwen, ""), true,
+                    new GatewayProperties.CircuitBreakerSettings(4, 2, 50, Duration.ofSeconds(30), 2));
+            String request = "{\"model\":\"qwen/text-embedding-v4\",\"input\":[\"a\"]}";
+            for (int i = 0; i < 2; i++) {
+                send(mvc, "/v1/embeddings", request, "knowledge").andExpect(status().isInternalServerError())
+                        .andExpect(header().doesNotExist("X-Should-Retry"));
+            }
+            assertError(send(mvc, "/v1/embeddings", request, "knowledge").andExpect(status().isServiceUnavailable())
+                    .andExpect(header().string("Retry-After", "30"))
+                    .andExpect(header().string("X-Should-Retry", "false")), "circuit_open");
+        }
+    }
+
+    @Test
     void openPrimaryIsSkippedAndLoggedWhileAvailableFallbackSucceeds() throws Exception {
         var logger = (Logger) LoggerFactory.getLogger(ProxyController.class);
         var capture = new ListAppender<ILoggingEvent>();

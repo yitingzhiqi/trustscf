@@ -87,7 +87,9 @@ route ranks, `stale`; `reranked`: the window with `chunkScore`, `documentScore`,
 
 | Failure | Effect |
 |---|---|
+| the primary embedding model fails or is slower than `backup-after`, and a backup model is configured (ADR-0047) | the query is embedded by the backup model and searched in its own collection; `degraded` has `{stage: VECTOR_PRIMARY, ...}` |
 | no model key, model or Milvus down, vector side slower than `vector-timeout` | BM25 only; `degraded` has `{stage: VECTOR, reason: MODEL_NOT_CONFIGURED \| MODEL_UNAVAILABLE \| MILVUS_UNAVAILABLE \| TIMEOUT ...}` |
+| llm-gateway let a chat model score instead (ADR-0047) | reranked by those scores, the refusal threshold is skipped; `degraded` has `{stage: RERANK_PRIMARY, reason: SCORED_BY_DEEPSEEK}` |
 | rerank fails or no key | RRF order, `reranked=false`, `degraded` has `{stage: RERANK, ...}` |
 | document rerank fails or is slower than `vector-timeout` | chunk scores alone, `documentScore` null, `degraded` has `{stage: DOCUMENT_RERANK, ...}` |
 | Elasticsearch down | 503 `KNOWLEDGE.SEARCH_UNAVAILABLE` (the chunk text lives only there) |
@@ -198,8 +200,8 @@ stores, raise `IndexRules.VERSION`; `IndexRulesTest` fails until you do.
 | `ELASTICSEARCH_URL`, `ELASTICSEARCH_USERNAME`, `ELASTIC_PASSWORD` | e.g. `http://elasticsearch:9200`, user `elastic` (default); URL required |
 | `TRUSTSCF_DASHSCOPE_API_KEY` | embedding model key (ADR-0014); without it versions wait as `PENDING` / `MODEL_NOT_CONFIGURED` |
 | `TRUSTSCF_ENV` | prefix of the index and collection names, default `dev` |
-| `trustscf.knowledge.search.*` | `candidates` (30), `rrf-k` (60), `default-top-k` (5), `max-top-k` (20), `max-query-chars` (500), `vector-timeout` (10s), `rerank.enabled` (true), `rerank.candidates` (20) |
-| `trustscf.knowledge.index.*` (chunk settings and dimensions apply from the next rebuild on) | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `chunking.lead-chars` (200, document opening attached to every chunk for retrieval, ADR-0019; 0 turns it off), `embedding.dimensions` (1024), `embedding.slice-size` (20), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (5m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m), `drop-grace` (2m, how long a dropped index stays for searches still using it) |
+| `trustscf.knowledge.search.*` | `candidates` (30), `rrf-k` (60), `default-top-k` (5), `max-top-k` (20), `max-query-chars` (500), `vector-timeout` (10s), `backup-after` (3s), `rerank.enabled` (true), `rerank.candidates` (20) |
+| `trustscf.knowledge.index.*` (chunk settings and dimensions apply from the next rebuild on) | `chunking.max-chars` (500), `chunking.overlap-chars` (80), `chunking.lead-chars` (200, document opening attached to every chunk for retrieval, ADR-0019; 0 turns it off), `embedding.dimensions` (1024), `embedding.slice-size` (20), `embedding.model` (`qwen/text-embedding-v4`), `embedding.backup-model` (`TRUSTSCF_KNOWLEDGE_EMBEDDING_BACKUP_MODEL`, none), `embedding.pause-after-failure` (30s), `dispatch.enabled`, `dispatch.poll-interval` (2s), `dispatch.batch-size` (5), `dispatch.lease` (5m), `dispatch.initial-backoff` (2s), `dispatch.max-backoff` (5m), `drop-grace` (2m, how long a dropped index stays for searches still using it) |
 
 Readiness checks the database only: a ledger outage leaves versions `PENDING`, an S3 outage fails single calls,
 and model, Milvus or Elasticsearch outages leave versions index `PENDING`.
