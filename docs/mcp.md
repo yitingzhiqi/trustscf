@@ -25,15 +25,17 @@
 先按 [web.md](demo/web.md) 启动 `make demo-web`，它会一起启动 mcp-server。然后在同一台机器的仓库根目录：
 
 ```bash
-claude mcp add-json trustscf "{
+claude mcp add-json --scope user trustscf "{
   \"type\": \"http\",
   \"url\": \"http://127.0.0.1:38086/api/mcp\",
   \"headersHelper\": \"$PWD/services/mcp-server/scripts/demo-headers.sh BUYER\"
 }"
-claude mcp list    # trustscf 应显示已连接
+claude mcp list    # trustscf 应显示 Connected
 ```
 
 `demo-headers.sh` 用演示登录换一个 15 分钟的令牌。Claude Code 每次连接时运行它，令牌过期后也会自动重新运行。把 `BUYER` 换成 `SUPPLIER`、`FUNDER` 或 `OPERATOR` 就是换一个身份登录。
+
+这里用 `--scope user`，因为 Claude Code 对项目级配置里的 `headersHelper` 要求先信任该目录，没信任时不运行，连接会得到 401。
 
 可以这样问：
 
@@ -41,7 +43,7 @@ claude mcp list    # trustscf 应显示已连接
 - BATCH-00002 的对账有哪些差异？挑一条看看是谁改了单据。
 - 制度里对超温货物的融资是怎么规定的？给出原文出处，并确认原文没被改过。
 
-用完删除：`claude mcp remove trustscf`。
+用完删除：`claude mcp remove --scope user trustscf`。
 
 ## 用自己的令牌
 
