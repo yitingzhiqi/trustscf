@@ -16,7 +16,7 @@ import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 
 /**
- * A set of tools a model may call, built from objects whose methods carry Spring AI's {@code @Tool}
+ * A set of tools a model may call, usually built from objects whose methods carry Spring AI's {@code @Tool}
  * annotation. Spring AI derives each tool's name, description and JSON Schema from the annotations
  * and invokes the method with the model's JSON arguments; callers only ever see {@link ToolSpec}.
  *
@@ -61,6 +61,35 @@ public final class AgentTools {
                 if (byName.putIfAbsent(name, callback) != null) {
                     throw new IllegalArgumentException("duplicate tool name: " + name);
                 }
+            }
+        }
+        return new AgentTools(byName);
+    }
+
+    /** Runs a tool that is described by a {@link ToolSpec} instead of an annotated method. */
+    @FunctionalInterface
+    public interface Invoker {
+
+        /**
+         * @param tool      the tool's name
+         * @param arguments the JSON arguments exactly as the model sent them
+         * @return what the model reads; throw {@link AgentToolException} to tell it why the call failed
+         */
+        String call(String tool, String arguments);
+    }
+
+    /**
+     * Tools known only by their description, e.g. those an MCP server lists (T627). The specs reach the model
+     * unchanged and every call goes to {@code invoker}.
+     *
+     * @throws IllegalArgumentException if two specs share a name
+     */
+    public static AgentTools fromSpecs(Collection<ToolSpec> specs, Invoker invoker) {
+        Objects.requireNonNull(invoker, "invoker");
+        Map<String, ToolCallback> byName = new TreeMap<>();
+        for (ToolSpec spec : specs) {
+            if (byName.putIfAbsent(spec.name(), new SpecCallback(spec, invoker)) != null) {
+                throw new IllegalArgumentException("duplicate tool name: " + spec.name());
             }
         }
         return new AgentTools(byName);
@@ -125,6 +154,20 @@ public final class AgentTools {
 
     List<ToolCallback> callbacks() {
         return List.copyOf(callbacks.values());
+    }
+
+    private record SpecCallback(ToolSpec spec, Invoker invoker) implements ToolCallback {
+
+        @Override
+        public ToolDefinition getToolDefinition() {
+            return ToolDefinition.builder().name(spec.name()).description(spec.description())
+                    .inputSchema(spec.inputSchema()).build();
+        }
+
+        @Override
+        public String call(String toolInput) {
+            return invoker.call(spec.name(), toolInput);
+        }
     }
 
     /** Delegates everything, then hands the result through the filter. */

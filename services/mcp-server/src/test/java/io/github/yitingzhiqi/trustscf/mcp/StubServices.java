@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.function.UnaryOperator;
 
 /** Stands in for all five services: canned answers by path, and a record of what was asked and as whom. */
 final class StubServices implements AutoCloseable {
@@ -23,6 +24,7 @@ final class StubServices implements AutoCloseable {
 
     private final HttpServer server;
     private final List<Recorded> requests = new ArrayList<>();
+    private final Map<String, UnaryOperator<String>> bodies = new ConcurrentHashMap<>();
     private final Map<String, Reply> replies = new ConcurrentHashMap<>();
 
     StubServices() {
@@ -40,7 +42,13 @@ final class StubServices implements AutoCloseable {
                 requests.add(new Recorded(exchange.getRequestMethod(), path, headers.getFirst("X-Caller-Id"),
                         headers.getFirst("X-Caller-Roles"), headers.getFirst("X-Request-Id"), body));
             }
-            Reply reply = replies.getOrDefault(path, new Reply(404, "{\"detail\":\"secret upstream detail\"}"));
+            // Looked up decoded: a client may send the colon of a business key as %3A.
+            String key = exchange.getRequestURI().getPath();
+            Reply reply = replies.getOrDefault(key, new Reply(404, "{\"detail\":\"secret upstream detail\"}"));
+            UnaryOperator<String> computed = bodies.get(key);
+            if (computed != null) {
+                reply = new Reply(200, computed.apply(body));
+            }
             byte[] out = reply.body().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(reply.status(), out.length);
@@ -58,6 +66,11 @@ final class StubServices implements AutoCloseable {
         replies.put(path, new Reply(status, body));
     }
 
+    /** An answer that depends on the request body, e.g. a search. */
+    void answer(String path, UnaryOperator<String> body) {
+        bodies.put(path, body);
+    }
+
     List<Recorded> requests() {
         synchronized (requests) {
             return List.copyOf(requests);
@@ -69,6 +82,7 @@ final class StubServices implements AutoCloseable {
             requests.clear();
         }
         replies.clear();
+        bodies.clear();
     }
 
     @Override
