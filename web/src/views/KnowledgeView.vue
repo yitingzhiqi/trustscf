@@ -164,7 +164,13 @@ const VERIFY_TEXT: Record<DocumentVerification['status'], string> = {
   ORIGINAL_MISSING: '对象存储里找不到原文',
 }
 
-const STAGE_TEXT: Record<string, string> = { VECTOR: '向量检索', RERANK: '片段重排', DOCUMENT_RERANK: '文档重排' }
+const STAGE_TEXT: Record<string, string> = {
+  VECTOR: '向量检索',
+  VECTOR_PRIMARY: '首选向量模型',
+  RERANK: '片段重排',
+  DOCUMENT_RERANK: '文档重排',
+  RERANK_PRIMARY: '首选重排模型',
+}
 
 function chunkLabel(chunkId: string): string {
   const hit = debug.value?.hits.find((h) => h.chunkId === chunkId)

@@ -58,7 +58,7 @@ class IndexRulesTest {
         var version = new DocumentVersion(1, "contract-1", 1, DocumentType.CONTRACT, "冷链水果采购合同", "text/markdown",
                 TEXT.length(), "hash", "key", "anchor", AnchorStatus.SUBMITTED, 1, Instant.EPOCH, null, 1L,
                 Instant.EPOCH, Instant.EPOCH);
-        MarkdownChunker chunker = new IndexSpec(IndexRules.VERSION, 1024, 100, 20, 60).chunker();
+        MarkdownChunker chunker = new IndexSpec(IndexRules.VERSION, 1024, 100, 20, 60, "qwen/text-embedding-v4", null).chunker();
         DocumentLead lead = chunker.lead(TEXT, version.title());
         List<Chunk> chunks = chunker.chunk("contract-1", 1, TEXT);
         assertThat(chunks).hasSizeGreaterThan(5);

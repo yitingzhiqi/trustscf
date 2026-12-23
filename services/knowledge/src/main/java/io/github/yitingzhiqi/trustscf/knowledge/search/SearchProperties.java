@@ -13,16 +13,19 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param maxTopK most results one request may ask for
  * @param maxQueryChars longest accepted query; a question, not a document
  * @param vectorTimeout how long the search waits for embedding plus Milvus before answering from BM25 alone
+ * @param backupAfter with a backup embedding model: how long the first model may take for the query vector before the
+ *                    backup is asked instead (ADR-0047)
  */
 @ConfigurationProperties("trustscf.knowledge.search")
 public record SearchProperties(@DefaultValue("30") int candidates, @DefaultValue("60") int rrfK,
         @DefaultValue("5") int defaultTopK, @DefaultValue("20") int maxTopK,
         @DefaultValue("500") int maxQueryChars, @DefaultValue("10s") Duration vectorTimeout,
-        @DefaultValue Rerank rerank) {
+        @DefaultValue Rerank rerank, @DefaultValue("3s") Duration backupAfter) {
 
     public SearchProperties {
         if (candidates < 1 || rrfK < 1 || defaultTopK < 1 || maxTopK < defaultTopK || maxQueryChars < 1
-                || vectorTimeout.isNegative() || vectorTimeout.isZero()) {
+                || vectorTimeout.isNegative() || vectorTimeout.isZero() || backupAfter.isNegative()
+                || backupAfter.isZero()) {
             throw new IllegalArgumentException("invalid trustscf.knowledge.search settings");
         }
         if (rerank.enabled() && rerank.candidates() < maxTopK) {

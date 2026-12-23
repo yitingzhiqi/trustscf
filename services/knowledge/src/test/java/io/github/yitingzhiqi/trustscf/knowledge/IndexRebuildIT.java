@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException;
+import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
 import io.github.yitingzhiqi.trustscf.knowledge.document.DocumentRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.index.GenerationStatus;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexDispatcher;
@@ -15,6 +16,8 @@ import io.github.yitingzhiqi.trustscf.knowledge.index.IndexProperties;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStores;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexTarget;
+import io.github.yitingzhiqi.trustscf.knowledge.index.ModelPauses;
+import io.github.yitingzhiqi.trustscf.knowledge.index.VectorSide;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchFilter;
 import io.github.yitingzhiqi.trustscf.knowledge.storage.ObjectStore;
 import java.nio.charset.StandardCharsets;
@@ -124,6 +127,8 @@ class IndexRebuildIT extends ContainersIT {
     void backToGenerationOneAlone() {
         model.holdEmbeddings(null);
         model.fail(null);
+        model.failEmbeddings(ModelProvider.QWEN, null);
+        model.failEmbeddings(ModelProvider.OPENAI, null);
         for (JsonNode g : status().path("generations")) {
             if (g.path("index").path("generation").asInt() == 1) {
                 await().atMost(WAIT).until(() -> behind(1) == 0);
@@ -394,11 +399,84 @@ class IndexRebuildIT extends ContainersIT {
         assertThat(indexExists(keywordIndex)).isFalse();
     }
 
+    /** Starts a rebuild as a service configured with a backup embedding model would. */
+    private IndexGeneration startRebuildWithBackupModel() {
+        var e = properties.embedding();
+        var withBackup = new IndexProperties(properties.env(), properties.chunking(),
+                new IndexProperties.Embedding(e.dimensions(), e.sliceSize(), e.model(), "openai/text-embedding-3-large",
+                        e.pauseAfterFailure()),
+                properties.milvus(), properties.elasticsearch(), properties.dispatch(), properties.dropGrace());
+        return new IndexGenerations(generationRows, index, stores, withBackup, Clock.systemUTC(), transactions)
+                .rebuild("ops-1").generation();
+    }
+
+    private VectorSide missingVectors(int generation, String doc, int version) {
+        return index.find(generation, doc, version).orElseThrow().missingVectors();
+    }
+
+    /** Every hit of the test's document as {@code chunkId/found by vectors}, and the degradations. */
+    private List<String> hitsAndDegradations() {
+        JsonNode result = JSON.readTree(http.post().uri("/api/knowledge/search")
+                .header("Content-Type", "application/json")
+                .body(Map.of("query", "运输途中温度", "topK", 20, "docIds", List.of(docId))).retrieve()
+                .body(String.class));
+        List<String> seen = new ArrayList<>();
+        result.path("hits").forEach(h -> seen.add(h.path("chunkId").asString() + "/"
+                + (h.path("vectorRank").isNumber() ? "vector" : "keyword")));
+        result.path("degraded").forEach(d -> seen.add(d.path("stage").asString()));
+        return seen;
+    }
+
+    @Test
+    void theBackupModelKeepsIndexingAndVectorSearchGoingWhileThePrimaryIsDown() {
+        post(docId, contract(8600));
+        awaitIndexed(1, docId, 1);
+
+        // Built while the backup vendor is down: searchable, but not complete, so no switch yet.
+        model.failEmbeddings(ModelProvider.OPENAI, ModelClientException.Kind.UNAVAILABLE);
+        IndexGeneration rebuild = startRebuildWithBackupModel();
+        int next = rebuild.id();
+        awaitIndexed(next, docId, 1);
+        assertThat(missingVectors(next, docId, 1)).isEqualTo(VectorSide.BACKUP);
+        assertThat(generation(next).path("missingVectors").path("BACKUP").asInt()).isEqualTo(1);
+        assertThat(call(HttpMethod.POST, "/generations/" + next + "/activate").getStatusCode().value()).isEqualTo(409);
+        model.failEmbeddings(ModelProvider.OPENAI, null);
+        await().atMost(WAIT).until(() -> behind(next) == 0);
+        assertThat(missingVectors(next, docId, 1)).isNull();
+        activate(next);
+        assertThat(hitsAndDegradations()).containsExactly(docId + ":v1:0/vector");
+
+        // The primary vendor fails: a new version is indexed and found by its backup vectors at once.
+        model.failEmbeddings(ModelProvider.QWEN, ModelClientException.Kind.UNAVAILABLE);
+        post(docId, contract(9100));
+        awaitIndexed(next, docId, 2);
+        assertThat(missingVectors(next, docId, 2)).isEqualTo(VectorSide.PRIMARY);
+        assertThat(statusIn(next, docId, 1)).isEqualTo("SUPERSEDED");
+        assertThat(hitsAndDegradations()).containsExactly(docId + ":v2:0/vector", "VECTOR_PRIMARY");
+        // The previous index has only the primary model, so it lacks v2 and cannot be switched back to.
+        assertThat(statusIn(1, docId, 2)).isEqualTo("PENDING");
+        assertThat(call(HttpMethod.POST, "/generations/1/activate").getStatusCode().value()).isEqualTo(409);
+
+        // It recovers: the gap is filled without anyone asking.
+        model.failEmbeddings(ModelProvider.QWEN, null);
+        await().atMost(WAIT).until(() -> missingVectors(next, docId, 2) == null);
+        await().atMost(WAIT).untilAsserted(() ->
+                assertThat(hitsAndDegradations()).containsExactly(docId + ":v2:0/vector"));
+
+        // Both collections belong to the generation and go with it.
+        assertThat(collectionExists(rebuild.backupVectorCollection())).isTrue();
+        await().atMost(WAIT).until(() -> behind(1) == 0);
+        activate(1);
+        dropAndAwait(next);
+        assertThat(collectionExists(rebuild.vectorCollection())).isFalse();
+        assertThat(collectionExists(rebuild.backupVectorCollection())).isFalse();
+    }
+
     @Test
     void searchingAnIndexThatDoesNotExistFindsNothingAndDoesNotCreateIt() {
         var gone = new IndexGeneration(99, GenerationStatus.DROPPED, generations.configured(), "it_gone", "it-gone",
                 "ops-1", Instant.now(), null, null, null, null, null);
-        IndexStores.Pair pair = stores.of(gone);
+        IndexStores.Stores pair = stores.of(gone);
 
         assertThat(pair.milvus().searchVectors(FakeModelClient.vector("温度", 1024), 5, SearchFilter.NONE)).isEmpty();
         assertThat(pair.elasticsearch().searchKeywords("温度", 5, SearchFilter.NONE)).isEmpty();
@@ -427,7 +505,7 @@ class IndexRebuildIT extends ContainersIT {
                     () -> index.claim(1, versionId, later, later.plusSeconds(60), "second"));
             assertThatThrownBy(() -> claim.get(2, TimeUnit.SECONDS)).as("waits for the publication")
                     .isInstanceOf(TimeoutException.class);
-            index.markIndexed(1, versionId, "first", 2, 1, Instant.now());
+            index.markIndexed(1, versionId, "first", 2, 1, Instant.now(), null, null);
             return claim;
         });
 
@@ -454,10 +532,9 @@ class IndexRebuildIT extends ContainersIT {
         stuckModel.holdEmbeddings(gate);
         var stuck = new IndexDispatcher(index, versions, originals, stuckModel, generationRows, 3,
                 Duration.ofMinutes(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
-                Clock.offset(Clock.systemUTC(), Duration.ofHours(2)), transactions);
-        IndexStores.Pair pair = stores.of(rebuild);
-        var target = new IndexTarget(next, rebuild.spec().dimensions(), rebuild.spec().chunker(),
-                List.of(pair.milvus(), pair.elasticsearch()));
+                Clock.offset(Clock.systemUTC(), Duration.ofHours(2)), transactions,
+                new ModelPauses(Duration.ZERO, Clock.systemUTC()));
+        IndexTarget target = stores.target(rebuild);
         var work = CompletableFuture.runAsync(() -> stuck.index(target, index.find(next, docId, 1).orElseThrow()));
         await().atMost(WAIT).until(() -> stuckModel.embedCalls() > 0);
         assertThat(collectionExists(rebuild.vectorCollection())).isTrue();

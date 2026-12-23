@@ -531,6 +531,7 @@
       "get" : {
         "tags" : [ "Index" ],
         "summary" : "Get the index state of a version",
+        "description" : "`missingVectors` names the vector collection (`PRIMARY` or `BACKUP`) an `INDEXED` version is still missing in because that embedding model failed; it is added in the background.",
         "operationId" : "getIndexStateOfVersion",
         "parameters" : [ {
           "name" : "docId",
@@ -652,7 +653,7 @@
       "get" : {
         "tags" : [ "Index operations" ],
         "summary" : "List the index generations and their progress",
-        "description" : "OPERATOR only. `upToDate` is false while searches use an index built with other rules or settings than the service has now. `behind` lists documents a generation still lacks in the version that searches find now; it can be activated once that is empty.",
+        "description" : "OPERATOR only. `upToDate` is false while searches use an index built with other rules or settings than the service has now. `behind` lists documents a generation still lacks in the version that searches find now, or without the vectors of one collection (`missingVectors` counts those); it can be activated once that is empty.",
         "operationId" : "listIndexGenerationsAndTheirProgress",
         "responses" : {
           "200" : {
@@ -1100,7 +1101,7 @@
         "properties" : {
           "stage" : {
             "type" : "string",
-            "enum" : [ "VECTOR", "RERANK", "DOCUMENT_RERANK" ]
+            "enum" : [ "VECTOR", "VECTOR_PRIMARY", "RERANK", "DOCUMENT_RERANK", "RERANK_PRIMARY" ]
           },
           "reason" : {
             "type" : "string"
@@ -1165,6 +1166,9 @@
           "vectorCollection" : {
             "type" : "string"
           },
+          "backupVectorCollection" : {
+            "type" : "string"
+          },
           "keywordIndex" : {
             "type" : "string"
           },
@@ -1217,6 +1221,12 @@
           "leadChars" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "vectorModel" : {
+            "type" : "string"
+          },
+          "backupVectorModel" : {
+            "type" : "string"
           }
         }
       },
@@ -1248,6 +1258,10 @@
           "indexedAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "missingVectors" : {
+            "type" : "string",
+            "enum" : [ "PRIMARY", "BACKUP" ]
           }
         }
       },
@@ -1326,6 +1340,13 @@
             "type" : "boolean"
           },
           "versions" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          },
+          "missingVectors" : {
             "type" : "object",
             "additionalProperties" : {
               "type" : "integer",

@@ -1,11 +1,15 @@
 package io.github.yitingzhiqi.trustscf.knowledge.search;
 
+import io.github.yitingzhiqi.trustscf.common.ai.EmbeddingModelId;
 import io.github.yitingzhiqi.trustscf.common.ai.EmbeddingRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClient;
 import io.github.yitingzhiqi.trustscf.common.ai.ModelClientException;
+import io.github.yitingzhiqi.trustscf.common.ai.ModelProvider;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankRequest;
 import io.github.yitingzhiqi.trustscf.common.ai.RerankResult;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexUnavailableException;
+import io.github.yitingzhiqi.trustscf.knowledge.index.ModelPauses;
+import io.github.yitingzhiqi.trustscf.knowledge.index.VectorSide;
 import io.github.yitingzhiqi.trustscf.knowledge.search.RrfFusion.Fused;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchResult.Degradation;
 import io.github.yitingzhiqi.trustscf.knowledge.search.SearchResult.Stage;
@@ -34,7 +38,7 @@ import org.slf4j.LoggerFactory;
  * on the same text; both lists are fused with RRF, hits of versions that are no longer the indexed one are
  * dropped, and the best fused chunks are reranked by the model.
  *
- * <p>Degrades instead of failing where it can: without the vector side (no model key, model or Milvus down) it
+ * <p>Degrades instead of failing where it can: with a backup embedding model it switches to that (ADR-0047); without the vector side (no model key, model or Milvus down) it
  * returns BM25 results; without the reranker it keeps the RRF order. Elasticsearch holds the chunk text, so when
  * it is down there is nothing to return and the search fails. The query text is never logged.
  */
@@ -45,6 +49,7 @@ public class HybridSearchService implements AutoCloseable {
     private final Supplier<SearchIndex> activeIndex;
     private final ModelClient model;
     private final SearchProperties properties;
+    private final ModelPauses pauses;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     /** Which version of each document is currently searchable (the INDEXED one in the database). */
@@ -56,17 +61,24 @@ public class HybridSearchService implements AutoCloseable {
     /**
      * The index generation that answers searches (ADR-0041).
      *
+     * @param vectors its vector collections, the primary first
      * @param dimensions vector size it was built with; the query is embedded with the same size
      */
-    public record SearchIndex(int generation, VectorSearch vectors, KeywordSearch keywords, IndexedVersions indexed,
+    public record SearchIndex(int generation, List<VectorRoute> vectors, KeywordSearch keywords, IndexedVersions indexed,
             int dimensions) {
     }
 
+    /** One vector collection; only a query vector of the same model can be searched in it (ADR-0047). */
+    public record VectorRoute(VectorSide side, EmbeddingModelId model, VectorSearch search) {
+    }
+
     /** @param activeIndex asked once per search, so one search never mixes two generations */
-    public HybridSearchService(Supplier<SearchIndex> activeIndex, ModelClient model, SearchProperties properties) {
+    public HybridSearchService(Supplier<SearchIndex> activeIndex, ModelClient model, SearchProperties properties,
+            ModelPauses pauses) {
         this.activeIndex = activeIndex;
         this.model = model;
         this.properties = properties;
+        this.pauses = pauses;
     }
 
     public SearchProperties properties() {
@@ -104,7 +116,7 @@ public class HybridSearchService implements AutoCloseable {
 
         // A plain executor Future, not CompletableFuture: cancelling it interrupts the running task, so a search
         // that gave up on the vector side does not leave model calls and retries running behind it.
-        Future<List<VectorHit>> vectorSide = executor.submit(() -> vectorSearch(index, q, filter));
+        Future<VectorResult> vectorSide = executor.submit(() -> vectorSearch(index, q, filter));
         List<KeywordHit> keywordHits;
         try {
             keywordHits = index.keywords().searchKeywords(q, properties.candidates(), filter);
@@ -193,16 +205,75 @@ public class HybridSearchService implements AutoCloseable {
         executor.shutdownNow();
     }
 
-    private List<VectorHit> vectorSearch(SearchIndex index, String query, SearchFilter filter) {
-        float[] vector = model.embed(new EmbeddingRequest(List.of(query), index.dimensions())).vectors().getFirst();
-        return index.vectors().searchVectors(vector, properties.candidates(), filter);
+    /** @param primaryFailure why the primary collection was not used, or null when it was */
+    private record VectorResult(List<VectorHit> hits, String primaryFailure) {
     }
 
-    private static List<VectorHit> awaitVectors(Future<List<VectorHit>> future, Duration timeout,
+    /**
+     * Embeds the query and searches the collection of the same model. When the primary model fails, takes too long or
+     * is paused after a recent failure, the backup model and its collection do it. A paused model still comes last,
+     * in case the other one fails too.
+     */
+    private VectorResult vectorSearch(SearchIndex index, String query, SearchFilter filter)
+            throws InterruptedException {
+        List<VectorRoute> routes = index.vectors().stream()
+                .sorted(Comparator.comparing((VectorRoute r) -> pauses.paused(r.model()))).toList();
+        String primaryFailure = "MODEL_PAUSED";
+        for (int i = 0; ; i++) {
+            VectorRoute route = routes.get(i);
+            boolean last = i == routes.size() - 1;
+            float[] vector;
+            try {
+                vector = last ? embed(index, route, query) : embedInTime(index, route, query);
+                pauses.succeeded(route.model());
+            } catch (ModelClientException e) {
+                pauses.failed(route.model());
+                if (last) {
+                    throw e;
+                }
+                if (route.side() == VectorSide.PRIMARY) {
+                    primaryFailure = "MODEL_" + e.kind();
+                }
+                continue;
+            }
+            return new VectorResult(route.search().searchVectors(vector, properties.candidates(), filter),
+                    route.side() == VectorSide.PRIMARY ? null : primaryFailure);
+        }
+    }
+
+    private float[] embed(SearchIndex index, VectorRoute route, String query) {
+        return model.embed(new EmbeddingRequest(List.of(query), index.dimensions(), route.model())).vectors()
+                .getFirst();
+    }
+
+    /** As {@link #embed}, but gives up early enough to leave time for the backup. */
+    private float[] embedInTime(SearchIndex index, VectorRoute route, String query) throws InterruptedException {
+        Future<float[]> call = executor.submit(() -> embed(index, route, query));
+        try {
+            return call.get(properties.backupAfter().toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            throw new ModelClientException(ModelClientException.Kind.UNAVAILABLE, route.model().provider(), 0,
+                    "no vector within " + properties.backupAfter(), null);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException r) {
+                throw r;
+            }
+            throw new IllegalStateException(e.getCause());
+        } finally {
+            call.cancel(true);
+        }
+    }
+
+    private static List<VectorHit> awaitVectors(Future<VectorResult> future, Duration timeout,
             List<Degradation> degraded) {
         String reason;
         try {
-            return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            VectorResult result = future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (result.primaryFailure() != null) {
+                log.warn("knowledge search with backup vectors: {}", result.primaryFailure());
+                degraded.add(new Degradation(Stage.VECTOR_PRIMARY, result.primaryFailure()));
+            }
+            return result.hits();
         } catch (TimeoutException e) {
             future.cancel(true);
             reason = "TIMEOUT";
@@ -295,6 +366,7 @@ public class HybridSearchService implements AutoCloseable {
         }
         Map<String, Double> documentScores = documentSide == null ? Map.of()
                 : awaitDocumentScores(documentSide, docIds, degraded);
+        noteStandIn(chunkSide, degraded);
         List<Scored> scored = new ArrayList<>();
         for (RerankResult.Ranked r : chunkSide.results()) {
             Fused f = window.get(r.index());
@@ -311,6 +383,7 @@ public class HybridSearchService implements AutoCloseable {
         try {
             RerankResult r = future.get(properties.vectorTimeout().toMillis(), TimeUnit.MILLISECONDS);
             Map<String, Double> scores = new HashMap<>();
+            noteStandIn(r, degraded);
             r.results().forEach(ranked -> scores.put(docIds.get(ranked.index()), ranked.score()));
             // A document the model left out of its answer gets no bonus rather than a guess.
             return scores;
@@ -329,6 +402,14 @@ public class HybridSearchService implements AutoCloseable {
             degraded.add(new Degradation(Stage.DOCUMENT_RERANK, "INTERRUPTED"));
         }
         return Map.of();
+    }
+
+    /** The chunk and the document scores may come from different models; one stand-in is reported once. */
+    private static void noteStandIn(RerankResult result, List<Degradation> degraded) {
+        if (result.provider() != ModelProvider.QWEN
+                && degraded.stream().noneMatch(d -> d.stage() == Stage.RERANK_PRIMARY)) {
+            degraded.add(new Degradation(Stage.RERANK_PRIMARY, "SCORED_BY_" + result.provider()));
+        }
     }
 
     /** What the document-level rerank reads: the title and the document's opening (ADR-0019). */

@@ -14,8 +14,8 @@ import org.springframework.stereotype.Repository;
 public class IndexGenerationRepository {
 
     private static final String SELECT = """
-            SELECT id, status, rules_version, dimensions, max_chars, overlap_chars, lead_chars, vector_collection,
-                   keyword_index, created_by, created_at, activated_by, activated_at, dropped_by,
+            SELECT id, status, rules_version, dimensions, max_chars, overlap_chars, lead_chars, vector_model,
+                   backup_vector_model, vector_collection, keyword_index, created_by, created_at, activated_by, activated_at, dropped_by,
                    drop_requested_at, dropped_at
               FROM kn_index_generation
             """;
@@ -69,8 +69,9 @@ public class IndexGenerationRepository {
     private void insert(String verb, IndexGeneration g) {
         jdbc.sql(verb + """
                  INTO kn_index_generation (id, status, rules_version, dimensions, max_chars, overlap_chars, lead_chars,
-                    vector_collection, keyword_index, created_by, created_at, activated_by, activated_at)
-                VALUES (:id, :status, :rules, :dimensions, :maxChars, :overlapChars, :leadChars, :collection, :index,
+                    vector_model, backup_vector_model, vector_collection, keyword_index, created_by, created_at, activated_by, activated_at)
+                VALUES (:id, :status, :rules, :dimensions, :maxChars, :overlapChars, :leadChars,
+                    :vectorModel, :backupVectorModel, :collection, :index,
                     :createdBy, :createdAt, :activatedBy, :activatedAt)""")
                 .param("id", g.id())
                 .param("status", g.status().name())
@@ -79,6 +80,8 @@ public class IndexGenerationRepository {
                 .param("maxChars", g.spec().maxChars())
                 .param("overlapChars", g.spec().overlapChars())
                 .param("leadChars", g.spec().leadChars())
+                .param("vectorModel", g.spec().vectorModel())
+                .param("backupVectorModel", g.spec().backupVectorModel())
                 .param("collection", g.vectorCollection())
                 .param("index", g.keywordIndex())
                 .param("createdBy", g.createdBy())
@@ -132,7 +135,8 @@ public class IndexGenerationRepository {
     private static IndexGeneration map(ResultSet rs, int row) throws SQLException {
         return new IndexGeneration(rs.getInt("id"), GenerationStatus.valueOf(rs.getString("status")),
                 new IndexSpec(rs.getInt("rules_version"), rs.getInt("dimensions"), rs.getInt("max_chars"),
-                        rs.getInt("overlap_chars"), rs.getInt("lead_chars")),
+                        rs.getInt("overlap_chars"), rs.getInt("lead_chars"),
+                        rs.getString("vector_model"), rs.getString("backup_vector_model")),
                 rs.getString("vector_collection"), rs.getString("keyword_index"), rs.getString("created_by"),
                 instant(rs.getTimestamp("created_at")), rs.getString("activated_by"),
                 instant(rs.getTimestamp("activated_at")), rs.getString("dropped_by"),

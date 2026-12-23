@@ -6,8 +6,8 @@ import java.util.List;
  * Results best first, and how they were made.
  *
  * @param reranked whether the order comes from the reranker (otherwise from RRF)
- * @param degraded steps that were skipped and why, e.g. {@code VECTOR: MODEL_NOT_CONFIGURED}; empty when the
- *                 full pipeline ran
+ * @param degraded steps that were skipped or done by a stand-in, and why, e.g. {@code VECTOR: MODEL_NOT_CONFIGURED};
+ *                 empty when the full pipeline ran
  * @param staleDropped fused hits left out because their version is no longer the indexed one (ADR-0016 fence)
  * @param debug every route's candidates, only when the request asked for it; otherwise {@code null}
  */
@@ -23,8 +23,20 @@ public record SearchResult(List<SearchHit> hits, boolean reranked, List<Degradat
         degraded = List.copyOf(degraded);
     }
 
+    /** Whether a threshold tuned for the rerank model's scores means anything for these (ADR-0047). */
+    public boolean calibratedScores() {
+        return reranked && degraded.stream().noneMatch(d -> d.stage() == Stage.RERANK_PRIMARY);
+    }
+
     public enum Stage {
-        VECTOR, RERANK, DOCUMENT_RERANK
+        /** No vector search at all: keyword results only. */
+        VECTOR,
+        /** The first embedding model failed, the backup collection answered instead (ADR-0047). */
+        VECTOR_PRIMARY,
+        RERANK,
+        DOCUMENT_RERANK,
+        /** Scored by the chat model llm-gateway falls back to, not by the rerank model (ADR-0047). */
+        RERANK_PRIMARY
     }
 
     /**

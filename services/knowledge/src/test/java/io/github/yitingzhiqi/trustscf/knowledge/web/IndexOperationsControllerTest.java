@@ -19,6 +19,7 @@ import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations.Progress;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations.Rebuild;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexSpec;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStatus;
+import io.github.yitingzhiqi.trustscf.knowledge.index.VectorSide;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +33,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 class IndexOperationsControllerTest {
 
     private static final String BASE = "/api/knowledge/ops/index";
-    private static final IndexSpec SPEC = new IndexSpec(1, 1024, 500, 80, 200);
+    private static final IndexSpec SPEC = new IndexSpec(1, 1024, 500, 80, 200, "qwen/text-embedding-v4",
+            "openai/text-embedding-3-large");
 
     private final IndexGenerations generations = mock(IndexGenerations.class);
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new IndexOperationsController(generations))
@@ -72,8 +74,9 @@ class IndexOperationsControllerTest {
     void listShowsProgressAndCapsTheDocumentsBehind() throws Exception {
         when(generations.configured()).thenReturn(SPEC);
         when(generations.progress()).thenReturn(List.of(
-                new Progress(generation(1, GenerationStatus.ACTIVE), false, Map.of(IndexStatus.INDEXED, 30), List.of()),
-                new Progress(generation(2, GenerationStatus.STANDBY), true, Map.of(IndexStatus.PENDING, 25),
+                new Progress(generation(1, GenerationStatus.ACTIVE), false, Map.of(IndexStatus.INDEXED, 30),
+                        Map.of(VectorSide.PRIMARY, 2), List.of()),
+                new Progress(generation(2, GenerationStatus.STANDBY), true, Map.of(IndexStatus.PENDING, 25), Map.of(),
                         IntStream.range(0, 25).mapToObj(i -> "doc-" + i).toList())));
 
         mvc.perform(asOperator(get(BASE)))
@@ -81,6 +84,7 @@ class IndexOperationsControllerTest {
                 .andExpect(jsonPath("$.upToDate").value(false))
                 .andExpect(jsonPath("$.configured.maxChars").value(500))
                 .andExpect(jsonPath("$.generations[0].index.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.generations[0].missingVectors.PRIMARY").value(2))
                 .andExpect(jsonPath("$.generations[1].versions.PENDING").value(25))
                 .andExpect(jsonPath("$.generations[1].behindCount").value(25))
                 .andExpect(jsonPath("$.generations[1].behind.length()").value(20));

@@ -52,14 +52,17 @@ status() {
      else "searches use an index built with OTHER rules or settings: run make index-rebuild" end),
     (.generations[] | "generation \(.index.generation)  \(.index.status)  \(.index.spec | tojson)"
       + (if (.versions | length) == 0 then ""
-         else "\n    versions: \(.versions | tojson), documents behind: \(.behindCount)" end))'
+         else "\n    versions: \(.versions | tojson), documents behind: \(.behindCount)"
+           + (if ((.missingVectors // {}) | length) == 0 then ""
+              else "\n    vectors still missing: \(.missingVectors | tojson); they are added once that embedding model works"
+              end) end))'
 }
 
 # The one standby generation, or nothing.
 standby() { api GET "" | jq -c '[.generations[] | select(.index.status == "STANDBY")][0] // empty'; }
 
 rebuild() {
-  local switch=yes answer outcome id deadline view behind pending
+  local switch=yes answer outcome id deadline view behind pending missing
   case "${1:-}" in
     "") ;;
     --no-switch) switch=no ;;
@@ -78,13 +81,15 @@ rebuild() {
     view=$(api GET "" | jq -c --argjson id "$id" '.generations[] | select(.index.generation == $id)')
     behind=$(jq -r .behindCount <<< "$view")
     pending=$(jq -r '.versions.PENDING // 0' <<< "$view")
-    echo "generation $id: $pending version(s) waiting, $behind document(s) behind"
+    missing=$(jq -r '[(.missingVectors // {})[]] | add // 0' <<< "$view")
+    echo "generation $id: $pending version(s) waiting, $missing without the vectors of one model, $behind document(s) behind"
     [[ "$behind" == 0 ]] && break
-    if [[ "$pending" == 0 ]]; then
+    if [[ "$pending" == 0 && "$missing" == 0 ]]; then
       die "generation $id cannot be completed: $(jq -r '.behind | join(", ")' <<< "$view"). Their originals are" \
         "missing or altered: restore them (or import a new version) and run rebuild again. Searches did not change"
     fi
-    ((SECONDS < deadline)) || die "still building after ${wait_seconds}s; run rebuild again to keep waiting"
+    ((SECONDS < deadline)) || die "still building after ${wait_seconds}s; run rebuild again to keep waiting." \
+      "If nothing moves, check whether an embedding model is down (service log)"
     sleep "$poll_seconds"
   done
   if [[ "$switch" == no ]]; then

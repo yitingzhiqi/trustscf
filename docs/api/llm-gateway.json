@@ -341,7 +341,7 @@
       "post" : {
         "tags" : [ "Models" ],
         "summary" : "Create embeddings",
-        "description" : "Qwen only.",
+        "description" : "Qwen or OpenAI. Never falls back to another vendor: vectors of different models cannot be compared, so the caller has to choose the other model itself.",
         "operationId" : "createEmbeddings",
         "requestBody" : {
           "content" : {
@@ -474,7 +474,7 @@
       "post" : {
         "tags" : [ "Models" ],
         "summary" : "Rerank documents",
-        "description" : "Qwen only.",
+        "description" : "Ask for a Qwen model. When Qwen fails, a chat model of another vendor scores the documents instead; `X-Gateway-Served-Model` names it. Its scores order the documents but are not on the same scale.",
         "operationId" : "rerankDocuments",
         "requestBody" : {
           "content" : {

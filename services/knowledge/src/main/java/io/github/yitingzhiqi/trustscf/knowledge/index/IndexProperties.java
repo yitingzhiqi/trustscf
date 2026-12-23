@@ -49,8 +49,15 @@ public record IndexProperties(@DefaultValue("dev") String env, @DefaultValue Chu
      * @param dimensions vector size requested from the embedding model. Like the chunk settings, a new value
      *                   takes effect with the next index rebuild; the running index keeps its own (ADR-0041)
      * @param sliceSize chunks embedded and written per step; the lease is renewed after each step
+     * @param model embedding model, {@code <provider>/<model>}. Also takes effect with the next rebuild
+     * @param backupModel a second vendor's model that fills its own collection and answers while the first one
+     *                    fails (ADR-0047); empty for none. Every document is then embedded twice, and its text is
+     *                    sent to both vendors
+     * @param pauseAfterFailure how long a failing model is not asked while the other one works
      */
-    public record Embedding(@DefaultValue("1024") int dimensions, @DefaultValue("20") int sliceSize) {
+    public record Embedding(@DefaultValue("1024") int dimensions, @DefaultValue("20") int sliceSize,
+            @DefaultValue("qwen/text-embedding-v4") String model, String backupModel,
+            @DefaultValue("30s") Duration pauseAfterFailure) {
     }
 
     /**

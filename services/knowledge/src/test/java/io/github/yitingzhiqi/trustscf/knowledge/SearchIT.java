@@ -205,7 +205,7 @@ class SearchIT extends ContainersIT {
         DocumentLead lead = DocumentLead.of(contract(8600), v1.title(), DocumentLead.DEFAULT_MAX_CHARS);
         float[] vector = FakeModelClient.vector(IndexDispatcher.embeddingInput(v1, ghost, lead), 1024);
         ChunkBatch batch = new ChunkBatch(v1, List.of(ghost), List.of(vector), lead);
-        IndexStores.Pair active = stores.of(generations.active());
+        IndexStores.Stores active = stores.of(generations.active());
         active.milvus().upsert(batch);
         active.elasticsearch().upsert(batch);
 

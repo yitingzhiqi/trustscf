@@ -11,6 +11,7 @@ import io.github.yitingzhiqi.trustscf.knowledge.index.IndexGenerations;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexRepository;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexState;
 import io.github.yitingzhiqi.trustscf.knowledge.index.IndexStatus;
+import io.github.yitingzhiqi.trustscf.knowledge.index.VectorSide;
 import io.github.yitingzhiqi.trustscf.knowledge.storage.StorageUnavailableException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -43,11 +44,11 @@ class IndexController {
     }
 
     record IndexView(String docId, int version, IndexStatus status, int attempts, String error, Integer chunks,
-            Instant indexedAt) {
+            Instant indexedAt, VectorSide missingVectors) {
 
         static IndexView of(IndexState s) {
             return new IndexView(s.docId(), s.version(), s.status(), s.attempts(), s.error(), s.chunks(),
-                    s.indexedAt());
+                    s.indexedAt(), s.missingVectors());
         }
     }
 
@@ -59,7 +60,9 @@ class IndexController {
         }
     }
 
-    @Operation(summary = "Get the index state of a version")
+    @Operation(summary = "Get the index state of a version",
+            description = "`missingVectors` names the vector collection (`PRIMARY` or `BACKUP`) an `INDEXED` version is "
+                    + "still missing in because that embedding model failed; it is added in the background.")
     @ApiResponse(responseCode = "200", description = "The state")
     @ApiResponse(responseCode = "404", description = "No such document or version")
     @GetMapping("/{docId}/versions/{version}/index")

@@ -93,7 +93,8 @@ public class AnswerService {
         List<SearchHit> hits = found.hits();
         // The best chunk score among the passages, not the first hit's: since T209 hits are ordered by chunk plus
         // document score, and the threshold is about whether any passage is relevant at all.
-        if (hits.isEmpty() || found.reranked() && bestRerankScore(hits) < properties.minRerankScore()) {
+        // A stand-in's scores are on another scale: then only the model decides whether the passages answer.
+        if (hits.isEmpty() || found.calibratedScores() && bestRerankScore(hits) < properties.minRerankScore()) {
             return finish(refusal(RefusalReason.NO_EVIDENCE, warnings, found), found, 0, start);
         }
 

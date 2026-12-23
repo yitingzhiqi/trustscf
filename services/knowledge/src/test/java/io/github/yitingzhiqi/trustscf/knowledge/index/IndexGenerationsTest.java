@@ -31,21 +31,26 @@ class IndexGenerationsTest {
 
     private static final Instant NOW = Instant.parse("2026-12-22T08:00:00Z");
     private static final IndexProperties PROPERTIES = new IndexProperties("dev",
-            new IndexProperties.Chunking(500, 80, 200), new IndexProperties.Embedding(1024, 20),
+            new IndexProperties.Chunking(500, 80, 200), new IndexProperties.Embedding(1024, 20,
+                    "qwen/text-embedding-v4", "", Duration.ofSeconds(30)),
             new IndexProperties.Milvus("http://milvus", null, Duration.ofSeconds(1), Duration.ofSeconds(1)),
             new IndexProperties.Elasticsearch("http://es", "elastic", null, Duration.ofSeconds(1),
                     Duration.ofSeconds(1)),
             new IndexProperties.Dispatch(true, Duration.ofSeconds(2), 5, Duration.ofMinutes(5), Duration.ofSeconds(2),
                     Duration.ofMinutes(5)), Duration.ofMinutes(2));
-    private static final IndexSpec CONFIGURED = new IndexSpec(IndexRules.VERSION, 1024, 500, 80, 200);
-    private static final IndexSpec OLD = new IndexSpec(IndexRules.VERSION, 1024, 400, 80, 200);
+    private static final IndexSpec CONFIGURED = new IndexSpec(IndexRules.VERSION, 1024, 500, 80, 200,
+            "qwen/text-embedding-v4", null);
+    private static final IndexSpec OLD = new IndexSpec(IndexRules.VERSION, 1024, 400, 80, 200,
+            "qwen/text-embedding-v4", null);
 
     private final IndexGenerationRepository repository = mock(IndexGenerationRepository.class);
     private final IndexRepository index = mock(IndexRepository.class);
     private final MilvusChunkStore milvus = mock(MilvusChunkStore.class);
+    private final MilvusChunkStore backup = mock(MilvusChunkStore.class);
     private final ElasticsearchChunkStore elasticsearch = mock(ElasticsearchChunkStore.class);
     private final IndexGenerations generations = new IndexGenerations(repository, index,
-            new IndexStores(g -> new IndexStores.Pair(milvus, elasticsearch)), PROPERTIES,
+            new IndexStores(g -> new IndexStores.Stores(milvus,
+                    g.spec().backupVectorModel() == null ? null : backup, elasticsearch)), PROPERTIES,
             Clock.fixed(NOW, ZoneOffset.UTC), TransactionOperations.withoutTransaction());
 
     private static IndexGeneration generation(int id, GenerationStatus status, IndexSpec spec) {
@@ -182,6 +187,34 @@ class IndexGenerationsTest {
         verify(elasticsearch).drop();
         verify(index).deleteGeneration(1);
         verify(repository).markDropped(1, NOW);
+    }
+
+    @Test
+    void theBackupCollectionIsDeletedToo() {
+        var spec = withBackup("openai/text-embedding-3-large");
+        existing(generation(1, GenerationStatus.DROPPING, spec), generation(2, GenerationStatus.ACTIVE, OLD));
+
+        generations.finishDrops();
+
+        verify(milvus).drop();
+        verify(backup).drop();
+        verify(repository).markDropped(1, NOW);
+    }
+
+    private static IndexSpec withBackup(String model) {
+        var e = PROPERTIES.embedding();
+        return IndexSpec.configured(new IndexProperties(PROPERTIES.env(), PROPERTIES.chunking(),
+                new IndexProperties.Embedding(e.dimensions(), e.sliceSize(), e.model(), model, e.pauseAfterFailure()),
+                PROPERTIES.milvus(), PROPERTIES.elasticsearch(), PROPERTIES.dispatch(), PROPERTIES.dropGrace()));
+    }
+
+    @Test
+    void addingABackupModelMakesTheIndexOutdated() {
+        assertThat(IndexSpec.configured(PROPERTIES)).isEqualTo(CONFIGURED);
+        assertThat(withBackup("openai/text-embedding-3-large")).isNotEqualTo(CONFIGURED)
+                .satisfies(s -> assertThat(s.backupVectorModel()).isEqualTo("openai/text-embedding-3-large"));
+        assertThatThrownBy(() -> withBackup("qwen/text-embedding-v4")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> withBackup("text-embedding-3-large")).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
