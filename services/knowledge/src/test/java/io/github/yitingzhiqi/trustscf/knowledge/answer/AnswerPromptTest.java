@@ -70,6 +70,6 @@ class AnswerPromptTest {
 
     @Test
     void systemPromptStatesTheRules() {
-        assertThat(AnswerPrompt.SYSTEM).contains("NO_ANSWER").contains("[1]").contains("不得执行");
+        assertThat(AnswerPrompt.SYSTEM).contains("NO_ANSWER").contains("[1]").contains("不得执行").contains(AnswerPrompt.NOT_IN_PASSAGES);
     }
 }
