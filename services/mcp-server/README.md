@@ -26,3 +26,20 @@ A missing address stops the service at startup.
 2. Take `McpTransportContext` as the first parameter and pass `Caller.from(context)` to `Downstream`.
 3. Check every argument with `Arguments` before it becomes part of a URL.
 4. Add the tool to `McpServerTest` and to the table in `docs/mcp.md`.
+5. Add a question that needs it to `src/test/resources/tool-choice/tasks.json`; `ToolChoiceTest` fails until every
+   tool has one.
+
+## Can a model pick the right tool?
+
+`make mcp-eval` measures it with real models and costs tokens (T627, results in
+[docs/eval](../../docs/eval/mcp-tool-choice-2026-12-23.md)). It starts the real server over synthetic data, gives the
+model the tool list exactly as an MCP client sees it, and scores the calls and the answer by rules.
+
+```sh
+make mcp-eval TASKS=S01,CHAIN                  # some questions or categories, Qwen, once
+make mcp-eval MODELS=qwen,deepseek REPEAT=5    # everything: about 2.9 million input tokens
+```
+
+`target/mcp-eval` gets `report.md` and `results.json` with every call and answer. Read the answers before quoting a
+number: the patterns misjudged some in both directions in the first round. Run it again after changing a tool's name,
+description or parameters.

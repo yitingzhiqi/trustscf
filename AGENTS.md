@@ -94,6 +94,7 @@ docs/            概览、架构、ADR、任务、流程、压测报告
 | `make rag-eval` | 文档问答评测（T207）：从 doc-datagen 的 `manifest.json` 出题（≥50 题），调 knowledge 的检索与问答，按规则判分；默认数据另加 30 道手写难题（`--set base\|hard\|all`）；加 `--judge openai` 才调另一家模型当裁判（`ARGS="--manifest target/doc-datagen/manifest.json --judge openai"`），见 `tools/rag-eval/README.md` | T207 落地 |
 | `make index-status` / `make index-rebuild` / `make index-rollback` / `make index-drop` | knowledge 检索索引的查看、按当前切片规则与设置重建并切换（`ARGS="--no-switch"` 只建不切）、回滚、删除备用索引；`KNOWLEDGE_URL` 默认 `http://localhost:8083`，经网关时设 `TRUSTSCF_OPERATOR_TOKEN`；重建会把全部文档重新向量化，需要 curl、jq，见 `docs/knowledge/index-rebuild.md` | T617 落地 |
 | `make agent-eval` | 风控 Agent 评测（T306）：用合成夹具跑融资、问答、权限边界与注入任务，默认用千问按规则判分，可比较模型并启用跨厂商裁判，见 `services/risk-agent/README.md` | T306 落地 |
+| `make mcp-eval` | 评测模型能否自己选对 MCP 工具（T627）：60 道题，真实的 mcp-server 加合成数据，按规则判分；默认千问跑一次，可设 `MODELS=qwen,deepseek`、`REPEAT=5`、`TASKS=HARD,S01`、`OUT=<目录>`。会调真实模型并花 token（两家各 5 次约 290 万输入），见 `services/mcp-server/README.md` | T627 落地 |
 | `make ai-probe` | 测本机到百炼、Anthropic 的连通性与延迟，有 Key 时再测真实小调用（`ARGS="--rounds 5 --env-file .env"`），只需 bash 与 curl，见 `tools/ai-probe/README.md` | T201 落地 |
 
 在远程主机上，代理账号 `trustscf` 不直接执行这些 make 目标，而是经 `sudo trustscf-deps <命令>` 调用（白名单脚本，只运行 main 上已合并的配置，见 `docs/environments.md` 第 5 节）。新增目标后同步更新本表，`tools/docs/check-agent-docs.sh` 会检查 Makefile 里的每个目标都在本节出现。
