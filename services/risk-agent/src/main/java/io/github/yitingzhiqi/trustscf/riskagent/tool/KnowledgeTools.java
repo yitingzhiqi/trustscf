@@ -41,6 +41,7 @@ public class KnowledgeTools implements RiskTool {
 
     @Tool(name = "askPolicy", description = "向制度与合同知识库提问，例如融资审批制度对超温、账期、额度的规定，或某份"
             + "合同的条款。只依据链上校验通过的文档作答，答案带编号引用 [n]；查不到依据时 answered=false 并给出原因。"
+            + "答案里没写到的就是制度没有规定，不要换个说法重复问。"
             + "warnings 里的 DOCUMENT_TAMPERED 表示有文档原文被改过。")
     @ToolAccess(AccessLevel.READ_ONLY)
     public PolicyAnswer askPolicy(
