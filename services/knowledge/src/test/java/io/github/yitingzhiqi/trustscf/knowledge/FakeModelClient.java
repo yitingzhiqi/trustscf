@@ -60,7 +60,7 @@ public final class FakeModelClient implements ModelClient {
     private final Map<ModelProvider, ModelClientException.Kind> embeddingFailures = new ConcurrentHashMap<>();
     private final List<ModelProvider> embeddedBy = java.util.Collections.synchronizedList(new ArrayList<>());
     private volatile ModelProvider slowEmbeddings;
-    private volatile ModelProvider rerankedBy = ModelProvider.QWEN;
+    private volatile java.util.function.Function<RerankRequest, ModelProvider> rerankedBy = r -> ModelProvider.QWEN;
 
     /** Makes the embedding calls to one vendor fail with this kind until {@code null} is set again. */
     public void failEmbeddings(ModelProvider provider, ModelClientException.Kind kind) {
@@ -82,7 +82,7 @@ public final class FakeModelClient implements ModelClient {
     }
 
     /** Whom the rerank scores come from, as when the gateway falls back. */
-    public void rerankedBy(ModelProvider provider) {
+    public void rerankedBy(java.util.function.Function<RerankRequest, ModelProvider> provider) {
         this.rerankedBy = provider;
     }
 
@@ -231,7 +231,7 @@ public final class FakeModelClient implements ModelClient {
         ranked.sort(java.util.Comparator.comparingDouble(RerankResult.Ranked::score).reversed()
                 .thenComparingInt(RerankResult.Ranked::index));
         int n = request.topN() == null ? ranked.size() : Math.min(request.topN(), ranked.size());
-        return new RerankResult(ranked.subList(0, n), rerankedBy, "fake-rerank", TokenUsage.NONE,
+        return new RerankResult(ranked.subList(0, n), rerankedBy.apply(request), "fake-rerank", TokenUsage.NONE,
                 Duration.ZERO);
     }
 

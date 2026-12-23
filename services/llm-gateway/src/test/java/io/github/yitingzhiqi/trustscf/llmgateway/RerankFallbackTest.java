@@ -42,10 +42,15 @@ class RerankFallbackTest {
     }
 
     private static MockMvc mvc(FakeUpstream qwen, FakeUpstream chat, String fallback, String chatApi) {
+        return mvc(qwen, chat, fallback, chatApi, true);
+    }
+
+    private static MockMvc mvc(FakeUpstream qwen, FakeUpstream chat, String fallback, String chatApi,
+            boolean routesEnabled) {
         var backup = new GatewayProperties.Provider(chat.url(""), null, "backup-key", chatApi);
         var properties = new GatewayProperties(Duration.ofSeconds(1), Duration.ofSeconds(5), DataSize.ofKilobytes(8),
                 DataSize.ofKilobytes(8), new GatewayProperties.Provider(qwen.url(""), qwen.url("/rank"), "qwen-key"),
-                backup, backup, true, List.of(), BREAKER, null,
+                backup, backup, routesEnabled, List.of(), BREAKER, null,
                 new GatewayProperties.RerankSettings(fallback, Duration.ofMillis(400)));
         return MockMvcBuilders.standaloneSetup(new ProxyController(new ProxyService(properties), FakeUpstream.JSON,
                 properties, new CallerRateLimits(RateLimitSettings.disabled(), null, Clock.systemUTC()),
@@ -155,6 +160,17 @@ class RerankFallbackTest {
     }
 
     /** Vectors of another model would be stored among vectors they cannot be compared with. */
+    @Test
+    void withRoutingDisabledASlowRerankKeepsTheNormalTimeout() throws Exception {
+        try (var qwen = new FakeUpstream(always(
+                        new FakeUpstream.Reply(200, "application/json", null, QWEN_REPLY, 1000)));
+                var chat = new FakeUpstream(always(scores("{}")))) {
+            send(mvc(qwen, chat, "deepseek/flash", "chat-completions", false), "/v1/reranks", REQUEST)
+                    .andExpect(status().isOk()).andExpect(header().string(SERVED, "qwen/qwen3-rerank"));
+            assertThat(chat.requests()).isEmpty();
+        }
+    }
+
     @Test
     void embeddingsNeverFallBack() throws Exception {
         try (var qwen = new FakeUpstream(always(FakeUpstream.Reply.json(503, "{}")));

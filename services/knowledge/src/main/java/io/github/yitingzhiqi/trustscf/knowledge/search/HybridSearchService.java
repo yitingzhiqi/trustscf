@@ -364,9 +364,9 @@ public class HybridSearchService implements AutoCloseable {
             degraded.add(new Degradation(Stage.RERANK, "MODEL_" + e.kind()));
             return null;
         }
+        noteStandIn(chunkSide, Stage.RERANK_PRIMARY, degraded);
         Map<String, Double> documentScores = documentSide == null ? Map.of()
                 : awaitDocumentScores(documentSide, docIds, degraded);
-        noteStandIn(chunkSide, degraded);
         List<Scored> scored = new ArrayList<>();
         for (RerankResult.Ranked r : chunkSide.results()) {
             Fused f = window.get(r.index());
@@ -383,7 +383,7 @@ public class HybridSearchService implements AutoCloseable {
         try {
             RerankResult r = future.get(properties.vectorTimeout().toMillis(), TimeUnit.MILLISECONDS);
             Map<String, Double> scores = new HashMap<>();
-            noteStandIn(r, degraded);
+            noteStandIn(r, Stage.DOCUMENT_RERANK, degraded);
             r.results().forEach(ranked -> scores.put(docIds.get(ranked.index()), ranked.score()));
             // A document the model left out of its answer gets no bonus rather than a guess.
             return scores;
@@ -404,11 +404,14 @@ public class HybridSearchService implements AutoCloseable {
         return Map.of();
     }
 
-    /** The chunk and the document scores may come from different models; one stand-in is reported once. */
-    private static void noteStandIn(RerankResult result, List<Degradation> degraded) {
+    /**
+     * The chunk and the document scores may come from different models. Only {@link Stage#RERANK_PRIMARY}, for the
+     * chunk scores, switches off the refusal threshold; it also covers document scores by a stand-in.
+     */
+    private static void noteStandIn(RerankResult result, Stage stage, List<Degradation> degraded) {
         if (result.provider() != ModelProvider.QWEN
                 && degraded.stream().noneMatch(d -> d.stage() == Stage.RERANK_PRIMARY)) {
-            degraded.add(new Degradation(Stage.RERANK_PRIMARY, "SCORED_BY_" + result.provider()));
+            degraded.add(new Degradation(stage, "SCORED_BY_" + result.provider()));
         }
     }
 

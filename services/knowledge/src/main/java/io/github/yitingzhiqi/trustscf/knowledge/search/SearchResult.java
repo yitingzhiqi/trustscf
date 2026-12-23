@@ -35,7 +35,7 @@ public record SearchResult(List<SearchHit> hits, boolean reranked, List<Degradat
         VECTOR_PRIMARY,
         RERANK,
         DOCUMENT_RERANK,
-        /** Scored by the chat model llm-gateway falls back to, not by the rerank model (ADR-0047). */
+        /** Chunks scored by the chat model llm-gateway falls back to, not by the rerank model (ADR-0047). */
         RERANK_PRIMARY
     }
 

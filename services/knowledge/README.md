@@ -89,7 +89,7 @@ route ranks, `stale`; `reranked`: the window with `chunkScore`, `documentScore`,
 |---|---|
 | the primary embedding model fails or is slower than `backup-after`, and a backup model is configured (ADR-0047) | the query is embedded by the backup model and searched in its own collection; `degraded` has `{stage: VECTOR_PRIMARY, ...}` |
 | no model key, model or Milvus down, vector side slower than `vector-timeout` | BM25 only; `degraded` has `{stage: VECTOR, reason: MODEL_NOT_CONFIGURED \| MODEL_UNAVAILABLE \| MILVUS_UNAVAILABLE \| TIMEOUT ...}` |
-| llm-gateway let a chat model score instead (ADR-0047) | reranked by those scores, the refusal threshold is skipped; `degraded` has `{stage: RERANK_PRIMARY, reason: SCORED_BY_DEEPSEEK}` |
+| llm-gateway let a chat model score instead (ADR-0047) | reranked by those scores, the refusal threshold is skipped; `degraded` has `{stage: RERANK_PRIMARY, reason: SCORED_BY_DEEPSEEK}`. When only the document scores came from it: `DOCUMENT_RERANK` with the same reason, and the threshold stays |
 | rerank fails or no key | RRF order, `reranked=false`, `degraded` has `{stage: RERANK, ...}` |
 | document rerank fails or is slower than `vector-timeout` | chunk scores alone, `documentScore` null, `degraded` has `{stage: DOCUMENT_RERANK, ...}` |
 | Elasticsearch down | 503 `KNOWLEDGE.SEARCH_UNAVAILABLE` (the chunk text lives only there) |

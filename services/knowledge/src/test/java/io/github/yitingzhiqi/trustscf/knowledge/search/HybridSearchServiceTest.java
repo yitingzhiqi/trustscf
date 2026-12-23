@@ -416,13 +416,20 @@ class HybridSearchServiceTest {
         keywords.store(first, second);
         try (HybridSearchService twoLevel = service(true, Duration.ofSeconds(5), 0.5)) {
             assertThat(twoLevel.search("融资利率", 2, SearchFilter.NONE).calibratedScores()).isTrue();
-            model.rerankedBy(ModelProvider.DEEPSEEK);
+            model.rerankedBy(req -> ModelProvider.DEEPSEEK);
 
             SearchResult r = twoLevel.search("融资利率", 2, SearchFilter.NONE);
 
             assertThat(r.reranked()).isTrue();
             assertThat(r.calibratedScores()).isFalse();
             assertThat(r.degraded()).containsExactly(new Degradation(Stage.RERANK_PRIMARY, "SCORED_BY_DEEPSEEK"));
+
+            // Only the document scores come from the stand-in: the chunk scores keep their meaning.
+            model.rerankedBy(req -> req.documents().stream().anyMatch(d -> d.contains("融资利率"))
+                    ? ModelProvider.QWEN : ModelProvider.DEEPSEEK);
+            SearchResult mixed = twoLevel.search("融资利率", 2, SearchFilter.NONE);
+            assertThat(mixed.calibratedScores()).isTrue();
+            assertThat(mixed.degraded()).containsExactly(new Degradation(Stage.DOCUMENT_RERANK, "SCORED_BY_DEEPSEEK"));
         }
     }
 

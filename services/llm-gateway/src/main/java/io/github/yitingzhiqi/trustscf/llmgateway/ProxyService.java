@@ -101,7 +101,8 @@ final class ProxyService {
         // HttpURLConnection's streaming mode loses the response body on HTTP 401.
         this.transport = HttpClient.newBuilder().connectTimeout(properties.connectTimeout()).build();
         this.client = client(properties.readTimeout());
-        this.rerankClient = properties.rerank().fallback() == null ? client
+        // Cutting the first attempt short only makes sense when ChatRoutes has a second one to offer.
+        this.rerankClient = !properties.routesEnabled() || properties.rerank().fallback() == null ? client
                 : client(min(properties.rerank().primaryTimeout(), properties.readTimeout()));
     }
 
