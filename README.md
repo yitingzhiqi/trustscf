@@ -11,7 +11,7 @@
 | Measured result | Value | Report |
 |---|---|---|
 | RAG on 30 hard questions (colloquial, multi-hop, cross-document) | All evidence in the top 5 for **80%**; **23/25** and 22/25 answered correctly in two runs; 5/5 near-miss questions refused. Template questions: Recall@5 1.00 with 9 documents, 0.96 with 33 | [RAG evaluation](docs/eval/rag-hard-2026-12-22.md) |
-| Risk Agent, rule-graded runs passed | **58/60** (20 tasks × 3, Qwen), including prompt-injection tasks 20/21 | [Agent evaluation](docs/eval/p3-agent-2026-12-11.md) |
+| Risk Agent, rule-graded runs passed | **307/310** (31 tasks × 10, Qwen), including prompt-injection tasks 70/70. On 7 tasks written for known failures, checks in code raised passes **31/70 → 70/70** | [Agent code checks](docs/eval/agent-code-checks-2026-12-22.md) |
 | Same task asked 10 times, same recommendation | **9/12 → 11/12** financing reviews; malformed answers 8/120 → 0/120 | [Agent consistency](docs/eval/agent-consistency-2026-12-22.md) |
 | IoT ingest at 100 readings/s | p99 **10.7 s → 0.49 s**, loss 7.5% → 0, after moving from one thread to 8 per-device lanes | [Load tests](docs/perf/pc2-baseline.md) |
 
@@ -136,7 +136,7 @@ TrustSCF 是一个可信供应链金融智能平台：Java 微服务，加上 Io
 实测数据：
 
 - 文档问答：30 道难题（口语化、多跳、跨文档比较）中，前 5 条找齐全部依据的占 80%，两轮分别答对 23/25、22/25，5 道近似无答案题全部拒答；模板题 Recall@5 在 9 份文档时为 1.00，33 份时为 0.96，见 [RAG 评测](docs/eval/rag-hard-2026-12-22.md)。
-- 风控 Agent：20 个任务各跑 3 次，千问按规则判分通过 58/60，见 [Agent 评测](docs/eval/p3-agent-2026-12-11.md)。同一题问 10 次，建议全部一致的融资题从 9/12 提高到 11/12，见[一致性评测](docs/eval/agent-consistency-2026-12-22.md)。
+- 风控 Agent：31 个任务各跑 10 次，千问按规则判分通过 307/310，其中注入题 70/70；针对已知错误新写的 7 题，用代码核对后从 31/70 提高到 70/70，见 [Agent 代码核对评测](docs/eval/agent-code-checks-2026-12-22.md)。同一题问 10 次，建议全部一致的融资题从 9/12 提高到 11/12，见[一致性评测](docs/eval/agent-consistency-2026-12-22.md)。
 - IoT 接入：每秒 100 条读数下，由单线程改为按设备分 8 道后，p99 从 10.7 秒降到 0.49 秒，丢失从 7.5% 降到 0，见[压测报告](docs/perf/pc2-baseline.md)。
 
 顶部的覆盖率徽章只统计 `services/` 的单元测试，不含 Testcontainers 集成测试；分模块表在 [CI 运行页](https://github.com/yitingzhiqi/trustscf/actions/workflows/ci.yml?query=branch%3Amain)。

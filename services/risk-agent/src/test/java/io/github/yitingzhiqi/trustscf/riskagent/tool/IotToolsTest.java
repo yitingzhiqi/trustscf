@@ -79,6 +79,8 @@ class IotToolsTest {
         assertThat(t.temperatureAvg()).isEqualTo(5.0); // (400 + 700 + 150) / 250, weighted by readings
         assertThat(t.excursionReadings()).isEqualTo(4);
         assertThat(t.excursionWindowCount()).isEqualTo(1);
+        assertThat(t.maxExcursionReadingsPerWindow()).isEqualTo(4);
+        assertThat(t.beforeApproval()).contains("compareWithLimit");
         assertThat(t.excursionWindows()).singleElement().satisfies(w -> {
             assertThat(w.windowStart()).isEqualTo("2026-12-09T08:10:00Z");
             assertThat(w.windowEnd()).isEqualTo("2026-12-09T08:20:00Z");
