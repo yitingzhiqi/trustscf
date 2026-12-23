@@ -317,7 +317,7 @@ repeats it. Decimal and negative numbers there stay.
 Overlaps are resolved in the order `ID_CARD`, `CREDIT_CODE`, `BANK_CARD`, `PHONE`,
 `EMAIL`. Each identifier receives a stable placeholder such as `[PHONE_1]` within the
 request. Another spelling of the same identifier (separators, letter case, country prefix)
-becomes `[PHONE_1_FORMAT_2]`, so that the model can tell both are the same one and each is
+becomes `[PHONE_1_SAME_VALUE_OTHER_FORMAT_2]`, so that the model can tell both are the same one and each is
 restored as written ([ADR-0048](../../docs/adr/0048-redaction-placeholder-spellings.md)).
 Literal placeholders already present in the request are never issued. The gateway restores only issued
 placeholders, in the same message fields of a successful reply. Non-2xx upstream replies keep their original bodies.

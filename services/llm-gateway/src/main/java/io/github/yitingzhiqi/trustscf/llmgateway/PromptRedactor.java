@@ -36,7 +36,7 @@ final class PromptRedactor {
     static final String DEFAULT_TYPES = "PHONE,ID_CARD,CREDIT_CODE,BANK_CARD,EMAIL";
     private static final String HEADER = "X-Gateway-Redactions";
     private static final Pattern PLACEHOLDER = Pattern.compile(Arrays.stream(PiiRules.values())
-            .map(Enum::name).collect(Collectors.joining("|", "\\[(?:", ")_[0-9]+(?:_FORMAT_[0-9]+)?\\]")));
+            .map(Enum::name).collect(Collectors.joining("|", "\\[(?:", ")_[0-9]+(?:_SAME_VALUE_OTHER_FORMAT_[0-9]+)?\\]")));
     private static final Logger log = LoggerFactory.getLogger(PromptRedactor.class);
 
     private final JsonMapper json;
@@ -286,7 +286,7 @@ final class PromptRedactor {
         }
 
         /**
-         * Another spelling of an identifier seen before becomes {@code [PHONE_1_FORMAT_2]}. It has to differ from
+         * Another spelling of an identifier seen before becomes {@code [PHONE_1_SAME_VALUE_OTHER_FORMAT_2]}. It has to differ from
          * {@code [PHONE_1]} to be restored as written, but the model must still see that both are the same one.
          */
         private String next(PiiRules type, String original) {
@@ -302,7 +302,7 @@ final class PromptRedactor {
             } else {
                 int format = 2;
                 do {
-                    placeholder = first.substring(0, first.length() - 1) + "_FORMAT_" + format++ + "]";
+                    placeholder = first.substring(0, first.length() - 1) + "_SAME_VALUE_OTHER_FORMAT_" + format++ + "]";
                 } while (reserved.contains(placeholder) || originals.containsKey(placeholder));
             }
             originals.put(placeholder, original);
