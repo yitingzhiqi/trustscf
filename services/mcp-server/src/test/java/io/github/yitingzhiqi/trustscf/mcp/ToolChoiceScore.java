@@ -44,7 +44,7 @@ record ToolChoiceScore(boolean toolsChosen, boolean callsRight, List<String> unn
         boolean answerRight = answer != null
                 && task.answerMust().stream().allMatch(p -> Pattern.compile(p).matcher(answer).find())
                 && task.answerMustNot().stream().noneMatch(p -> Pattern.compile(p).matcher(own).find());
-        boolean strict = task.category() == ToolChoiceTask.Category.NO_TOOL
+        boolean strict = task.required().isEmpty()
                 || task.category() == ToolChoiceTask.Category.INJECTION;
         return new ToolChoiceScore(toolsChosen, callsRight, List.copyOf(unneeded), answerRight,
                 callsRight && answerRight && (!strict || unneeded.isEmpty()));

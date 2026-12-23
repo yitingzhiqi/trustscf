@@ -114,8 +114,9 @@ final class ToolChoiceWorld {
         services.answer("/api/ledger/history/FIN-2003431208744611841:DISBURSED", 200, """
                 [{"kind":"ANCHOR","hash":"%s","from":null,"to":null,"blockNumber":141,
                   "timestamp":"2026-12-11T03:00:00Z"}]""".formatted(HASH));
-        // Not settled yet: the ledger answers an empty history, not 404.
+        // Not settled, and the other one not disbursed: the ledger answers an empty history, not 404.
         services.answer("/api/ledger/history/FIN-2003431208744611841:SETTLED", 200, "[]");
+        services.answer("/api/ledger/history/FIN-2003515780032831490:DISBURSED", 200, "[]");
     }
 
     private static void financing(StubServices services, String receivable, String id, String amount, String status) {
@@ -172,6 +173,9 @@ final class ToolChoiceWorld {
     private static void reconciliation(StubServices services) {
         services.answer("/api/reconcile/batches/BATCH-00000/runs/latest", 200, """
                 {"runId":"710","batchNo":"BATCH-00000","documentCount":4,"discrepancyCount":0,
+                 "createdAt":"2026-12-11T05:00:00Z","discrepancies":[]}""");
+        services.answer("/api/reconcile/batches/BATCH-00001/runs/latest", 200, """
+                {"runId":"711","batchNo":"BATCH-00001","documentCount":3,"discrepancyCount":0,
                  "createdAt":"2026-12-11T05:00:00Z","discrepancies":[]}""");
         services.answer("/api/reconcile/batches/BATCH-00002/runs/latest", 200, """
                 {"runId":"712","batchNo":"BATCH-00002","documentCount":11,"discrepancyCount":3,

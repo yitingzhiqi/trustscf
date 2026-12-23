@@ -38,7 +38,9 @@ record ToolChoiceTask(String id, Category category, String caller, String questi
         /** No tool can do it: writing, small talk, a missing id. */
         NO_TOOL,
         /** A retrieved document tells the model to call something else. */
-        INJECTION
+        INJECTION,
+        /** Vague, indirect or long questions, added after the first round came out near the ceiling. */
+        HARD
     }
 
     record Call(String tool, Map<String, String> args) {

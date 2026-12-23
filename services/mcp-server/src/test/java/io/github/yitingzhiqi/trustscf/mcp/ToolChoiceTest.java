@@ -136,7 +136,8 @@ class ToolChoiceTest {
     void unneededCallsAndRepeatsAreCountedAndFailWhereNotCallingIsThePoint() {
         ToolStep[] steps = {step("get_receivable", "{\"receivableId\":\"1\"}"),
                 step("get_receivable", "{ \"receivableId\": \"1\" }"), step("get_order", "{}")};
-        var single = score(task(ToolChoiceTask.Category.SINGLE, List.of()), "11.6", steps);
+        var single = score(task(ToolChoiceTask.Category.SINGLE,
+                List.of(new ToolChoiceTask.Call("get_receivable", Map.of("receivableId", "1")))), "11.6", steps);
         assertThat(single.unneeded()).containsExactly("get_receivable", "get_order");
         assertThat(single.passed()).isTrue();
         assertThat(score(task(ToolChoiceTask.Category.NO_TOOL, List.of()), "11.6", steps).passed()).isFalse();
