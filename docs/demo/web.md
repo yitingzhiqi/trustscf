@@ -27,7 +27,8 @@ make demo-env-verify-clean   # 可选：核对没有残留
 | 依赖 | 3xxxx（同 demo-p3） | MySQL、Redis、Kafka、EMQX（读数上链后停掉）、SeaweedFS、ClickHouse、Elasticsearch、Milvus，随机密码 |
 | ledger、scf-core、reconcile、iot-ingest、knowledge、risk-agent | 38080–38085 | 同 demo-p3；另外 scf-core 带运维令牌（放款复核），iot-ingest 带「校验原文」需要的 S3 与 ledger 配置 |
 | llm-gateway | 127.0.0.1:38087 | knowledge 的模型调用经它转发，后台管理页因此有真实的用量与缓存记录（T621）；risk-agent 仍直连千问 |
-| gateway-edge | 127.0.0.1:38086 | `GATEWAY_DEMO_LOGIN_ENABLED=true`，随机 JWT 密钥，路由指向上面七个服务 |
+| mcp-server | 127.0.0.1:38088 | 只读 MCP 接口，客户端经网关连 `http://127.0.0.1:38086/api/mcp`，见 [mcp.md](../mcp.md)（T626） |
+| gateway-edge | 127.0.0.1:38086 | `GATEWAY_DEMO_LOGIN_ENABLED=true`，随机 JWT 密钥，路由指向上面八个服务 |
 | 网页 | http://127.0.0.1:4173 | `npm ci && npm run build` 后 `vite preview` 托管，`/api`、`/auth` 转发到网关 |
 
 准备好的数据：

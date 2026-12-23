@@ -42,6 +42,10 @@ In the browser (5:13, Chinese, AI narration): <https://www.youtube.com/watch?v=H
 | ![Four-party reconciliation: flagged cells](docs/demo/web-reconcile.jpg) | ![Document Q&A: contract and policy disagree, both cited](docs/demo/web-knowledge.jpg) |
 | Four-party reconciliation with every kind of discrepancy | Document Q&A: conflicting sources cited side by side |
 
+## Query it from Claude (MCP)
+
+`mcp-server` offers eleven read-only tools over the [Model Context Protocol](https://modelcontextprotocol.io): orders, receivables, batch temperature, reconciliation, documents and chain records. An MCP client connects through gateway-edge with the caller's own token and sees only what that caller may see ([guide, Chinese](docs/mcp.md), [ADR-0050](docs/adr/0050-mcp-server.md)).
+
 ## Demo story
 
 A batch of cold-chain fruit goes from shipment to financing settlement:
@@ -56,7 +60,7 @@ A batch of cold-chain fruit goes from shipment to financing settlement:
 
 | Path | Content |
 |---|---|
-| `services/` | Microservices: gateway-edge, iot-ingest, scf-core, reconcile, ledger, knowledge, risk-agent, llm-gateway |
+| `services/` | Microservices: gateway-edge, iot-ingest, scf-core, reconcile, ledger, knowledge, risk-agent, llm-gateway, mcp-server |
 | `flink-jobs/` | Stream jobs (JDK 21) |
 | `contracts/` | Solidity contracts and interface notes |
 | `spikes/` | One-off compatibility experiments; never depended on by `services/` |
@@ -97,7 +101,7 @@ We follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1
 | `ci` | Jenkins / CI configuration |
 | `chore` | Other maintenance (repo hygiene, tooling) |
 
-Scope is a service or area name: `scf-core`, `ledger`, `iot-ingest`, `knowledge`, `risk-agent`, `llm-gateway`, `flink-jobs`, `contracts`, `deploy`, `docs`, `repo`.
+Scope is a service or area name: `scf-core`, `ledger`, `iot-ingest`, `knowledge`, `risk-agent`, `llm-gateway`, `mcp-server`, `flink-jobs`, `contracts`, `deploy`, `docs`, `repo`.
 
 Examples:
 

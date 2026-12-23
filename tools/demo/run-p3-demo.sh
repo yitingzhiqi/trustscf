@@ -128,7 +128,7 @@ trap cleanup EXIT
 if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
   say "0. Build (services on JDK 25, Flink job on JDK 21)"
   modules=services/ledger,services/scf-core,services/reconcile,services/iot-ingest,services/knowledge,services/risk-agent,tools/device-sim,tools/doc-datagen,tools/demo
-  [[ "$WEB_DEMO" != 1 ]] || modules+=,services/gateway-edge,services/llm-gateway,tools/recon-datagen
+  [[ "$WEB_DEMO" != 1 ]] || modules+=,services/gateway-edge,services/llm-gateway,services/mcp-server,tools/recon-datagen
   "$MVN" -B -ntp -q install -DskipTests -pl "$modules" -am
   JAVA_HOME=$JAVA21_HOME "$MVN" -B -ntp -q -f "$ROOT/flink-jobs/pom.xml" package -DskipTests
   JAVA_HOME=$JAVA21_HOME "$MVN" -B -ntp -q -f "$ROOT/flink-jobs/pom.xml" dependency:build-classpath \

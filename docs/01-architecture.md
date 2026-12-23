@@ -11,8 +11,9 @@
 | reconcile | 四方对账、差异清单 | Spring Boot | MySQL | P1 |
 | ledger | LedgerService 实现，链交互，本地消息表重试补偿 | FISCO BCOS Java SDK | MySQL（消息表）、链 | P1 |
 | knowledge | 文档导入、切片、向量化、混合检索、问答 | Spring AI | MySQL（文档版本与存证状态，T203）、Milvus、Elasticsearch、SeaweedFS（S3） | P2 |
-| risk-agent | 风控 Agent、工具调用、人工确认、审计（工具调用与权限见 ADR-0008） | Spring AI（经 common-ai）；MCP 待定 | MySQL（T303 起：待确认建议；T304 加审计） | P3 |
+| risk-agent | 风控 Agent、工具调用、人工确认、审计（工具调用与权限见 ADR-0008） | Spring AI（经 common-ai） | MySQL（T303 起：待确认建议；T304 加审计） | P3 |
 | llm-gateway | 多模型路由、对话与重排降级（ADR-0047）、对话流式转发（ADR-0046）、OpenAI 对话经 Responses API、熔断（Resilience4j）、按调用方限流与日配额（Redis）、精确匹配响应缓存（Redis）与默认关闭的语义缓存（ADR-0049），出网前脱敏（ADR-0027、ADR-0044、ADR-0048）、回答还原、用量与计费（MySQL） | Spring MVC（RestClient） | Redis、MySQL | P4 |
+| mcp-server | 只读 MCP 接口：Claude 等客户端以登录者身份查询订单、应收、批次温度、对账、文档与链上记录（ADR-0050，见 [mcp.md](mcp.md)） | Spring MVC、Spring AI MCP Server | 无 | T626 |
 
 P1 服务的边界、各自拥有的数据、同步/异步通信方式见 ADR-005（`docs/adr/0005-service-boundaries.md`）。每个服务以 `services/pom.xml` 为父工程，按需引入公共模块：`common-core`（错误码、日志脱敏）、`common-web`（统一错误响应、请求 id、健康检查约定）、`common-idempotency`（幂等键：Redis + 唯一索引）。`services/demo-service` 是起步模板。
 
@@ -42,6 +43,7 @@ flowchart LR
   A --> RM[(MySQL 待确认建议)]
   I -->|窗口查询（只读账号）| C
   A --> LG[llm-gateway]
+  M[mcp-server] -->|以登录者身份只读查询| S & R & KN & I & L
   KN --> LG
 ```
 
@@ -103,6 +105,7 @@ public interface LedgerService {
 - 网关（ADR-0010）：gateway-edge 用 Spring Cloud Gateway（WebFlux）验证 HS256 JWT（`iss`、`aud`、`exp`、`sub`），`sub` 为调用方 id；按“调用方 × 上游服务”在 Redis 令牌桶限流，超限 429，Redis 故障时放行；转发前删除 `Authorization`、`Cookie`，写入 `X-Caller-Id` 与（令牌带 `roles` 时）`X-Caller-Roles`；`/api/*/internal/**` 不对外。各服务按这两个头自己做授权：scf-core 要求“角色 + 单据上的当事方 id”都对上，资金方可审批放款，风控 Agent 只读（T112，见 `services/scf-core/README.md`）。
 - 降级：网关与核心链路配置限流、熔断、降级；LLM 上游故障时可切换模型或返回降级结果。
 - Agent 安全：工具白名单；高风险操作必须人工确认；工具调用幂等且全程审计；对文档内容做提示词注入防护。
+- MCP（T626，ADR-0050）：外部 MCP 客户端经 gateway-edge 的 `/api/mcp` 进来，网关验 JWT 后写入调用方头；mcp-server 没有自己的身份，把这两个头原样转给下游，看不看得到由各服务判断。只有 11 个只读工具，不调模型。
 - 风控 Agent 审计（T304，ADR-0008）：risk-agent 在 MySQL 记录问答、融资评估和工具步骤，工具结果仅保留哈希和长度。问答按资金方和幂等键去重，失败或租约到期可重跑。完成行兼作 outbox，后台线程通过 ledger 提交规范摘要的 SHA-256。资金方可查自己的运行，并从库内记录重算摘要与链上哈希核对。risk-agent 另有定时任务，每小时把全部运行与链上比对，出报告并告警（T618，ADR-0042）。
 
 ### 可观测

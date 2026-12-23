@@ -12,6 +12,7 @@
 #   - recon-datagen puts one batch with every kind of discrepancy into reconcile (BATCH-00002)
 #   - llm-gateway on 127.0.0.1:38087 between knowledge and the models, and two writes the ledger refuses, so that
 #     the admin page (T621) has usage, cache results and failed messages to show
+#   - mcp-server on 127.0.0.1:38088, so that an MCP client can query the same data (T626, docs/mcp.md)
 #   - gateway-edge on 127.0.0.1:38086 with GATEWAY_DEMO_LOGIN_ENABLED=true, routes to the services
 #   - web/ built with npm ci && npm run build, served by `vite preview` on 127.0.0.1:4173, which forwards /api
 #     and /auth to the gateway (same origin, ADR-0031)
@@ -25,7 +26,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=$ROOT/target/demo-web
 P3=$ROOT/tools/demo/run-p3-demo.sh
-PORT_GATEWAY=38086 PORT_WEB=4173
+PORT_GATEWAY=38086 PORT_MCP=38088 PORT_WEB=4173
 RECON_BATCH=BATCH-00002
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -63,7 +64,7 @@ esac
 [[ "$(node_major)" -ge 26 ]] 2>/dev/null || die "Node 26 is required for the pages (web/.nvmrc)"
 command -v npm >/dev/null || die "npm is required"
 [[ ! -f "$WORK/pids" ]] || die "a web demo seems to be running already (stop it with make demo-web-down)"
-for port in 38080 38081 38082 38083 38084 38085 38087 $PORT_GATEWAY $PORT_WEB; do
+for port in 38080 38081 38082 38083 38084 38085 38087 $PORT_MCP $PORT_GATEWAY $PORT_WEB; do
   ! listening "$port" || die "127.0.0.1:$port is in use (is demo-p3 running? make demo-p3-down)"
 done
 
@@ -94,13 +95,26 @@ for n in 1 2; do
 done
 info "two state mismatches wait for an operator"
 
+say "6c. mcp-server on :$PORT_MCP: the same data for MCP clients, read-only (T626, docs/mcp.md)"
+env SERVER_ADDRESS=127.0.0.1 SERVER_PORT=$PORT_MCP TRUSTSCF_MCP_LEDGER_BASE_URL=http://127.0.0.1:38080 \
+  TRUSTSCF_MCP_SCF_CORE_BASE_URL=http://127.0.0.1:38081 TRUSTSCF_MCP_RECONCILE_BASE_URL=http://127.0.0.1:38082 \
+  TRUSTSCF_MCP_IOT_INGEST_BASE_URL=http://127.0.0.1:38083 TRUSTSCF_MCP_KNOWLEDGE_BASE_URL=http://127.0.0.1:38084 \
+  "$JAVA25" -Xmx256m -jar "$(jar_of services/mcp-server)" > "$WORK/mcp-server.log" 2>&1 &
+remember $!
+for _ in $(seq 1 120); do
+  curl -fsS "http://127.0.0.1:$PORT_MCP/readyz" >/dev/null 2>&1 && break
+  sleep 1
+done
+curl -fsS "http://127.0.0.1:$PORT_MCP/readyz" >/dev/null 2>&1 || die "mcp-server did not become ready, see $WORK/mcp-server.log"
+info "mcp-server ready; clients connect through the gateway: http://127.0.0.1:$PORT_GATEWAY/api/mcp"
+
 say "7. gateway-edge on :$PORT_GATEWAY with the demo login (throwaway environments only)"
 # Loopback only: the demo login hands out every role to anyone who reaches this port (ADR-0010).
 env SERVER_ADDRESS=127.0.0.1 SERVER_PORT=$PORT_GATEWAY SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT=36379 \
   GATEWAY_JWT_SECRET="$DEMO_GATEWAY_JWT_SECRET" GATEWAY_DEMO_LOGIN_ENABLED=true \
   LEDGER_URI=http://127.0.0.1:38080 SCF_CORE_URI=http://127.0.0.1:38081 RECONCILE_URI=http://127.0.0.1:38082 \
   IOT_INGEST_URI=http://127.0.0.1:38083 KNOWLEDGE_URI=http://127.0.0.1:38084 RISK_AGENT_URI=http://127.0.0.1:38085 \
-  LLM_GATEWAY_URI=http://127.0.0.1:38087 \
+  LLM_GATEWAY_URI=http://127.0.0.1:38087 MCP_SERVER_URI=http://127.0.0.1:$PORT_MCP \
   "$JAVA25" -Xmx256m -jar "$(jar_of services/gateway-edge)" > "$WORK/gateway-edge.log" 2>&1 &
 remember $!
 for _ in $(seq 1 120); do
