@@ -262,6 +262,31 @@ class ToolCallingTest {
     }
 
     @Test
+    void toolsKnownOnlyByDescriptionGoToTheInvoker() {
+        String schema = "{\"type\":\"object\",\"properties\":{\"orderId\":{\"type\":\"string\"}},"
+                + "\"required\":[\"orderId\"]}";
+        List<ToolSpec> specs = List.of(new ToolSpec("get_order", "按 id 查订单", schema));
+        AgentTools remote = AgentTools.fromSpecs(specs, (tool, arguments) -> {
+            if (arguments.contains("404")) {
+                throw new AgentToolException("没有找到订单 404");
+            }
+            return tool + arguments;
+        });
+        assertThat(remote.specs()).isEqualTo(specs);
+        qwen.then(Reply.ok(FakeProvider.openAiToolCalls(1, 1, new String[] {"get_order", "{\"orderId\":\"41\"}"},
+                        new String[] {"get_order", "{\"orderId\":\"404\"}"})))
+                .then(Reply.ok(FakeProvider.openAiChat("好", "stop", 1, 1)));
+
+        ToolChatResult r = client.chatWithTools(new ToolChatRequest(ChatRequest.of("订单 41？"), remote, 3));
+
+        assertThat(r.steps()).extracting(ToolStep::result)
+                .containsExactly("get_order{\"orderId\":\"41\"}", "ERROR: 没有找到订单 404");
+        assertThat(qwen.requests().getFirst().body().toString()).contains("按 id 查订单");
+        assertThatThrownBy(() -> AgentTools.fromSpecs(List.of(specs.getFirst(), specs.getFirst()), (t, a) -> ""))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("duplicate tool name");
+    }
+
+    @Test
     void requestBoundsTurns() {
         assertThatThrownBy(() -> new ToolChatRequest(ChatRequest.of("q"), AgentTools.none(), 0))
                 .isInstanceOf(IllegalArgumentException.class);

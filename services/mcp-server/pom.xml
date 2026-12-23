@@ -44,6 +44,12 @@
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- Only for the live evaluation of tool choice (T627); the service itself calls no model. -->
+    <dependency>
+      <groupId>io.github.yitingzhiqi.trustscf</groupId>
+      <artifactId>common-ai</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>

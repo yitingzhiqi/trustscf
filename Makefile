@@ -6,7 +6,7 @@ MVN ?= ./mvnw
 MVN_FLAGS ?= -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down demo-p4 demo-p4-down dependency-scan coverage coverage-badge clean perf-jar perf-image perf-baseline perf-pc2 perf-pc2-down ai-probe rag-eval agent-eval k8s-lint service-image k8s-deps k8s-deploy k8s-smoke k8s-down
+.PHONY: help verify test-integration dev-run device-sim recon-datagen doc-datagen verify-flink test-integration-flink iot-batch-verify demo-p1 demo-p1-down demo-p2 demo-p2-down demo-p3 demo-p3-down demo-p4 demo-p4-down dependency-scan coverage coverage-badge clean perf-jar perf-image perf-baseline perf-pc2 perf-pc2-down ai-probe rag-eval agent-eval mcp-eval k8s-lint service-image k8s-deps k8s-deploy k8s-smoke k8s-down
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -233,6 +233,13 @@ agent-eval: ## Run live risk-agent evaluation, e.g. ARGS="--models qwen,deepseek
 	$(MVN) $(MVN_FLAGS) -pl services/risk-agent -am verify -Dtest='!*' -Dsurefire.failIfNoSpecifiedTests=false \
 	  -Dit.test=AgentEvalIT -Dfailsafe.failIfNoSpecifiedTests=false -Dtrustscf.ai.live=true \
 	  -Dtrustscf.agent-eval.root="$(CURDIR)" -Dtrustscf.agent-eval.args="$(ARGS)"
+
+# T627 live evaluation, opt-in like agent-eval.
+mcp-eval: ## Measure how well models pick the MCP tools, e.g. MODELS=qwen,deepseek REPEAT=3 TASKS=S01,CHAIN (costs tokens)
+	$(MVN) $(MVN_FLAGS) -pl services/mcp-server -am verify -Dtest='!*' -Dsurefire.failIfNoSpecifiedTests=false \
+	  -Dit.test=McpToolChoiceIT -Dfailsafe.failIfNoSpecifiedTests=false -Dtrustscf.ai.live=true \
+	  -Dtrustscf.mcp-eval.models="$(MODELS)" -Dtrustscf.mcp-eval.tasks="$(TASKS)" \
+	  -Dtrustscf.mcp-eval.repeat="$(REPEAT)" -Dtrustscf.mcp-eval.out="$(or $(OUT),$(CURDIR)/target/mcp-eval)"
 
 # ---- Kubernetes (T010, docs/k8s-deploy.md) ----
 # Everything but k8s-lint and service-image acts on the current kubectl context: the remote k3s or a throwaway
