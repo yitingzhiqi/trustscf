@@ -473,6 +473,30 @@ class AnswerServiceTest {
     }
 
     @Test
+    void sayingOnlyThatTheDocumentsLackItCountsAsDeclined() {
+        found(true, PAY);
+        model.reply("资料中没有关于运输保险的约定。");
+
+        AnswerResult r = service.answer("q", SearchFilter.NONE);
+
+        assertThat(r.refusalReason()).isEqualTo(RefusalReason.MODEL_DECLINED);
+        assertThat(r.answer()).isEqualTo(AnswerService.REFUSAL);
+    }
+
+    @Test
+    void aPartialAnswerKeepsTheSentenceOnWhatIsMissing() {
+        found(true, PAY);
+        model.reply("付款期限为 30 日[1]；资料中没有坏果率上限。");
+        List<String> pieces = new ArrayList<>();
+
+        AnswerResult r = service.answer("q", SearchFilter.NONE, pieces::add);
+
+        assertThat(r.answered()).isTrue();
+        assertThat(r.answer()).isEqualTo("付款期限为 30 日[1]；资料中没有坏果率上限。").isEqualTo(String.join("", pieces));
+        assertThat(r.citations()).hasSize(1);
+    }
+
+    @Test
     void answerWithoutCitationsIsRefused() {
         found(true, PAY);
         model.reply("根据一般惯例，付款期限是 60 天。");

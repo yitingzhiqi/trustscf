@@ -115,7 +115,9 @@ curl -s localhost:8083/api/knowledge/answer -H 'Content-Type: application/json' 
    (`PASSAGE_MISMATCH`) versions are left out and listed in `warnings`; versions not on chain yet are used
    and their citations say `NOT_ANCHORED`. Nothing left: refusal `EVIDENCE_REJECTED`.
 4. `ModelClient.chat` (temperature 0) answers from the numbered passages only, citing them as `[n]`, or
-   outputs `NO_ANSWER` (refusal `MODEL_DECLINED`). Conflicting passages are not a reason to refuse: each
+   outputs `NO_ANSWER` (refusal `MODEL_DECLINED`). When the passages answer only part of the question, it answers
+   that part and adds an uncited sentence "资料中没有……" on what is missing (T623); that sentence alone, without any
+   cited part, is also `MODEL_DECLINED`. Conflicting passages are not a reason to refuse: each
    claim is stated with its source and its own citation, and comparisons cite every side (T209, ADR-0019).
    An answer without a valid citation is refused
    (`NO_CITATION`); unknown numbers are removed (`UNKNOWN_CITATION`). Citations are renumbered 1..m.

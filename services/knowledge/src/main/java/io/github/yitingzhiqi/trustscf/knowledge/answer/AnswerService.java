@@ -128,7 +128,9 @@ public class AnswerService {
                     "The answer cited passage [" + n + "], which was not given; the marker was removed"));
         }
         if (parsed.cited().isEmpty()) {
-            return finish(refusal(RefusalReason.NO_CITATION, warnings, found), found, evidence.size(), start);
+            RefusalReason reason = AnswerPrompt.onlySaysMissing(parsed.text())
+                    ? RefusalReason.MODEL_DECLINED : RefusalReason.NO_CITATION;
+            return finish(refusal(reason, warnings, found), found, evidence.size(), start);
         }
         if (draft != null) {
             draft.finish();
